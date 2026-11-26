@@ -5,7 +5,7 @@ import { BarChart3, Calendar, Clock, DollarSign, Search, TrendingDown } from "lu
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
-import { useCurrency } from "@/lib/currency-context";
+import { useCurrency, type Currency } from "@/lib/currency-context";
 import { useAuth } from "@/lib/auth-context";
 import { shouldUseFamilyAwareSpending, useFamilyDataMode } from "@/hooks/use-family-data";
 import { getVisibleFamilySubscriptions } from "@/lib/family-data";
@@ -263,10 +263,10 @@ export default function Dashboard() {
     (sub) => sub?.isDetected === true || (sub as any)?.is_detected === true
   ).length;
   const potentialSavings = useMemo(
-    () => calculatePotentialSavings(subscriptions || [], (amount, fromCurrency) =>
-      convertAmount(amount, (fromCurrency || "USD") as any, displayCurrency)
+    () => calculatePotentialSavings(subscriptions || [], (amount, fromCurrency, toCurrency) =>
+      convertAmount(amount, (fromCurrency || "USD") as Currency, (toCurrency || "USD") as Currency)
     ),
-    [subscriptions, convertAmount, displayCurrency]
+    [subscriptions, convertAmount]
   );
   const unusedSubscriptionCount = metrics?.unusedSubscriptions ?? 0;
   const averageSubscriptionCost = activeSubscriptions > 0 ? Math.round((totalMonthlySpend / activeSubscriptions) * 100) / 100 : 0;

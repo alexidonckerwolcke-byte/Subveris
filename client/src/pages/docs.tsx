@@ -332,6 +332,7 @@ const DocsPage: React.FC = () => {
       <ul>
         <li><b>GET /api/subscriptions</b> - Retrieve all user subscriptions</li>
         <li><b>POST /api/subscriptions</b> - Create a new subscription</li>
+        <li><b>GET /api/recommendations</b> - Generate Gemini recommendations from approved subscription and usage details. Family owners can append <code>?family=true&amp;familyGroupId=...</code> to analyze their group when family data sharing is enabled and the owner has an active eligible plan; these results are visible to the owner.</li>
         <li><b>GET /api/subscriptions/:id</b> - Get details for a specific subscription</li>
         <li><b>PATCH /api/subscriptions/:id</b> - Update subscription renewal date</li>
         <li><b>PATCH /api/subscriptions/:id/status</b> - Update subscription status (active, unused, to-cancel, deleted)</li>

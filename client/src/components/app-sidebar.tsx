@@ -139,7 +139,6 @@ export function AppSidebar({ disabled = false }: { disabled?: boolean }) {
       { queryKey: ["/api/insights/behavioral"], url: "/api/insights/behavioral" },
       { queryKey: ["/api/analysis/cost-per-use"], url: "/api/analysis/cost-per-use" },
       { queryKey: ["/api/insights"], url: "/api/insights" },
-      { queryKey: ["/api/recommendations"], url: "/api/recommendations" },
       { queryKey: ["/api/family-groups"], url: "/api/family-groups" },
       { queryKey: ["/api/family-invitations"], url: "/api/family-invitations" },
       { queryKey: ["/api/family-groups/me/membership"], url: "/api/family-groups/me/membership" },

@@ -13,17 +13,18 @@ The application now includes automatic renewal date management and email notific
 ### Auto-Advance Renewal Dates
 
 **When it triggers:**
-- Every time the user fetches their subscriptions (`GET /api/subscriptions`)
-- Every 6 hours via background job
-- When calendar page loads
+- When the signed-in user fetches their subscriptions
+- Daily through the existing subscription cleanup workflow
+- When the calendar page loads as a client-side backup
 
 **How it works:**
-1. Checks if `next_billing_at` is in the past
-2. If yes, advances to next cycle based on frequency:
+1. Checks active, unused, and to-cancel subscriptions owned by the signed-in user.
+2. If `next_billing_at` is before today in the account's timezone, advances it to the next future cycle:
    - **Monthly**: +1 month
    - **Quarterly**: +3 months
    - **Yearly**: +1 year
    - **Weekly**: +7 days
+3. Persists the new renewal date and current `billing_month`, preserving monthly-spend accounting.
 
 **Example:**
 ```
@@ -125,18 +126,10 @@ This endpoint automatically advances expired renewal dates before returning data
 
 ### Backend
 
-- **[server/renewal-manager.ts](server/renewal-manager.ts)** - Core renewal logic
-  - `autoAdvanceRenewalDates(userId)` - Advances past renewal dates
-  - `sendRenewalReminders(userId?)` - Sends email reminders
-  - `runRenewalChecks()` - Combines both above functions
-
-- **[server/routes.ts](server/routes.ts)** - API endpoints
-  - `GET /api/subscriptions` - Calls `autoAdvanceRenewalDates()` before returning
-  - `POST /api/admin/renewal-checks` - Manual trigger for renewal checks
-
-- **[server/index.ts](server/index.ts)** - Server initialization
-  - Sets up interval timer: every 6 hours
-  - Runs initial check: 30 seconds after server start
+- **[shared/renewal-date.js](shared/renewal-date.js)** - Shared date-only renewal advancement logic
+- **[supabase/functions/api/index.ts](supabase/functions/api/index.ts)** - Advances owned renewals before returning subscriptions
+- **[scripts/update-subscription-statuses.ts](scripts/update-subscription-statuses.ts)** - Daily scheduled fallback for overdue renewals
+- **[server.js](server.js)** - Applies the same behavior when the local Node API serves subscription requests
 
 ### Frontend
 

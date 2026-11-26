@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { GoogleGenAI } from "npm:@google/genai@3.3.0";
 import {
   getZonedDateParts,
   getZonedDateString,
@@ -7,12 +8,14 @@ import {
   getZonedMonthBounds,
   isValidTimeZone,
 } from "../../../shared/month-boundary.ts";
+import { getAdvancedRenewalDateKey, getZonedDateKey } from "../../../shared/renewal-date.js";
 import { handleAffiliateApiRequest } from "./affiliate.ts";
 import { getStripePlanPriceIds, resolveStripeCheckoutPrice } from "./stripe-price.ts";
 import {
   isStripeCustomerCurrencyConflict,
   resolveStripeCustomerCurrencyTransition,
 } from "./stripe-currency-transition.ts";
+import { generateGeminiRecommendations } from "../../../server/gemini-recommendations.js";
 
 declare const Deno: {
   env: { get(name: string): string | undefined };
@@ -23,6 +26,7 @@ const runtimeDeno = typeof globalThis !== "undefined" ? (globalThis as any).Deno
 const SUPABASE_URL = runtimeDeno?.env?.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = runtimeDeno?.env?.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const SUPABASE_ANON_KEY = runtimeDeno?.env?.get("SUPABASE_ANON_KEY") ?? "";
+const GEMINI_API_KEY = runtimeDeno?.env?.get("GEMINI_API_KEY")?.trim() ?? "";
 
 // Google OAuth credentials
 const GOOGLE_CLIENT_ID = (runtimeDeno?.env?.get("GOOGLE_CLIENT_ID") || runtimeDeno?.env?.get("GOOGLE_OAUTH_CLIENT_ID") || "").trim();
@@ -1261,6 +1265,46 @@ function normalizeSubscriptionRow(sub: any) {
   };
 }
 
+async function advanceOverdueRenewalDates(userId: string, timeZone: string): Promise<void> {
+  const { data: subscriptions, error } = await supabase
+    .from("subscriptions")
+    .select("id, frequency, next_billing_at, status")
+    .eq("user_id", userId)
+    .eq("is_detected", false)
+    .in("status", ["active", "unused", "to-cancel"]);
+
+  if (error) {
+    throw error;
+  }
+
+  const now = new Date();
+  const todayKey = getZonedDateKey(now, timeZone);
+  const currentBillingMonth = todayKey.slice(0, 7);
+  for (const subscription of subscriptions || []) {
+    const nextBillingDate = getAdvancedRenewalDateKey(
+      subscription.next_billing_at,
+      subscription.frequency,
+      now,
+      timeZone,
+    );
+    if (!nextBillingDate) continue;
+
+    const { error: updateError } = await supabase
+      .from("subscriptions")
+      .update({
+        next_billing_at: nextBillingDate,
+        billing_month: currentBillingMonth,
+        updated_at: now.toISOString(),
+      })
+      .eq("id", subscription.id)
+      .eq("user_id", userId);
+
+    if (updateError) {
+      throw updateError;
+    }
+  }
+}
+
 async function loadSubscriptions(userId: string, page = 1, perPage = 1000, excludeDetected = true) {
   const rangeStart = (page - 1) * perPage;
   const rangeEnd = page * perPage - 1;
@@ -2416,6 +2460,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
       const excludeDetected = !includeDetected && url.searchParams.get("excludeDetected") !== "false";
 
       try {
+        await advanceOverdueRenewalDates(userId, getRequestTimeZone(url) || "UTC");
         const { subscriptions, count } = await loadSubscriptions(userId, page, perPage, excludeDetected);
         return sendJson(subscriptions, {
           headers: {
@@ -2424,7 +2469,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
         });
       } catch (err) {
         console.error("Error fetching subscriptions:", err);
-        return sendJson([], { status: 500 });
+        return sendJson({ error: "Failed to fetch subscriptions" }, { status: 500 });
       }
     }
 
@@ -4089,239 +4134,102 @@ runtimeDeno?.serve?.(async (req: Request) => {
       return sendJson(data || []);
     }
 
-    // Get recommendations (same as insights for now)
+    // Generate personalized recommendations from this user's approved subscriptions.
     if (pathname === "/recommendations" && req.method === "GET") {
       const userId = extractUserId(req);
-      if (!userId) {
-        return sendJson([]);
+      if (!userId) return sendJson([]);
+      if (!GEMINI_API_KEY) {
+        return sendJson(
+          { error: "Gemini recommendations are not configured on this server" },
+          { status: 503 }
+        );
       }
 
-      const normalizeText = (value: any) => String(value || "").trim().toLowerCase();
-      const safeNumber = (value: any) => (typeof value === "number" ? value : Number(value) || 0);
-      const calculateMonthlyCostFor = (sub: any) => {
-        const amount = safeNumber(sub.amount);
-        const frequency = normalizeText(sub.frequency) || "monthly";
-        if (frequency === "yearly") return amount / 12;
-        if (frequency === "quarterly") return amount / 3;
-        if (frequency === "weekly") return amount * 4;
-        return amount;
-      };
-      const getUsageValue = (sub: any) => {
-        const usage = sub.monthly_usage_count ?? sub.monthlyUsageCount ?? sub.usage_count ?? sub.usageCount;
-        return typeof usage === "number" ? usage : null;
-      };
-      const getRenewalText = (sub: any) => {
-        const nextBilling = sub.nextBillingDate || sub.next_billing_date || sub.next_billing_at || sub.next_billing;
-        if (!nextBilling) return "";
-        const date = new Date(nextBilling);
-        if (Number.isNaN(date.getTime())) return "";
-        return ` Next payment is due ${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}.`;
-      };
-      const isStreaming = (sub: any) => {
-        const lower = normalizeText(sub.name);
-        return sub.category === "streaming" || /(netflix|disney|hulu|prime video|hbomax|peacock|paramount|spotify|streaming)/.test(lower);
-      };
-      const isProductivity = (sub: any) => {
-        const lower = normalizeText(sub.name);
-        return sub.category === "productivity" || sub.category === "software" || /(adobe|microsoft 365|office|photoshop|illustrator|creative cloud|notion|figma|canva)/.test(lower);
-      };
-      const isCloudStorage = (sub: any) => {
-        const lower = normalizeText(sub.name);
-        return sub.category === "cloud-storage" || /(dropbox|google drive|icloud|onedrive|box|cloud storage|storage)/.test(lower);
-      };
-      const isAnnual = (sub: any) => normalizeText(sub.frequency) === "yearly";
-
       try {
-        const { data: subscriptions, error: subsError } = await supabase
+        const requestUrl = new URL(req.url);
+        const familyMode = requestUrl.searchParams.get("family") === "true";
+        const baseQuery = supabase
           .from("subscriptions")
-          .select("*")
-          .eq("user_id", userId);
+          .select("id,user_id,name,category,amount,currency,frequency,status,monthly_usage_count,usage_count,last_used_at,next_billing_at,is_detected,deleted_at")
+          .is("deleted_at", null);
+        let subscriptionsQuery = baseQuery.eq("user_id", userId);
+
+        if (familyMode) {
+          const familyGroupId = requestUrl.searchParams.get("familyGroupId");
+          if (!familyGroupId) {
+            return sendJson({ error: "Family group ID is required" }, { status: 400 });
+          }
+
+          const { data: familyGroup, error: familyGroupError } = await supabase
+            .from("family_groups")
+            .select("id, owner_id")
+            .eq("id", familyGroupId)
+            .maybeSingle();
+          if (familyGroupError) {
+            console.error("Error verifying family recommendation group:", familyGroupError.code || "database error");
+            return sendJson({ error: "Failed to verify family group" }, { status: 500 });
+          }
+          if (!familyGroup || familyGroup.owner_id !== userId) {
+            return sendJson({ error: "Only the family owner can request family recommendations" }, { status: 403 });
+          }
+
+          const [{ data: settings, error: settingsError }, { data: ownerPlan, error: ownerPlanError }, { data: members, error: membersError }] = await Promise.all([
+            supabase
+              .from("family_group_settings")
+              .select("show_family_data")
+              .eq("family_group_id", familyGroupId)
+              .maybeSingle(),
+            supabase
+              .from("user_subscriptions")
+              .select("plan_type,status")
+              .eq("user_id", userId)
+              .maybeSingle(),
+            supabase
+              .from("family_group_members")
+              .select("user_id")
+              .eq("family_group_id", familyGroupId),
+          ]);
+          if (settingsError || ownerPlanError || membersError) {
+            console.error("Error loading family recommendation permissions:", settingsError?.code || ownerPlanError?.code || membersError?.code || "database error");
+            return sendJson({ error: "Failed to verify family recommendation access" }, { status: 500 });
+          }
+          if (settings?.show_family_data !== true) {
+            return sendJson({ error: "Family data sharing is not enabled" }, { status: 403 });
+          }
+          if (!ownerPlan || ownerPlan.status !== "active" || !["premium", "family"].includes(ownerPlan.plan_type || "")) {
+            return sendJson({ error: "An active eligible family plan is required" }, { status: 403 });
+          }
+
+          const familyUserIds = Array.from(new Set([
+            userId,
+            ...(members || []).map((member: any) => member.user_id),
+          ]));
+          subscriptionsQuery = baseQuery.in("user_id", familyUserIds);
+        }
+
+        const { data: subscriptions, error: subsError } = await subscriptionsQuery;
 
         if (subsError) {
-          console.error("Error fetching subscriptions for recommendations:", subsError);
+          console.error("Error fetching subscriptions for recommendations:", subsError.code || "database error");
           return sendJson(
-            { error: "Failed to fetch subscriptions" },
+            { error: "Failed to load subscription data for recommendations" },
             { status: 500 }
           );
         }
 
-        const recommendations: any[] = [];
-        const allSubs = (subscriptions || []).filter((sub: any) => isSubscriptionVisible(sub));
-        const activeStreamingSubs = allSubs.filter((sub: any) => sub.status === "active" && isStreaming(sub));
-        const streamingTotal = activeStreamingSubs.reduce((sum: number, sub: any) => sum + calculateMonthlyCostFor(sub), 0);
-
-        if (activeStreamingSubs.length >= 2 && streamingTotal >= 30) {
-          const sample = activeStreamingSubs[0];
-          recommendations.push({
-            id: `rec-streaming-bundle-${sample.id}`,
-            type: "downgrade",
-            title: "Consolidate or rotate streaming services",
-            description: `You are paying ${streamingTotal.toFixed(2)} ${sample.currency || "USD"}/mo for ${activeStreamingSubs.length} streaming services. Pausing one service and rotating each month can lower this spend without missing your favorites.`,            currentCost: streamingTotal,
-            suggestedCost: Math.round((streamingTotal * 0.65) * 100) / 100,
-            savings: Math.round((streamingTotal * 0.35) * 100) / 100,
-            subscriptionId: sample.id,
-            confidence: 0.9,
-            currency: sample.currency || "USD",
-          });
-        }
-
-        for (const sub of allSubs) {
-          const monthlyCost = calculateMonthlyCostFor(sub);
-          const usage = getUsageValue(sub);
-          const renewalText = getRenewalText(sub);
-          const name = String(sub.name || "Service");
-          const currency = sub.currency || "USD";
-          const lowerName = normalizeText(name);
-
-          if (sub.status === "unused") {
-            const usageMessage = usage === null ? "You have not used it recently." : usage === 0 ? "You have not used it recently." : `You used it only ${usage} time${usage === 1 ? "" : "s"} this month.`;
-            recommendations.push({
-              id: `rec-${sub.id}-unused`,
-              type: "cancel",
-              title: `Cancel ${name}`,
-              description: `${usageMessage} ${name} costs ${monthlyCost.toFixed(2)} ${currency}/mo. Canceling now avoids another renewal.${renewalText}`,
-              currentCost: monthlyCost,
-              suggestedCost: 0,
-              savings: monthlyCost,
-              subscriptionId: sub.id,
-              confidence: 0.98,
-              currency,
-            });
-            continue;
-          }
-
-          if (sub.status === "to-cancel") {
-            recommendations.push({
-              id: `rec-${sub.id}-tocancel`,
-              type: "cancel",
-              title: `Complete cancellation of ${name}`,
-              description: `${name} is marked for cancellation. Finalize it before the next charge to stop future fees.${renewalText}`,
-              currentCost: monthlyCost,
-              suggestedCost: 0,
-              savings: monthlyCost,
-              subscriptionId: sub.id,
-              confidence: 0.95,
-              currency,
-            });
-            continue;
-          }
-
-          if (sub.status === "active") {
-            if (usage === 0 && monthlyCost >= 8) {
-              recommendations.push({
-                id: `rec-${sub.id}-zero-usage`,
-                type: "cancel",
-                title: `Cancel ${name} — no usage this month`,
-                description: `You did not use ${name} this month, yet it costs ${monthlyCost.toFixed(2)} ${currency}/mo. Cancel it to reclaim budget immediately.${renewalText}`,
-                currentCost: monthlyCost,
-                suggestedCost: 0,
-                savings: monthlyCost,
-                subscriptionId: sub.id,
-                confidence: 0.97,
-                currency,
-              });
-              continue;
-            }
-
-            if (isProductivity(sub) && monthlyCost >= 12) {
-              recommendations.push({
-                id: `rec-${sub.id}-productivity`,
-                type: "alternative",
-                title: `Explore a lighter productivity plan for ${name}`,
-                description: `${name} costs ${monthlyCost.toFixed(2)} ${currency}/mo. If your work is mostly documents, notes, or basic design, a simpler alternative should save more than 40%.`,                currentCost: monthlyCost,
-                suggestedCost: Math.round((monthlyCost * 0.45) * 100) / 100,
-                savings: Math.round((monthlyCost * 0.55) * 100) / 100,
-                subscriptionId: sub.id,
-                alternativeName: "Affinity, Canva, or Google Workspace",
-                confidence: 0.86,
-                currency,
-              });
-              continue;
-            }
-
-            if (isStreaming(sub) && monthlyCost >= 14 && (usage === null || usage <= 3)) {
-              recommendations.push({
-                id: `rec-${sub.id}-streaming`,
-                type: "downgrade",
-                title: `Rotate or share ${name}`,
-                description: `${name} costs ${monthlyCost.toFixed(2)} ${currency}/mo. If you only watch it occasionally, a shared plan or alternating services can cut your monthly streaming spend.`,                currentCost: monthlyCost,
-                suggestedCost: Math.round((monthlyCost * 0.65) * 100) / 100,
-                savings: Math.round((monthlyCost * 0.35) * 100) / 100,
-                subscriptionId: sub.id,
-                confidence: 0.88,
-                currency,
-              });
-              continue;
-            }
-
-            if (isCloudStorage(sub) && monthlyCost >= 10 && (usage === null || usage <= 2)) {
-              recommendations.push({
-                id: `rec-${sub.id}-storage`,
-                type: "downgrade",
-                title: `Review storage tier for ${name}`,
-                description: `${name} costs ${monthlyCost.toFixed(2)} ${currency}/mo. If you are using little capacity, a lower tier can keep your files safe while trimming the bill.`,                currentCost: monthlyCost,
-                suggestedCost: Math.round((monthlyCost * 0.65) * 100) / 100,
-                savings: Math.round((monthlyCost * 0.35) * 100) / 100,
-                subscriptionId: sub.id,
-                confidence: 0.84,
-                currency,
-              });
-              continue;
-            }
-
-            if (isAnnual(sub) && monthlyCost >= 15) {
-              recommendations.push({
-                id: `rec-${sub.id}-annual`,
-                type: "negotiate",
-                title: `Review annual pricing for ${name}`,
-                description: `${name} is billed annually. Check whether switching to monthly, negotiating a loyalty discount, or using a promo can reduce the effective monthly cost.`,                currentCost: monthlyCost,
-                suggestedCost: Math.round((monthlyCost * 0.75) * 100) / 100,
-                savings: Math.round((monthlyCost * 0.25) * 100) / 100,
-                subscriptionId: sub.id,
-                confidence: 0.78,
-                currency,
-              });
-              continue;
-            }
-
-            if (monthlyCost >= 25) {
-              const usageDescriptor = usage === null ? "" : `You used it ${usage} time${usage === 1 ? "" : "s"} this month.`;
-              recommendations.push({
-                id: `rec-${sub.id}-high-cost`,
-                type: "negotiate",
-                title: `Review ${name} for potential savings`,
-                description: `${name} costs ${monthlyCost.toFixed(2)} ${currency}/mo. ${usageDescriptor} A lower tier, promotion, or alternate vendor could shrink this cost by 20–40%.`,                currentCost: monthlyCost,
-                suggestedCost: Math.round((monthlyCost * 0.7) * 100) / 100,
-                savings: Math.round((monthlyCost * 0.3) * 100) / 100,
-                subscriptionId: sub.id,
-                confidence: 0.7,
-                currency,
-              });
-              continue;
-            }
-
-            if (usage !== null && usage <= 2 && monthlyCost >= 10) {
-              recommendations.push({
-                id: `rec-${sub.id}-low-use`,
-                type: "downgrade",
-                title: `Check value for ${name}`,
-                description: `You used ${name} only ${usage} time${usage === 1 ? "" : "s"} this month, while it costs ${monthlyCost.toFixed(2)} ${currency}/mo. A smaller plan may still cover what you need.`,                currentCost: monthlyCost,
-                suggestedCost: Math.round((monthlyCost * 0.8) * 100) / 100,
-                savings: Math.round((monthlyCost * 0.2) * 100) / 100,
-                subscriptionId: sub.id,
-                confidence: 0.68,
-                currency,
-              });
-            }
-          }
-        }
-
+        const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+        const recommendations = await generateGeminiRecommendations(
+          subscriptions || [],
+          client,
+          new Date(),
+          getRequestTimeZone(url) || "UTC",
+        );
         return sendJson(recommendations);
       } catch (error) {
-        console.error("Error generating recommendations:", error);
+        console.error("Gemini recommendation generation failed:", error?.status || error?.name || "provider error");
         return sendJson(
-          { error: "Failed to generate recommendations" },
-          { status: 500 }
+          { error: "Gemini recommendations are temporarily unavailable" },
+          { status: 502 }
         );
       }
     }
@@ -6396,7 +6304,21 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/healthz" && req.method === "GET") {
-      return sendJson({ status: "ok" });
+      if (!supabase || !supabaseAuth) {
+        return sendJson({ status: "error", dependency: "configuration" }, { status: 503 });
+      }
+
+      try {
+        const { error } = await supabase.from("users").select("id").limit(1);
+        if (error) {
+          console.error("[Health] Supabase database query failed:", error);
+          return sendJson({ status: "error", dependency: "database" }, { status: 503 });
+        }
+        return sendJson({ status: "ok" });
+      } catch (error) {
+        console.error("[Health] Supabase database health check failed:", error);
+        return sendJson({ status: "error", dependency: "database" }, { status: 503 });
+      }
     }
 
     if (pathname === "/spending/monthly" && req.method === "GET") {

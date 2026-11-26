@@ -4,6 +4,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/hooks/use-toast";
 import {
+  AFFILIATE_TRACKING_ENABLED_EVENT,
   AFFILIATE_TRACKING_DISABLED_EVENT,
   AFFILIATE_TRACKING_DISABLED_KEY,
   AFFILIATE_VISITOR_EXPIRY_KEY,
@@ -79,10 +80,7 @@ export function AffiliateReferralCapture() {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("ref")?.trim();
     if (!code) return;
-    if (!isAffiliateTrackingEnabled()) {
-      removeReferralQuery();
-      return;
-    }
+    if (!isAffiliateTrackingEnabled()) return;
     void recordClick(code);
   }, [location]);
 
@@ -95,12 +93,20 @@ export function AffiliateReferralCapture() {
   }, [user?.id]);
 
   useEffect(() => {
+    const enableTracking = () => {
+      const code = new URLSearchParams(window.location.search).get("ref")?.trim();
+      if (code) void recordClick(code);
+    };
     const disableTracking = () => {
       clearAffiliateVisitorToken();
       removeReferralQuery();
     };
+    window.addEventListener(AFFILIATE_TRACKING_ENABLED_EVENT, enableTracking);
     window.addEventListener(AFFILIATE_TRACKING_DISABLED_EVENT, disableTracking);
-    return () => window.removeEventListener(AFFILIATE_TRACKING_DISABLED_EVENT, disableTracking);
+    return () => {
+      window.removeEventListener(AFFILIATE_TRACKING_ENABLED_EVENT, enableTracking);
+      window.removeEventListener(AFFILIATE_TRACKING_DISABLED_EVENT, disableTracking);
+    };
   }, []);
 
   return null;

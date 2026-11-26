@@ -2,6 +2,9 @@
   "name": "rest-express",
   "version": "1.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "license": "MIT",
   "scripts": {
     "dev": "vite",
@@ -9,6 +12,8 @@
     "build:extension": "node scripts/build-extension-packages.mjs",
     "preview": "vite preview",
     "start": "node server.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
     "test:affiliate-risk:integration": "bash tests/integration/affiliate-risk-events.docker.sh",
     "test:affiliate-payout:integration": "bash tests/integration/affiliate-payout-recording.docker.sh",
     "update-statuses": "tsx scripts/update-subscription-statuses.ts",
@@ -19,6 +24,7 @@
     "deploy": "gh-pages -d dist/public"
   },
   "dependencies": {
+    "@google/genai": "^3.3.0",
     "@hookform/resolvers": "^3.10.0",
     "@jridgewell/trace-mapping": "^0.3.25",
     "@neondatabase/serverless": "^0.10.4",

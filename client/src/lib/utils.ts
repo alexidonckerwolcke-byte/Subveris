@@ -15,6 +15,7 @@ import {
 import type { MonthlySpending, SubscriptionCategory, SubscriptionStatus } from "@shared/schema";
 import { getAccountTimeZone, getAccountMonthKey, getAccountMonthBounds } from "./account-time-zone";
 import { getZonedDateParts, getZonedDateString, getZonedMonthKey, getZonedLocalDateTime } from "@shared/month-boundary";
+import { getAdvancedRenewalDateKey } from "@shared/renewal-date.js";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -266,60 +267,9 @@ function retreatDateByFrequency(date: Date, frequency: string): Date {
 }
 
 export function getAdvancedRenewalDateIfNeeded(date: string | Date | null | undefined, frequency: string, now = new Date()): Date | null {
-  const renewalDate = parseSubscriptionRenewalDate(date);
-  if (!renewalDate) return null;
-
-  const today = parseDateOnlyLocal(now);
-  if (!today) return null;
-  if (renewalDate >= today) return null;
-
-  const currentDate = parseDateOnlyLocal(renewalDate);
-  if (!currentDate) return null;
-  const normalizedFrequency = String(frequency || 'monthly').toLowerCase().trim();
-
-  if (normalizedFrequency === 'weekly') {
-    const elapsedDays = Math.floor(
-      (Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) -
-        Date.UTC(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate())) /
-        86_400_000,
-    );
-    const periods = Math.max(1, Math.ceil(elapsedDays / 7));
-    const nextDate = new Date(currentDate);
-    nextDate.setDate(nextDate.getDate() + periods * 7);
-    return nextDate;
-  }
-
-  const monthsPerPeriod =
-    normalizedFrequency === 'quarterly' ? 3 :
-    normalizedFrequency === 'yearly' || normalizedFrequency === 'annual' ? 12 : 1;
-  const elapsedMonths =
-    (today.getFullYear() - currentDate.getFullYear()) * 12 +
-    today.getMonth() - currentDate.getMonth();
-  let periods = Math.max(1, Math.ceil(elapsedMonths / monthsPerPeriod));
-  const isEndOfMonth = currentDate.getDate() === new Date(
-    currentDate.getFullYear(),
-    currentDate.getMonth() + 1,
-    0,
-  ).getDate();
-
-  const dateAtPeriod = (period: number) => {
-    const monthStart = new Date(
-      currentDate.getFullYear(),
-      currentDate.getMonth() + period * monthsPerPeriod,
-      1,
-    );
-    const lastDay = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
-    const day = isEndOfMonth ? lastDay : Math.min(currentDate.getDate(), lastDay);
-    return new Date(monthStart.getFullYear(), monthStart.getMonth(), day);
-  };
-
-  let nextDate = dateAtPeriod(periods);
-  while (nextDate < today) {
-    periods += 1;
-    nextDate = dateAtPeriod(periods);
-  }
-
-  return nextDate;
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const advancedDateKey = getAdvancedRenewalDateKey(date, frequency, now, timeZone);
+  return advancedDateKey ? parseDateOnlyLocal(advancedDateKey) : null;
 }
 
 export function getSubscriptionBillingMonth(sub: any): string | null {

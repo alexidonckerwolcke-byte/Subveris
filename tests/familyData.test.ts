@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getVisibleFamilySubscriptions, isSubscriptionOwnedByUser } from '../client/src/lib/family-data';
+import { getFamilyMemberLabel, getVisibleFamilySubscriptions, isSubscriptionOwnedByUser } from '../client/src/lib/family-data';
 import { shouldUseFamilyAwareSpending } from '../client/src/hooks/use-family-data';
 import { computeFamilyMetrics, getCurrentMonthFamilySpend } from '../client/src/lib/family-metrics';
 
@@ -8,6 +8,17 @@ describe('getVisibleFamilySubscriptions', () => {
     expect(isSubscriptionOwnedByUser({ user_id: 'owner-1' }, 'owner-1')).toBe(true);
     expect(isSubscriptionOwnedByUser({ userId: 'owner-1' }, 'member-1')).toBe(false);
     expect(isSubscriptionOwnedByUser({ id: 'without-owner' }, 'member-1')).toBe(false);
+  });
+
+  it('labels family recommendations for the owner without sending labels to Gemini', () => {
+    const members = [
+      { user_id: 'owner-1', role: 'owner' },
+      { user_id: 'member-1', role: 'member', displayName: 'Alex' },
+    ];
+
+    expect(getFamilyMemberLabel({ user_id: 'owner-1' }, members, 'owner-1')).toBe('You');
+    expect(getFamilyMemberLabel({ user_id: 'member-1' }, members, 'owner-1')).toBe('Alex');
+    expect(getFamilyMemberLabel({ user_id: 'unknown-1' }, members, 'owner-1')).toBe('Family member');
   });
 
   it('normalizes snake_case website_domain in family-data subscriptions', () => {

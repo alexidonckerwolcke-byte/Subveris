@@ -1,6 +1,6 @@
 import "./home.css";
 import { useEffect, useRef, useState } from "react";
-import { motion, useInView } from "framer-motion";
+import { motion, useInView, useReducedMotion } from "framer-motion";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -39,6 +39,48 @@ import {
   Target as TargetIcon,
 } from "lucide-react";
 
+// Scroll reveal used by every section of the homepage.
+// Defined at module level on purpose: when it lived inside HomePage, any state change
+// (opening an FAQ, the login modal) produced a new component type, React remounted every
+// section, and the animation replayed and jumped.
+//
+// The homepage is also prerendered to static HTML. Content stays fully visible until the
+// page has hydrated ("armed"), so crawlers, no-JS visitors and slow connections never see
+// hidden sections. After that, each section fades in and slides up once as it scrolls into view.
+function DirectionalReveal({
+  children,
+  className,
+  amount = 0.05,
+  delay = 0,
+  ...props
+}: React.ComponentProps<typeof motion.section> & { amount?: number; delay?: number }) {
+  const ref = useRef<HTMLElement | null>(null);
+  const isInView = useInView(ref, { once: true, amount });
+  const reduceMotion = useReducedMotion();
+  const [armed, setArmed] = useState(false);
+  const { style, ...sectionProps } = props;
+
+  useEffect(() => {
+    setArmed(true);
+  }, []);
+
+  const shown = reduceMotion || !armed || isInView;
+
+  return (
+    <motion.section
+      ref={ref}
+      initial={false}
+      animate={shown ? { opacity: 1, y: 0 } : { opacity: 0, y: 48 }}
+      transition={shown && armed ? { duration: 0.7, ease: [0.22, 1, 0.36, 1], delay } : { duration: 0 }}
+      style={style}
+      className={className}
+      {...sectionProps}
+    >
+      {children}
+    </motion.section>
+  );
+}
+
 export default function HomePage() {
   usePageMeta({
     title: "Subveris | Subscription Tracking Through Usage and Cost per Use",
@@ -58,32 +100,6 @@ export default function HomePage() {
 
   const revealViewport = { once: true, amount: 0.3 };
   const revealTransition = { duration: 0.65, ease: [0.22, 1, 0.36, 1] };
-
-  function DirectionalReveal({
-    children,
-    className,
-    amount = 0.22,
-    delay = 0,
-    ...props
-  }: React.ComponentProps<typeof motion.section> & { amount?: number; delay?: number }) {
-    const ref = useRef<HTMLElement | null>(null);
-    const isInView = useInView(ref, { once: true, amount });
-    const { style, ...sectionProps } = props;
-
-    return (
-      <motion.section
-        ref={ref}
-        initial={{ y: 12 }}
-        animate={{ y: isInView ? 0 : 12 }}
-        transition={{ ...revealTransition, delay }}
-        style={style}
-        className={className}
-        {...sectionProps}
-      >
-        {children}
-      </motion.section>
-    );
-  }
 
   useEffect(() => {
     document.documentElement.classList.remove("dark");
@@ -299,7 +315,7 @@ export default function HomePage() {
       </DirectionalReveal>
 
       {/* 2️⃣ PROBLEM SECTION */}
-      <DirectionalReveal id="problem" className="home-section home-problem bg-white py-28" amount={0.22} delay={0}>
+      <DirectionalReveal id="problem" className="home-section home-problem bg-white py-28" delay={0}>
         <div className="container mx-auto px-4">
           <div className="text-center mb-20">
             <h2 className="text-5xl font-bold mb-6 tracking-tight">
@@ -332,7 +348,7 @@ export default function HomePage() {
       </DirectionalReveal>
 
       {/* 3️⃣ FEATURES SECTION */}
-      <DirectionalReveal id="features" className="home-section home-features container mx-auto px-4 py-28" amount={0.22} delay={0}>
+      <DirectionalReveal id="features" className="home-section home-features container mx-auto px-4 py-28" delay={0}>
         <div className="max-w-4xl mx-auto">
           <div>
             <Badge variant="outline" className="mb-6 max-w-full border-primary px-4 py-1 text-center text-primary whitespace-normal">Premium Features</Badge>
@@ -428,7 +444,7 @@ export default function HomePage() {
       </DirectionalReveal>
 
       {/* 4️⃣ COMPARISON SECTION */}
-      <DirectionalReveal id="comparison" className="home-section home-comparison bg-white py-28" amount={0.22} delay={0}>
+      <DirectionalReveal id="comparison" className="home-section home-comparison bg-white py-28" delay={0}>
         <div className="container mx-auto px-4">
           <div className="text-center mb-20">
             <h2 className="text-5xl font-bold mb-6 tracking-tight">What Subveris shows you</h2>
@@ -459,7 +475,7 @@ export default function HomePage() {
       </DirectionalReveal>
 
       {/* 5️⃣ PRODUCT PROOF SECTION */}
-      <DirectionalReveal className="home-section home-proof container mx-auto px-4 py-28" amount={0.22} delay={0}>
+      <DirectionalReveal className="home-section home-proof container mx-auto px-4 py-28" delay={0}>
         <motion.div initial="hidden" whileInView="visible" viewport={{ once: false, amount: 0.3 }} variants={revealUp} transition={{ ...revealTransition, duration: 0.65, delay: 0.05 }}>
           <div className="text-center mb-20">
             <h2 className="text-5xl font-bold mb-6 tracking-tight">See what Subveris actually does</h2>
@@ -515,7 +531,7 @@ export default function HomePage() {
       </DirectionalReveal>
 
       {/* 8️⃣ BIG VISION SECTION */}
-      <DirectionalReveal className="home-section home-vision bg-white py-28 border-y border-border/50" amount={0.22} delay={0}>
+      <DirectionalReveal className="home-section home-vision bg-white py-28 border-y border-border/50" delay={0}>
         <div className="container mx-auto px-4">
           <motion.div
             className="max-w-3xl mx-auto text-center"
@@ -567,7 +583,7 @@ export default function HomePage() {
       </DirectionalReveal>
 
       {/* PRICING SECTION */}
-      <DirectionalReveal id="pricing" className="home-section home-pricing bg-white py-28" amount={0.22} delay={0}>
+      <DirectionalReveal id="pricing" className="home-section home-pricing bg-white py-28" delay={0}>
         <div className="container mx-auto px-4">
           <div className="text-center mb-20">
             <h2 className="text-5xl font-bold mb-6 tracking-tight">
@@ -933,7 +949,7 @@ export default function HomePage() {
       </DirectionalReveal>
 
       {/* 9️⃣ FAQ SECTION */}
-      <DirectionalReveal id="faq" className="home-section home-faq container mx-auto px-4 py-28" amount={0.6} delay={0}>
+      <DirectionalReveal id="faq" className="home-section home-faq container mx-auto px-4 py-28" delay={0}>
         <div className="text-center mb-20">
           <h2 className="text-5xl font-bold mb-6 tracking-tight">
             Common Questions
@@ -972,7 +988,7 @@ export default function HomePage() {
       </DirectionalReveal>
 
       {/* 🔟 FINAL CTA SECTION */}
-      <DirectionalReveal className="home-section home-cta bg-white py-32 border-y border-border/50" amount={0.22} delay={0}>
+      <DirectionalReveal className="home-section home-cta bg-white py-32 border-y border-border/50" delay={0}>
         <div className="container mx-auto px-4">
           <div className="max-w-4xl mx-auto text-center">
             <h2 className="text-6xl font-bold mb-8 tracking-tight">
@@ -1022,7 +1038,7 @@ export default function HomePage() {
       </DirectionalReveal>
 
       {/* CONTACT SECTION */}
-      <DirectionalReveal className="home-section home-contact bg-white py-20" amount={0.22} delay={0}>
+      <DirectionalReveal className="home-section home-contact bg-white py-20" delay={0}>
         <div className="container mx-auto px-4">
           <div className="max-w-4xl mx-auto">
             <div className="text-center mb-12">

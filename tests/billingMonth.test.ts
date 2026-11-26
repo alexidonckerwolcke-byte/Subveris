@@ -1,7 +1,20 @@
 import { describe, it, expect } from 'vitest';
 import { formatDateLocal, getLocalMonthRange, getSubscriptionBillingMonth, getAdvancedRenewalDateIfNeeded, isSubscriptionBilledInCurrentMonth, isSubscriptionBilledInMonth, parseSubscriptionRenewalDate } from '../client/src/lib/utils';
+import { getAdvancedRenewalDateKey } from '../shared/renewal-date.js';
 
 describe('billing month helpers', () => {
+  it('does not advance a renewal due today, but advances missed cycles to a future date', () => {
+    const now = new Date('2026-05-20T12:00:00Z');
+    expect(getAdvancedRenewalDateKey('2026-05-20', 'monthly', now, 'UTC')).toBeNull();
+    expect(getAdvancedRenewalDateKey('2026-02-20', 'monthly', new Date('2026-05-21T12:00:00Z'), 'UTC')).toBe('2026-06-20');
+  });
+
+  it('uses the account timezone when determining whether a renewal date has passed', () => {
+    const now = new Date('2026-05-20T01:00:00Z');
+    expect(getAdvancedRenewalDateKey('2026-05-19', 'monthly', now, 'America/Los_Angeles')).toBeNull();
+    expect(getAdvancedRenewalDateKey('2026-05-18', 'monthly', now, 'America/Los_Angeles')).toBe('2026-06-18');
+  });
+
   it('parses billingMonth from subscription payload', () => {
     const sub = { billing_month: '2026-05' };
     expect(getSubscriptionBillingMonth(sub)).toBe('2026-05');

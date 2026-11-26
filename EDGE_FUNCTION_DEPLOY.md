@@ -2,6 +2,12 @@
 
 ## 🚀 How to Redeploy the API Edge Function
 
+### Gemini AI recommendations
+
+Before deploying, add `GEMINI_API_KEY` as a server-side secret in the Subveris Supabase project (Dashboard → Edge Functions → Secrets). The Node server deployment also needs this environment variable if it serves recommendations directly. Do not put the key in a `VITE_` variable, browser code, or a committed file.
+
+The recommendations endpoint sends only approved subscription fields to Gemini and disables Interactions history storage. Check Google's current Gemini API data terms for the project's billing tier before using real customer data; free-tier prompts may be used to improve Google products.
+
 ### Via Supabase Dashboard (Easiest)
 
 1. **Open Supabase Dashboard**

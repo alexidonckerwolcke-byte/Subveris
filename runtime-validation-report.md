@@ -1,6 +1,6 @@
 # Runtime Validation Report
 
-**Generated**: 2026-11-11T21:45:00+01:00
+**Generated**: 2026-11-12T20:12:32+01:00
 **Target**: `/Users/alexidonckerwolcke/Subveris`
 
 ## Summary
@@ -15,6 +15,7 @@
 | Account deletion integration | PASS | 0 | 4 tests passed against the local API Edge Function, including deletion, data removal, and rejection of the deleted user's subsequent write. |
 | Family-sharing API E2E | PASS | 0 | Multi-step local Supabase flow passed: invitation/acceptance, family visibility, explicit sharing, cost split, unsharing, and privacy boundaries. |
 | Production admin browser check | PASS | 0 | Signed-in page loaded at `/affiliate/admin`; application, payout, and webhook sections rendered without a sign-in prompt. Read-only check. |
+| Hosted Stripe mode/readiness check | NOT READY FOR LIVE | 0 | Read-only check on 2026-11-12: hosted `STRIPE_MODE` is `test`; required Stripe secret names and both plan price IDs are configured; Supabase reports `api` v333 and `stripe-webhook` v108 ACTIVE. Public `/api/stripe/config` returned Premium and Family price IDs, and an unauthenticated checkout-session request returned 401 before creating a session. The previous authenticated hosted Test-mode checkout passed on 2026-11-10; the Stripe key has not been updated since 2026-10-24. Secret values were not read or printed. No Live checkout, charge, key change, or webhook delivery was attempted. Current configuration is still Test mode, so do not replace it with production keys yet. |
 | Hosted allowlisted-admin creator terms write | PASS | 0 | Saved a temporary 21% rate override for the clearly labeled Test creator with an audit reason, then restored program defaults. Verified the persisted UI state is 20%, 30 days, and 0 minor units. Both write actions generated audit entries; the temporary override is no longer active. |
 | Hosted payout UI and server validation | PARTIAL | n/a | The payout form was inspected; with no approved row selected, “Record completed payout” was disabled. Added API tests reject incomplete/malformed/future-dated payout requests, prevent an affiliate from recording their own payout, and verify a valid request is routed to the audited database RPC. These use mocks and do not execute the database payout transaction or a transfer. No payout was recorded or marked paid. Real transfer processing remains untested. |
 | Hosted fresh-customer Premium referral chain and approval | PASS | n/a | Verified the new referral registration and first paid Premium plan (€9.99); matching commission is €2.00 at 20%. At the user's request, approved the commission with an explicit Test-only audit reason and confirmed status `approved` plus the audit-trail entry. Affiliate totals show 13 clicks, 8 registered, 8 paid, and €4.00 earned. No payout was recorded or marked paid. |
@@ -123,4 +124,20 @@
 - The new family-sharing and account-deletion flows are API-level E2E tests, not browser-based UI journeys. The previous signed-in production admin browser check remains separate evidence.
 - Node.js: available (v24.18.0).
 - Playwright: Chromium installation check succeeded. The production admin UI was checked in the integrated browser.
-- `npx vitest run` is the available suite command; `package.json` has no `test` script.
+- `npm test` and `npm run typecheck` were added in the 2026-11-21 follow-up; see the follow-up validation below.
+
+## Follow-up validation — 2026-11-21
+
+- `npm test` with disposable local Supabase credentials: PASS — 45 test files passed; 288 tests passed and none skipped. This includes the family-sharing and account-deletion API E2E tests. Their temporary test accounts were cleaned up.
+- `npm run typecheck`: PASS.
+- `npm run build`: PASS. The build environment had no Supabase credentials, so the existing build warning notes some runtime-backed features may not work until deployment configuration is present.
+- `git diff --check`: PASS.
+- Vitest now aliases the Deno `npm:@google/genai@3.3.0` specifier to the installed package so tests importing the Edge Function can collect under Vite.
+- Node server startup now requires configured backend access in production; `/api/health` probes Supabase Auth and PostgREST for direct access, or the configured remote API. The Edge Function `/healthz` also checks its service configuration and database, and the Docker health check uses the Node readiness endpoint. Health returns HTTP 503 when configuration or a required dependency is unavailable.
+- Server-side Supabase access no longer falls back to the public anon key; missing service-role configuration raises an explicit error.
+- Affiliate referral tracking is now off until the visitor explicitly enables it in Cookie Policy. This is a conservative product change, not legal certification; jurisdiction-specific legal review of notice, consent, retention, and accounting obligations remains outstanding.
+- Public checks on 2026-11-21: `https://subveris.com/api/health` returned HTTP 200, and the hosted Supabase `/healthz` endpoint returned HTTP 200. These endpoints are from the currently deployed version and do not validate the new local readiness implementation.
+- Public Cookie Policy check on 2026-11-21 found the deployed site still says referral tracking is on by default and offers “Turn off referral tracking.” The local opt-in behavior has not been deployed.
+- GitHub Actions currently lists only the existing scheduled/Pages workflows; the new Quality checks workflow from this worktree is not registered there and has not run. Recent scheduled renewal-reminder and monthly-cleanup runs succeeded on the existing main commit, but do not validate these uncommitted changes.
+- Hosted production configuration and live Stripe mode were not inspected in this follow-up. Prior hosted validation found Stripe in Test mode on 2026-11-12; no Live checkout, charge, key change, webhook, payout, or transfer was attempted. Affiliate payouts remain manual ledger records.
+- Therefore the local code validation passes, but production is not verified ready: deploy the reviewed changes, run the GitHub quality workflow, verify production backend configuration and the deployed readiness response, confirm the required Stripe mode, and complete legal review.

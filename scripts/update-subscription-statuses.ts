@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { getZonedMonthBounds, getZonedMonthKey, isValidTimeZone } from '../shared/month-boundary';
+import { getAdvancedRenewalDateKey } from '../shared/renewal-date.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL!;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -104,6 +105,8 @@ async function run() {
 
   let updatedCount = 0;
   let noChange = 0;
+  let renewalAdvancedCount = 0;
+  let renewalUpdateErrors = 0;
   const changes: Array<{id: string, from: string, to: string}> = [];
 
   for (const s of subs) {
@@ -114,12 +117,45 @@ async function run() {
     const timeZone = subscriptionTimeZones.get(String(s.user_id || '')) || 'UTC';
     const currentMonth = getZonedMonthKey(now, timeZone);
 
+    if (['active', 'unused', 'to-cancel'].includes(currentStatus) && s.is_detected === false) {
+      const nextBillingDate = getAdvancedRenewalDateKey(
+        s.next_billing_at,
+        String(s.frequency || 'monthly'),
+        now,
+        timeZone,
+      );
+      if (nextBillingDate) {
+        const { error: renewalError } = await supabase
+          .from('subscriptions')
+          .update({
+            next_billing_at: nextBillingDate,
+            billing_month: currentMonth,
+            updated_at: now.toISOString(),
+          })
+          .eq('id', s.id)
+          .eq('user_id', s.user_id);
+
+        if (renewalError) {
+          renewalUpdateErrors += 1;
+          console.error(`Failed to advance renewal date for subscription ${s.id} (${s.name}):`, renewalError);
+        } else {
+          renewalAdvancedCount += 1;
+          console.log(`Advanced renewal date for ${s.name}: ${s.next_billing_at} -> ${nextBillingDate}`);
+        }
+      }
+    }
+
     // Determine desired status
     let desiredStatus = currentStatus;
 
     if (currentStatus === 'active') {
-      // For active subscriptions, check if they have zero monthly usage for current month
-      if (usageMonth === currentMonth && monthlyUsageCount === 0) {
+      // Avoid interpreting an untracked or newly reset month as evidence of non-use.
+      if (
+        usageMonth === currentMonth &&
+        monthlyUsageCount === 0 &&
+        Boolean(lastUsed) &&
+        daysSince(lastUsed) >= 30
+      ) {
         desiredStatus = 'unused';
       }
       // If usageMonth is not current month or usage > 0, keep as active
@@ -153,6 +189,11 @@ async function run() {
   }
 
   console.log(`Reconciliation complete. Updated ${updatedCount} subscription(s). ${noChange} unchanged.`);
+  console.log(`Advanced ${renewalAdvancedCount} overdue renewal date(s).`);
+  if (renewalUpdateErrors > 0) {
+    console.error(`Failed to advance ${renewalUpdateErrors} overdue renewal date(s).`);
+    process.exitCode = 1;
+  }
   if (changes.length > 0) {
     console.table(changes);
   }

@@ -24,15 +24,21 @@ import type {
 import { useAuth } from "@/lib/auth-context";
 import { useCurrency } from "@/lib/currency-context";
 import { dedupeByKey, calculateMonthlyCost, generateOpportunityCosts } from "@/lib/utils";
-import { getVisibleFamilySubscriptions } from "@/lib/family-data";
+import { getFamilyMemberLabel, getVisibleFamilySubscriptions } from "@/lib/family-data";
 import { computeCostPerUseFromSubs } from "@/lib/cost-analysis";
 import { calculatePotentialSavings } from "@/lib/health-score";
+import { getRecommendationsWithUsageFallback } from "@/lib/recommendations";
+
+type InsightWithMemberLabel = Insight & {
+  memberName?: string;
+  source?: "gemini" | "usage";
+};
 
 export default function Insights() {
   const { formatAmount, convertAmount, currency: displayCurrency } = useCurrency();
   const { limits, tier } = useSubscription();
   const { user } = useAuth();
-  const { familyGroupId, showFamilyData } = useFamilyDataMode();
+  const { familyGroupId, showFamilyData, isFamilyGroupOwner } = useFamilyDataMode();
 
   const { data: personalSubscriptions = [], isLoading: personalSubscriptionsLoading } = useQuery<any[]>({
     queryKey: ["/api/subscriptions"],
@@ -202,30 +208,77 @@ export default function Insights() {
     refetchOnMount: true,
   });
 
-  const { data: generatedRecommendations, isLoading: recommendationsLoading } = useQuery<any[]>({
+  const filteredPersonalInsights = filterBehavioralInsights(personalInsights as any[] | undefined);
+  const {
+    data: generatedRecommendations,
+    isLoading: recommendationsLoading,
+    isError: recommendationsError,
+  } = useQuery<any[]>({
     queryKey: ["/api/recommendations"],
-    refetchOnMount: true,
-    refetchOnWindowFocus: true,
+    enabled: !showFamilyData && !personalInsightsLoading && filteredPersonalInsights.length === 0,
+    staleTime: 10 * 60 * 1000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+  });
+  const familyRecommendationsPath = familyGroupId
+    ? `/api/recommendations?family=true&familyGroupId=${encodeURIComponent(familyGroupId)}`
+    : "";
+  const {
+    data: familyRecommendations,
+    isLoading: familyRecommendationsLoading,
+    isError: familyRecommendationsError,
+  } = useQuery<any[]>({
+    queryKey: [familyRecommendationsPath || "/api/recommendations?family=true"],
+    queryFn: async () => {
+      const response = await apiRequest("GET", familyRecommendationsPath);
+      return response.json();
+    },
+    enabled: showFamilyData === true && isFamilyGroupOwner && !!familyGroupId,
+    staleTime: 10 * 60 * 1000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
   });
 
-  const generatedInsights = (generatedRecommendations || []).map((recommendation) => ({
+  const familyGeneratedInsights = getRecommendationsWithUsageFallback(
+    familyRecommendations,
+    familySubscriptions,
+  ).map((recommendation) => {
+    const sub = familySubscriptions.find(
+      (subscription: any) => String(subscription.id) === String(recommendation.subscriptionId),
+    );
+    return {
+      ...recommendation,
+      memberName: sub ? getFamilyMemberLabel(sub, familyData?.members || [], user?.id) : "Family member",
+      potentialSavings: recommendation.savings ?? null,
+      priority: recommendation.confidence >= 0.9 ? 1 : 2,
+      isRead: false,
+      source: recommendation.source,
+    };
+  });
+
+  const generatedInsights = getRecommendationsWithUsageFallback(
+    generatedRecommendations,
+    personalSubscriptions,
+  ).map((recommendation) => ({
     ...recommendation,
-    potentialSavings: recommendation.potentialSavings ?? recommendation.savings ?? null,
-    priority: recommendation.priority ?? (recommendation.confidence >= 0.9 ? 1 : 2),
+    potentialSavings: recommendation.savings ?? null,
+    priority: recommendation.confidence >= 0.9 ? 1 : 2,
     isRead: false,
+    source: recommendation.source,
   }));
-  const filteredPersonalInsights = filterBehavioralInsights(personalInsights as any[] | undefined);
   const filterFinalInsights = (items: any[] | undefined) =>
     (items || []).filter((item: any) =>
       !item?.subscriptionId || approvedInsightIds.has(String(item.subscriptionId))
     );
-  const insights = showFamilyData
-    ? filterFinalInsights(familyData?.insights)
+  const insights: InsightWithMemberLabel[] = showFamilyData
+    ? isFamilyGroupOwner
+      ? filterFinalInsights(familyGeneratedInsights)
+      : filterFinalInsights(familyData?.insights)
     : filteredPersonalInsights.length
       ? filteredPersonalInsights
       : filterFinalInsights(generatedInsights);
   const insightsLoading = showFamilyData
-    ? familyDataLoading
+    ? familyDataLoading || (isFamilyGroupOwner && familyRecommendationsLoading)
     : personalInsightsLoading || recommendationsLoading;
 
   // Force refetch of behavioral insights when page loads
@@ -302,6 +355,29 @@ export default function Insights() {
               <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-300">
                 A sharper view of waste, value, and the actions that matter most so your subscriptions work harder for you.
               </p>
+              <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+                {showFamilyData ? (
+                  isFamilyGroupOwner ? (
+                    <>
+                      Gemini uses approved subscription and usage details from you and your family members to create owner-visible recommendations. Raw Gmail content and member email addresses are not sent.{" "}
+                      <a className="underline" href="/privacy">Privacy details</a>
+                    </>
+                  ) : (
+                    "The family owner can view AI recommendations for the group's shared subscriptions."
+                  )
+                ) : (
+                  <>
+                    Gemini recommendations use approved subscription and usage details, not raw Gmail content.{" "}
+                    <a className="underline" href="/privacy">Privacy details</a>
+                  </>
+                )}
+              </p>
+              {((showFamilyData && isFamilyGroupOwner && familyRecommendationsError)
+                || (!showFamilyData && recommendationsError)) && (
+                <p className="mt-2 text-xs text-amber-700 dark:text-amber-300" role="status">
+                  Gemini recommendations could not be loaded; showing usage-based actions where available.
+                </p>
+              )}
             </div>
             <div className="rounded-2xl border border-slate-200/70 bg-white/70 px-4 py-3 backdrop-blur-sm dark:border-white/10 dark:bg-white/10">
               <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-600 dark:text-slate-300">Opportunity focus</p>
@@ -399,7 +475,7 @@ export default function Insights() {
                 <div className="space-y-3">
                   {(insights as any)
                     ?.filter((i: any) => i?.priority === 1)
-                    ?.map((insight: Insight) => {
+                    ?.map((insight: InsightWithMemberLabel) => {
                       const Icon = getInsightIcon(insight.type);
                       return (
                         <div
@@ -416,6 +492,16 @@ export default function Insights() {
                               <Badge variant="secondary" className="text-xs">
                                 {insight.type}
                               </Badge>
+                              {insight.memberName && (
+                                <Badge variant="outline" className="text-xs">
+                                  {insight.memberName}
+                                </Badge>
+                              )}
+                              {insight.source === "usage" && (
+                                <Badge variant="outline" className="text-xs">
+                                  Usage-based
+                                </Badge>
+                              )}
                             </div>
                             <p className="text-sm text-muted-foreground">
                               {insight.description}
@@ -470,6 +556,16 @@ export default function Insights() {
                           <Badge variant="secondary" className="text-xs">
                             {insight.type}
                           </Badge>
+                          {insight.memberName && (
+                            <Badge variant="outline" className="text-xs">
+                              {insight.memberName}
+                            </Badge>
+                          )}
+                          {insight.source === "usage" && (
+                            <Badge variant="outline" className="text-xs">
+                              Usage-based
+                            </Badge>
+                          )}
                           {insight.priority === 1 && (
                             <Badge className="bg-chart-5/10 text-chart-5 text-xs">
                               High Priority

@@ -22,6 +22,7 @@ export default defineConfig({
     alias: {
       '@': resolve(__dirname, './client/src'),
       '@shared': resolve(__dirname, './shared'),
+      'npm:@google/genai@3.3.0': resolve(__dirname, './node_modules/@google/genai'),
     },
   },
 });

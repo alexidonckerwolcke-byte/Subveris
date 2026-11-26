@@ -187,6 +187,8 @@ export interface AIRecommendation {
   subscriptionId: string;
   alternativeName?: string;
   confidence: number;
+  savingsEstimateAvailable?: boolean;
+  source?: "gemini" | "usage";
 }
 
 // Users table (keeping the existing one)

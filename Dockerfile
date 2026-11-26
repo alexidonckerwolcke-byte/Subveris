@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Builder stage: install dependencies and build the Vite client.
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 WORKDIR /app
 
 # Copy package metadata and install all dependencies for the build.
@@ -17,7 +17,7 @@ RUN npm run build && \
 
 
 # Runtime stage: use the built static assets and the root server.
-FROM node:20-alpine AS runtime
+FROM node:22-alpine AS runtime
 WORKDIR /app
 
 RUN apk add --no-cache dumb-init curl
@@ -34,7 +34,7 @@ COPY --from=builder /app/public ./public
 
 EXPOSE 3000
 
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD /bin/sh -c 'curl -f http://localhost:${PORT:-3000}/api/health || exit 1'
 
 ENTRYPOINT ["dumb-init", "--"]

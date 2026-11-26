@@ -19,6 +19,25 @@ function normalizeMembershipUserId(member: any): string | undefined {
   return normalizeId(member?.userId || member?.user_id);
 }
 
+export function getFamilyMemberLabel(
+  subscription: any,
+  members: any[] = [],
+  currentUserId?: string,
+): string {
+  const ownerId = normalizeSubscriptionOwnerId(subscription);
+  if (ownerId && ownerId === currentUserId) return "You";
+
+  const memberIndex = members.findIndex((member) => normalizeMembershipUserId(member) === ownerId);
+  if (memberIndex < 0) return "Family member";
+
+  const member = members[memberIndex];
+  return member?.displayName
+    || member?.full_name
+    || member?.name
+    || member?.email
+    || `Family member ${memberIndex + 1}`;
+}
+
 function isOwnerFromMembers(familyData: any, currentUserId?: string): boolean {
   if (!currentUserId || !Array.isArray(familyData?.members)) return false;
   return familyData.members.some((member: any) => {

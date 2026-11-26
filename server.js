@@ -3,10 +3,14 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createClient } from '@supabase/supabase-js';
+import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import { setSecurityHeaders } from './server/security-headers.js';
+import { generateGeminiRecommendations } from './server/gemini-recommendations.js';
+import { checkBackendReadiness } from './server/runtime-readiness.js';
+import { getAdvancedRenewalDateKey, getZonedDateKey } from './shared/renewal-date.js';
 
-dotenv.config();
+dotenv.config({ path: ['.env.local', '.env'] });
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,15 +72,15 @@ function pruneLocalLogs() {
 pruneLocalLogs();
 
 // Initialize Supabase
-const supabaseUrl = process.env.SUPABASE_URL || 'https://xuilgccacufwinvkocfl.supabase.co';
+const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SERVICE_ROLE_KEY;
 
 let supabase = null;
-if (supabaseServiceRoleKey) {
+if (supabaseUrl && supabaseServiceRoleKey) {
   supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
   console.log('✓ Supabase initialized with service role key');
 } else {
-  console.warn('⚠ SUPABASE_SERVICE_ROLE_KEY or SERVICE_ROLE_KEY not set - API endpoints will not work');
+  console.warn('⚠ Supabase service-role access is unavailable; API requests will use the configured remote API.');
 }
 
 // Helper to parse JSON body
@@ -163,7 +167,11 @@ const getUser = async (authHeader) => {
   }
 };
 
-const REMOTE_API_BASE = process.env.VITE_API_URL || process.env.SUPABASE_API_URL || process.env.SUPABASE_FUNCTIONS_URL || 'https://xuilgccacufwinvkocfl.supabase.co/functions/v1/api';
+const REMOTE_API_BASE = process.env.VITE_API_URL
+  || process.env.SUPABASE_API_URL
+  || process.env.SUPABASE_FUNCTIONS_URL
+  || (supabaseUrl ? `${supabaseUrl.replace(/\/$/, '')}/functions/v1/api` : '');
+const remoteApiAnonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
 const STRIPE_PREMIUM_PRICE_ID = process.env.STRIPE_PREMIUM_PRICE_ID || process.env.VITE_STRIPE_PREMIUM_PRICE_ID || '';
 const STRIPE_FAMILY_PRICE_ID = process.env.STRIPE_FAMILY_PRICE_ID || process.env.VITE_STRIPE_FAMILY_PRICE_ID || '';
 
@@ -184,6 +192,13 @@ const RUNTIME_CONFIG = {
   VITE_SUPABASE_ANON_KEY: process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '',
   VITE_API_URL: process.env.VITE_API_URL || process.env.SUPABASE_API_URL || process.env.SUPABASE_FUNCTIONS_URL || '',
 };
+
+if (process.env.NODE_ENV === 'production' && !supabase && !REMOTE_API_BASE) {
+  throw new Error('Production startup requires SUPABASE_URL and backend access via a service-role key or remote API.');
+}
+if (process.env.NODE_ENV === 'production' && !supabase && REMOTE_API_BASE && !remoteApiAnonKey) {
+  throw new Error('Production startup with a remote API requires SUPABASE_ANON_KEY or VITE_SUPABASE_ANON_KEY.');
+}
 
 function injectRuntimeConfig(html) {
   const configScript = `<script>window.__SUPABASE_CONFIG__ = ${JSON.stringify(RUNTIME_CONFIG)};</script>`;
@@ -341,8 +356,19 @@ const server = http.createServer(async (req, res) => {
     
     // Health check endpoint
     if (urlPath === '/api/health' && req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ok', timestamp: new Date().toISOString() }));
+      const readiness = await checkBackendReadiness({
+        supabaseUrl,
+        supabaseServiceRoleKey: supabase ? supabaseServiceRoleKey : '',
+        remoteApiAnonKey,
+        remoteApiBase: REMOTE_API_BASE,
+      });
+      res.writeHead(readiness.ready ? 200 : 503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        status: readiness.ready ? 'ok' : 'error',
+        dependency: readiness.dependency,
+        ...(readiness.error ? { error: readiness.error } : {}),
+        timestamp: new Date().toISOString(),
+      }));
       return;
     }
     
@@ -520,18 +546,54 @@ const server = http.createServer(async (req, res) => {
         const { data, error } = await subscriptionsQuery;
 
         if (error) {
-          console.log('Subscriptions error:', error.message);
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify([]));
+          console.error('Subscriptions error:', error.message);
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Failed to fetch subscriptions' }));
           return;
+        }
+
+        const timeZone = user.user_metadata?.timezone || 'UTC';
+        const now = new Date();
+        const currentBillingMonth = getZonedDateKey(now, timeZone).slice(0, 7);
+        for (const subscription of data || []) {
+          if (
+            subscription.is_detected !== false ||
+            !['active', 'unused', 'to-cancel'].includes(subscription.status)
+          ) {
+            continue;
+          }
+          const nextBillingDate = getAdvancedRenewalDateKey(
+            subscription.next_billing_at,
+            subscription.frequency,
+            now,
+            timeZone,
+          );
+          if (!nextBillingDate) continue;
+          const { error: updateError } = await supabase
+            .from('subscriptions')
+            .update({
+              next_billing_at: nextBillingDate,
+              billing_month: currentBillingMonth,
+              updated_at: now.toISOString(),
+            })
+            .eq('id', subscription.id)
+            .eq('user_id', user.id);
+          if (updateError) {
+            console.error(`Failed to advance renewal date for subscription ${subscription.id}:`, updateError);
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Failed to advance overdue renewal dates' }));
+            return;
+          }
+          subscription.next_billing_at = nextBillingDate;
+          subscription.billing_month = currentBillingMonth;
         }
 
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(data || []));
       } catch (error) {
         console.error('Error fetching subscriptions:', error);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify([]));
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Failed to fetch subscriptions' }));
       }
       return;
     }
@@ -1040,26 +1102,108 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      const apiKey = process.env.GEMINI_API_KEY?.trim();
+      if (!apiKey) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Gemini recommendations are not configured on this server' }));
+        return;
+      }
+
       try {
-        const { data, error } = await supabase
-          .from('insights')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('created_at', { ascending: false });
+        const requestUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+        const familyMode = requestUrl.searchParams.get('family') === 'true';
+        const baseQuery = supabase
+          .from('subscriptions')
+          .select('id,user_id,name,category,amount,currency,frequency,status,monthly_usage_count,usage_count,last_used_at,next_billing_at,is_detected,deleted_at')
+          .is('deleted_at', null);
+        let subscriptionsQuery = baseQuery.eq('user_id', user.id);
+
+        if (familyMode) {
+          const familyGroupId = requestUrl.searchParams.get('familyGroupId');
+          if (!familyGroupId) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Family group ID is required' }));
+            return;
+          }
+
+          const { data: familyGroup, error: familyGroupError } = await supabase
+            .from('family_groups')
+            .select('id,owner_id')
+            .eq('id', familyGroupId)
+            .maybeSingle();
+          if (familyGroupError) {
+            console.error('Failed to verify family recommendation group:', familyGroupError.code || 'database error');
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Failed to verify family group' }));
+            return;
+          }
+          if (!familyGroup || familyGroup.owner_id !== user.id) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Only the family owner can request family recommendations' }));
+            return;
+          }
+
+          const [{ data: settings, error: settingsError }, { data: ownerPlan, error: ownerPlanError }, { data: members, error: membersError }] = await Promise.all([
+            supabase
+              .from('family_group_settings')
+              .select('show_family_data')
+              .eq('family_group_id', familyGroupId)
+              .maybeSingle(),
+            supabase
+              .from('user_subscriptions')
+              .select('plan_type,status')
+              .eq('user_id', user.id)
+              .maybeSingle(),
+            supabase
+              .from('family_group_members')
+              .select('user_id')
+              .eq('family_group_id', familyGroupId),
+          ]);
+          if (settingsError || ownerPlanError || membersError) {
+            console.error('Failed to load family recommendation permissions:', settingsError?.code || ownerPlanError?.code || membersError?.code || 'database error');
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Failed to verify family recommendation access' }));
+            return;
+          }
+          if (settings?.show_family_data !== true) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Family data sharing is not enabled' }));
+            return;
+          }
+          if (!ownerPlan || ownerPlan.status !== 'active' || !['premium', 'family'].includes(ownerPlan.plan_type || '')) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'An active eligible family plan is required' }));
+            return;
+          }
+
+          const familyUserIds = Array.from(new Set([
+            user.id,
+            ...(members || []).map((member) => member.user_id),
+          ]));
+          subscriptionsQuery = baseQuery.in('user_id', familyUserIds);
+        }
+
+        const { data, error } = await subscriptionsQuery;
 
         if (error) {
-          console.log('Insights error:', error.message);
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify([]));
+          console.error('Failed to load recommendation context:', error.code || error.name || 'database error');
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Failed to load subscription data for recommendations' }));
           return;
         }
 
+        const recommendations = await generateGeminiRecommendations(
+          data || [],
+          new GoogleGenAI({ apiKey }),
+          new Date(),
+          user.user_metadata?.timezone || "UTC"
+        );
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(data || []));
+        res.end(JSON.stringify(recommendations));
       } catch (error) {
-        console.error('Error fetching recommendations:', error);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify([]));
+        console.error('Gemini recommendation generation failed:', error?.status || error?.name || 'provider error');
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Gemini recommendations are temporarily unavailable' }));
       }
       return;
     }

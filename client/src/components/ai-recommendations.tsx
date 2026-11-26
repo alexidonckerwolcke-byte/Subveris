@@ -114,7 +114,7 @@ export function AIRecommendations({
           </div>
           <div>
             <CardTitle className="text-lg font-semibold">AI Recommendations</CardTitle>
-            <p className="text-xs text-muted-foreground">Powered by advanced subscription intelligence</p>
+            <p className="text-xs text-muted-foreground">Personalized by Gemini using your subscription and usage data</p>
           </div>
         </div>
         <Button
@@ -154,8 +154,9 @@ export function AIRecommendations({
                       <span className="text-sm font-semibold text-foreground">{rec.title}</span>
                     </div>
                     <div className="flex items-center gap-1 text-sm font-semibold text-chart-2">
-                      <span>Save {formatAmount(rec.savings, rec.currency as Currency)}</span>
-                      <span className="text-muted-foreground">/mo</span>
+                      {(rec.savingsEstimateAvailable ?? (rec.type === "cancel"))
+                        ? <span>Potential savings: {formatAmount(rec.savings, rec.currency as Currency)}/mo</span>
+                        : <span className="text-muted-foreground">Savings not verified</span>}
                     </div>
                   </div>
                   <p className="text-sm leading-5 text-muted-foreground">{rec.description}</p>
@@ -174,20 +175,22 @@ export function AIRecommendations({
                     <div className="rounded-lg border border-border/70 bg-muted/5 p-1.5">
                       <p className="text-muted-foreground">Suggested spend</p>
                       <p className="mt-1 font-semibold text-chart-2">
-                        {formatAmount(rec.suggestedCost, rec.currency as Currency)}
+                        {(rec.savingsEstimateAvailable ?? (rec.type === "cancel"))
+                          ? formatAmount(rec.suggestedCost, rec.currency as Currency)
+                          : "Not estimated"}
                       </p>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span className="inline-flex items-center gap-2 rounded-full border border-border px-2 py-1">
                       <span className="h-2 w-2 rounded-full bg-chart-2" />
-                      {Math.round(rec.confidence * 100)}% confidence
+                      {Math.round(rec.confidence * 100)}% AI confidence
                     </span>
                     <span className="inline-flex items-center gap-2 rounded-full border border-border px-2 py-1">
                       <span className="font-medium text-foreground">Impact:</span>
-                      {rec.currentCost > 0
+                      {(rec.savingsEstimateAvailable ?? (rec.type === "cancel")) && rec.currentCost > 0
                         ? `${Math.round((rec.savings / rec.currentCost) * 100)}% lower cost`
-                        : "Immediate savings"}
+                        : "Savings not verified"}
                     </span>
                   </div>
                 </div>
