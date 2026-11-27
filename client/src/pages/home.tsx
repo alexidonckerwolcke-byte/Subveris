@@ -272,18 +272,14 @@ export default function HomePage() {
           </div>
 
           <div className="home-hero-media">
-            <picture>
-              <source media="(max-width: 767px)" srcSet="/assets/dashboard-hero-768.webp" type="image/webp" />
-              <source srcSet="/assets/dashboard-hero.webp" type="image/webp" />
-              <img
-                src="/assets/dashboard-hero.png"
-                alt="Subveris dashboard showing subscription spending and upcoming renewals"
-                width={1600}
-                height={922}
-                {...{ fetchpriority: "high" }}
-                decoding="async"
-              />
-            </picture>
+            <img
+              src="/assets/subscriptions-hero.png"
+              alt="Subveris subscriptions view showing services, activity, renewals, and usage"
+              width={2026}
+              height={1180}
+              {...{ fetchpriority: "high" }}
+              decoding="sync"
+            />
           </div>
 
           <motion.div
