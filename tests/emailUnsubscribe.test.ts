@@ -149,4 +149,26 @@ describe("weekly digest unsubscribe email", () => {
     expect(await handler(request()).then((response) => response.status)).toBe(401);
     expect(await handler(request()).then((response) => response.status)).toBe(429);
   });
+
+  it("does not grant wildcard cross-origin access to the unsubscribe capability endpoint", async () => {
+    const env = {
+      SUPABASE_URL: "https://project.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role",
+      UNSUBSCRIBE_TOKEN_SECRET: "test-secret-with-at-least-thirty-two-bytes",
+    };
+    const handler = createEmailUnsubscribeHandler({
+      getEnv: (name) => env[name],
+      createClient: vi.fn(),
+    });
+
+    const response = await handler(
+      new Request("https://project.supabase.co/functions/v1/email-unsubscribe", {
+        method: "OPTIONS",
+        headers: { Origin: "https://attacker.invalid" },
+      }),
+    );
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get("access-control-allow-origin")).toBeNull();
+  });
 });

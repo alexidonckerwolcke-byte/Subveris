@@ -2,11 +2,45 @@ import { describe, it, expect, vi } from 'vitest';
 import request from 'supertest';
 import { apiFetch } from '../client/src/lib/api';
 import { createServer } from 'http';
-import { setSecurityHeaders } from '../server/security-headers.js';
+import {
+  filterProxyResponseHeaders,
+  isAllowedCorsOrigin,
+  setSecurityHeaders,
+} from '../server/security-headers.js';
 
 const testServer = process.env.VITE_API_URL || 'http://localhost:3000';
 
 describe('Security Hardening', () => {
+  describe('CORS policy', () => {
+    const allowedOrigins = new Set(['https://subveris.com', 'https://www.subveris.com']);
+
+    it('allows only explicitly configured origins in production', () => {
+      expect(isAllowedCorsOrigin('https://subveris.com', allowedOrigins)).toBe(true);
+      expect(isAllowedCorsOrigin('https://attacker.invalid', allowedOrigins)).toBe(false);
+    });
+
+    it('does not allow localhost origins in production', () => {
+      expect(isAllowedCorsOrigin('http://localhost:5173', allowedOrigins)).toBe(false);
+    });
+
+    it('allows localhost only when explicitly enabled for development', () => {
+      expect(isAllowedCorsOrigin('http://localhost:5173', allowedOrigins, true)).toBe(true);
+    });
+
+    it('does not forward upstream CORS or security headers through the proxy', () => {
+      const upstreamHeaders = new Headers({
+        'Access-Control-Allow-Origin': '*',
+        'Content-Security-Policy': 'default-src *',
+        'X-Frame-Options': 'ALLOWALL',
+        'Content-Type': 'application/json',
+      });
+
+      expect(filterProxyResponseHeaders(upstreamHeaders)).toEqual({
+        'content-type': 'application/json',
+      });
+    });
+  });
+
   describe('Input Validation', () => {
     it('should reject subscription with invalid name', async () => {
       const authToken = process.env.TEST_AUTH_TOKEN;
@@ -183,6 +217,14 @@ describe('Security Hardening', () => {
       expect(res.headers['permissions-policy']).toBeDefined();
       expect(res.headers['permissions-policy']).toContain('camera=()');
       expect(res.headers['permissions-policy']).toContain('microphone=()');
+    });
+
+    it('should include a restrictive Content-Security-Policy', async () => {
+      const res = await getSecurityHeaders();
+
+      expect(res.headers['content-security-policy']).toContain("default-src 'self'");
+      expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+      expect(res.headers['content-security-policy']).toContain("object-src 'none'");
     });
   });
 });

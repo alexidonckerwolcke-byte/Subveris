@@ -75,9 +75,10 @@ export async function subscribeToPush(
   vapidPublicKey: string
 ): Promise<PushSubscription> {
   try {
+    const applicationServerKey = new Uint8Array(urlBase64ToUint8Array(vapidPublicKey));
     const subscription = await registration.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+      applicationServerKey,
     });
     console.log('Push subscription created:', subscription);
     return subscription;

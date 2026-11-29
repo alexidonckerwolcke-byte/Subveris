@@ -1,11 +1,5 @@
 import { handleNotificationUnsubscribeRequest } from "../api/notification-preferences.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
-};
-
 interface UnsubscribeHandlerDependencies {
   getEnv: (name: string) => string | undefined;
   createClient: (
@@ -21,7 +15,6 @@ function htmlResponse(body: string, status: number): Response {
   return new Response(body, {
     status,
     headers: {
-      ...corsHeaders,
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
     },
@@ -51,7 +44,7 @@ export function createEmailUnsubscribeHandler({
     }
 
     if (req.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders });
+      return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
     }
 
     const forwardedFor = req.headers.get("cf-connecting-ip") ??
@@ -85,7 +78,6 @@ export function createEmailUnsubscribeHandler({
         tokenSecret,
       );
       const headers = new Headers(response.headers);
-      for (const [name, value] of Object.entries(corsHeaders)) headers.set(name, value);
       return new Response(response.body, {
         status: response.status,
         headers,

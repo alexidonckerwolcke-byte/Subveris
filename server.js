@@ -5,7 +5,11 @@ import { fileURLToPath } from 'url';
 import { createClient } from '@supabase/supabase-js';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
-import { setSecurityHeaders } from './server/security-headers.js';
+import {
+  filterProxyResponseHeaders,
+  isAllowedCorsOrigin,
+  setSecurityHeaders,
+} from './server/security-headers.js';
 import { generateGeminiRecommendations } from './server/gemini-recommendations.js';
 import { checkBackendReadiness } from './server/runtime-readiness.js';
 import { getAdvancedRenewalDateKey, getZonedDateKey } from './shared/renewal-date.js';
@@ -108,29 +112,49 @@ const parseRawBody = (req) => {
   });
 };
 
-// Simple in-memory rate limiter (IP-based)
-const rateLimitMap = new Map();
-const RATE_LIMIT_WINDOW = 60000; // 1 minute
-const RATE_LIMIT_MAX_REQUESTS = 100; // per IP per minute
+// Per-process rate limits. Production deployments should place this behind a
+// shared Redis/Supabase store; the in-memory buckets prevent a single instance
+// from accepting an unbounded burst but do not replace distributed enforcement.
+const rateLimitMaps = new Map();
 
-const checkRateLimit = (ip) => {
+function getRateLimitBucket(bucketName) {
+  if (!rateLimitMaps.has(bucketName)) rateLimitMaps.set(bucketName, new Map());
+  return rateLimitMaps.get(bucketName);
+}
+
+function checkRateLimit(ip, bucketName = 'general', maxRequests = 100, windowMs = 60000) {
+  const map = getRateLimitBucket(bucketName);
   const key = ip || 'unknown';
   const now = Date.now();
-  const data = rateLimitMap.get(key) || { count: 0, resetAt: now + RATE_LIMIT_WINDOW };
-  
-  if (now > data.resetAt) {
+  const data = map.get(key) || { count: 0, resetAt: now + windowMs };
+
+  if (now >= data.resetAt) {
     data.count = 0;
-    data.resetAt = now + RATE_LIMIT_WINDOW;
+    data.resetAt = now + windowMs;
   }
-  
+
   data.count++;
-  rateLimitMap.set(key, data);
-  
-  if (data.count > RATE_LIMIT_MAX_REQUESTS) {
-    return false;
+  map.set(key, data);
+  return data.count <= maxRequests;
+}
+
+function getClientIp(req) {
+  // Only accept forwarded addresses when explicitly deployed behind a trusted proxy.
+  if (process.env.TRUST_PROXY === '1') {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.length > 0) {
+      return forwarded.split(',').at(-1)?.trim() || req.socket.remoteAddress || 'unknown';
+    }
   }
-  return true;
-};
+  return req.socket.remoteAddress || 'unknown';
+}
+
+const ALLOWED_ORIGINS = new Set(
+  (process.env.ALLOWED_ORIGINS || 'https://subveris.com,https://www.subveris.com')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+);
 
 // Validate subscription input fields
 const validateSubscriptionData = (data) => {
@@ -246,12 +270,7 @@ async function proxyStripeRequest(req, res, pathSuffix) {
     
     console.log(`[Proxy Response] Status: ${remoteRes.status}, Length: ${responseBody.byteLength}, Preview: ${bodyText.substring(0, 200)}`);
 
-    const responseHeaders = {};
-    remoteRes.headers.forEach((value, key) => {
-      if (key.toLowerCase() === 'transfer-encoding') return;
-      if (key.toLowerCase() === 'content-encoding') return; // Remove encoding since we decompressed
-      responseHeaders[key] = value;
-    });
+    const responseHeaders = filterProxyResponseHeaders(remoteRes.headers);
 
     if (!remoteRes.ok) {
       console.error(`[Proxy Error] ${remoteRes.status} from ${remoteUrl}:`, bodyText);
@@ -328,21 +347,46 @@ const server = http.createServer(async (req, res) => {
   // Keep request logs free of query strings, which may contain sensitive values.
   console.log(`[${new Date().toISOString()}] [${req.method}] ${urlPath}`);
 
-  // Apply rate limiting
-  const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
-  if (!checkRateLimit(clientIp)) {
-    console.warn(`[Rate Limit] Blocking IP: ${clientIp}`);
+  const clientIp = getClientIp(req);
+  const lowerPath = urlPath.toLowerCase();
+  const bucketName = lowerPath.includes('recommendation') || lowerPath.includes('gemini')
+    ? 'ai'
+    : /(?:login|password|reset|auth|checkout)/.test(lowerPath)
+      ? 'auth'
+      : 'general';
+  const limits = bucketName === 'ai'
+    ? [10, 60000]
+    : bucketName === 'auth'
+      ? [20, 60000]
+      : [100, 60000];
+
+  if (!checkRateLimit(clientIp, bucketName, limits[0], limits[1])) {
+    console.warn(`[Rate Limit] Blocking IP bucket=${bucketName}`);
     res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
     res.end(JSON.stringify({ error: 'Too many requests' }));
     return;
   }
 
   setSecurityHeaders(res);
-  
-  // Set CORS headers
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+  const requestOrigin = req.headers.origin;
+  if (!isAllowedCorsOrigin(
+    requestOrigin,
+    ALLOWED_ORIGINS,
+    process.env.NODE_ENV !== 'production',
+  )) {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Origin not allowed' }));
+    return;
+  }
+
+  if (requestOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', requestOrigin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+  }
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Session-Id, X-CSRF-Token');
   
   if (req.method === 'OPTIONS') {
     res.writeHead(200);

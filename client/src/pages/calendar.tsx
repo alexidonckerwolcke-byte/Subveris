@@ -79,7 +79,7 @@ export default function Calendar() {
       return res.json();
     },
     // Optimistic update so UI reflects change immediately
-    onMutate: async ({ subscriptionId, newDate }: { subscriptionId: string; newDate: string }) => {
+    onMutate: async ({ subscriptionId, newDate }: { subscriptionId: string; newDate: string; autoAdvanced?: boolean }) => {
       console.log('[calendar] onMutate', { subscriptionId, newDate });
       await queryClient.cancelQueries({ queryKey: ["/api/subscriptions"] });
       const previous = queryClient.getQueryData<Subscription[]>(["/api/subscriptions"]);
