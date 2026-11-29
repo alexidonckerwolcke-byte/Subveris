@@ -29,7 +29,9 @@ export async function checkBackendReadiness({
           Authorization: `Bearer ${supabaseServiceRoleKey}`,
         }
         : useLocalSupabase
-          ? undefined
+          ? {
+            apikey: remoteApiAnonKey || supabaseServiceRoleKey,
+          }
           : {
             apikey: remoteApiAnonKey,
             Authorization: `Bearer ${remoteApiAnonKey}`,

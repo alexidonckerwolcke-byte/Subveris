@@ -36,11 +36,15 @@ describe('backend readiness', () => {
     await expect(checkBackendReadiness({
       supabaseUrl: 'https://project.example.test/',
       supabaseServiceRoleKey: 'service-role-key',
+      remoteApiAnonKey: 'public-anon-key',
       remoteApiBase: 'https://unused.example.test/functions/v1/api',
       fetchImpl,
     })).resolves.toEqual({ ready: true, dependency: 'supabase' });
     expect(fetchImpl).toHaveBeenNthCalledWith(1, 'https://project.example.test/auth/v1/health',
-      expect.objectContaining({ signal: expect.any(AbortSignal) }));
+      expect.objectContaining({
+        headers: { apikey: 'public-anon-key' },
+        signal: expect.any(AbortSignal),
+      }));
     expect(fetchImpl).toHaveBeenNthCalledWith(2, 'https://project.example.test/rest/v1/users?select=id&limit=1',
       expect.objectContaining({
         headers: {
