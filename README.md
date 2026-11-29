@@ -16,6 +16,7 @@ SUPABASE_ANON_KEY=your_supabase_anon_key
 SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
 STRIPE_SECRET_KEY=your_stripe_secret_key
 STRIPE_WEBHOOK_SECRET=your_stripe_webhook_signing_secret
+UNSUBSCRIBE_TOKEN_SECRET=generate_a_random_secret_at_least_32_bytes_long
 STRIPE_PREMIUM_PRICE_ID=price_1T3jhIJpTYwzr88x8pGboTSU
 STRIPE_FAMILY_PRICE_ID=price_1T3jikJpTYwzr88xIxkKHkKu
 VITE_STRIPE_PREMIUM_PRICE_ID=price_1T3jhIJpTYwzr88x8pGboTSU
@@ -26,6 +27,9 @@ NODE_ENV=development  # or production
 ```
 
 Use `.env.example` as the template and do not commit `.env` to source control.
+Configure `UNSUBSCRIBE_TOKEN_SECRET` in Supabase Edge Function secrets and the GitHub Actions `production` environment. Keep it stable so existing email unsubscribe links remain valid; rotating it invalidates previously sent links.
+
+Deploy both `supabase/functions/api` and `supabase/functions/email-unsubscribe` after configuring the secret. The dedicated unsubscribe function allows public requests only for signed unsubscribe tokens; ordinary links show a confirmation page, while email clients can use the RFC 8058 one-click POST.
 
 ### Installation
 

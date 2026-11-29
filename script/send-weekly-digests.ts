@@ -13,6 +13,7 @@ if (fs.existsSync(envPathLocal)) {
 
 import { createClient } from '@supabase/supabase-js';
 import { emailService } from '../server/email.js';
+import { shouldSendWeeklyDigest } from '../supabase/functions/api/notification-preferences.ts';
 
 // Fix env names: allow Vite-style settings to provide Supabase runtime config
 if (!process.env.SUPABASE_URL && process.env.VITE_SUPABASE_URL) {
@@ -102,6 +103,16 @@ async function sendSingleTestDigest() {
     return;
   }
 
+  const { data: testUser, error: testUserError } = await supabase
+    .from('users')
+    .select('id')
+    .eq('email', testUserEmail)
+    .maybeSingle();
+  if (testUserError || !testUser?.id) {
+    console.error('[Weekly Digest] Could not find an account for TEST_USER_EMAIL:', testUserError?.message ?? 'not found');
+    return;
+  }
+
   console.log(`[Weekly Digest] TEST_RUN enabled. Sending digest directly to ${testUserEmail}`);
 
   const digestData = {
@@ -112,7 +123,7 @@ async function sendSingleTestDigest() {
     topSubscriptions: [],
   };
 
-  const result = await emailService.sendWeeklyDigest('manual-test', testUserEmail, digestData);
+  const result = await emailService.sendWeeklyDigest(testUser.id, testUserEmail, digestData);
 
   if (result.success) {
     console.log(`[Weekly Digest] Sent test digest to ${testUserEmail}`);
@@ -131,31 +142,12 @@ async function sendWeeklyDigests() {
   }
 
   try {
-    // Get all users who have weekly digest enabled
-    let result = await supabase
-      .from('notification_preferences')
-      .select('user_id')
-      .eq('weekly_digest', true);
-
-    result = await maybeRetryWithAnon(result, async () =>
-      supabase.from('notification_preferences').select('user_id').eq('weekly_digest', true)
-    );
-
-    const { data: preferences, error: prefError } = result;
-
-    if (prefError) {
-      console.error('[Weekly Digest] Error fetching preferences:', prefError);
-      return;
-    }
-
-    const enabledUserIds = new Set<string>(preferences?.map((pref) => pref.user_id) || []);
-
     let prefRowResult = await supabase
       .from('notification_preferences')
-      .select('user_id');
+      .select('user_id,email_notifications,weekly_digest');
 
     prefRowResult = await maybeRetryWithAnon(prefRowResult, async () =>
-      supabase.from('notification_preferences').select('user_id')
+      supabase.from('notification_preferences').select('user_id,email_notifications,weekly_digest')
     );
 
     const { data: preferenceRows, error: preferenceRowsError } = prefRowResult;
@@ -165,7 +157,15 @@ async function sendWeeklyDigests() {
       return;
     }
 
-    const existingPrefUserIds = new Set<string>(preferenceRows?.map((pref) => pref.user_id) || []);
+    const preferencesByUserId = new Map(
+      preferenceRows?.map((preference) => [preference.user_id, preference]) || [],
+    );
+    const existingPrefUserIds = new Set<string>(preferencesByUserId.keys());
+    const enabledUserIds = new Set(
+      (preferenceRows ?? [])
+        .filter((preference) => shouldSendWeeklyDigest(preference))
+        .map((preference) => preference.user_id),
+    );
 
     // Include users who have no notification preference row yet, because defaults are enabled
     let userResult = await supabase

@@ -10,12 +10,26 @@ import {
 } from "../../../shared/month-boundary.ts";
 import { getAdvancedRenewalDateKey, getZonedDateKey } from "../../../shared/renewal-date.js";
 import { handleAffiliateApiRequest } from "./affiliate.ts";
+import { isAdminRequest } from "./admin-auth.ts";
 import { getStripePlanPriceIds, resolveStripeCheckoutPrice } from "./stripe-price.ts";
+import {
+  checkoutCompletionError,
+  getStripeResourceId,
+  validateCheckoutSession,
+  validateCheckoutSessionOwner,
+} from "./checkout-session-validation.ts";
 import {
   isStripeCustomerCurrencyConflict,
   resolveStripeCustomerCurrencyTransition,
 } from "./stripe-currency-transition.ts";
+import {
+  persistNotificationUnsubscribe,
+  resolveUnsubscribePreference,
+  shouldSendRenewalReminder,
+} from "./notification-preferences.ts";
+import { createEmailUnsubscribeDetails } from "../../../shared/unsubscribe-token.js";
 import { generateGeminiRecommendations } from "../../../server/gemini-recommendations.js";
+import { extractVerifiedBearerUserId } from "./auth.ts";
 
 declare const Deno: {
   env: { get(name: string): string | undefined };
@@ -93,11 +107,6 @@ function resolveExtensionSessionUserId(sessionToken: string | null): string | nu
 }
 
 function validateCsrfSession(req: Request, userId: string | null): boolean {
-  const testUserIdHeader = req.headers.get("x-test-user-id");
-  if (testUserIdHeader) {
-    return true;
-  }
-
   // Bearer tokens are not attached automatically by browsers, so cross-site
   // requests cannot forge the authenticated mutation. Do not depend on the
   // instance-local CSRF map for these requests in the Edge Function runtime.
@@ -140,7 +149,7 @@ function buildCorsHeaders(origin: string | null | undefined): Record<string, str
   return {
     "Access-Control-Allow-Origin": allowedOrigin,
     "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization,Content-Type,x-test-user-id,X-Session-Id,X-CSRF-Token",
+    "Access-Control-Allow-Headers": "Authorization,Content-Type,X-Session-Id,X-CSRF-Token",
     "Access-Control-Expose-Headers": "x-total-count",
     "Access-Control-Allow-Credentials": "true",
     "Access-Control-Max-Age": "86400",
@@ -588,13 +597,7 @@ function toErrorMessage(error: unknown): string {
   }
 }
 
-function extractUserId(req: Request): string | null {
-  // Allow x-test-user-id header for testing
-  const testUserId = req.headers.get("x-test-user-id");
-  if (testUserId) {
-    return testUserId;
-  }
-
+async function extractUserId(req: Request): Promise<string | null> {
   const authHeader = req.headers.get("authorization");
   if (!authHeader?.startsWith("Bearer ")) {
     const extensionSessionToken = req.headers.get("x-extension-session-token");
@@ -611,21 +614,8 @@ function extractUserId(req: Request): string | null {
     return extensionUserId;
   }
 
-  try {
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-
-    const payload = JSON.parse(
-      new TextDecoder().decode(
-        Uint8Array.from(
-          atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")).split("").map((c) => c.charCodeAt(0))
-        )
-      )
-    );
-    return payload.sub;
-  } catch {
-    return null;
-  }
+  if (!supabaseAuth) return null;
+  return extractVerifiedBearerUserId(req, supabaseAuth);
 }
 
 export function normalizeSubscriptionDate(sub: any): string | null {
@@ -918,16 +908,37 @@ async function sendRenewalReminders(daysAhead = 5): Promise<{ success: boolean; 
   const batches = await buildRenewalReminderBatches(daysAhead);
   const failures: { userId: string; email: string | null; error: string }[] = [];
   let sent = 0;
-  let skipped = 0;
+  const userIds = Object.keys(batches);
+  if (userIds.length === 0) {
+    return { success: true, sent, skipped: 0, failures };
+  }
+
+  const { data: preferences, error: preferencesError } = await supabase
+    .from("notification_preferences")
+    .select("user_id,email_notifications")
+    .in("user_id", userIds);
+  if (preferencesError) {
+    throw new Error(`Could not load renewal email preferences: ${preferencesError.message}`);
+  }
+  const preferenceByUserId = new Map(
+    (preferences ?? []).map((preference: { user_id: string; email_notifications: boolean | null }) => [
+      preference.user_id,
+      preference,
+    ]),
+  );
 
   for (const [userId, subs] of Object.entries(batches)) {
+    if (!shouldSendRenewalReminder(preferenceByUserId.get(userId))) {
+      continue;
+    }
+
     const email = await getUserEmail(userId);
     if (!email) {
       failures.push({ userId, email: null, error: "Missing user email" });
       continue;
     }
 
-    const result = await sendRenewalReminderEmail(email, subs);
+    const result = await sendRenewalReminderEmail(userId, email, subs);
     if (result.success) {
       sent += 1;
     } else {
@@ -1079,19 +1090,6 @@ function getAdminApiKey(): string | null {
   return Deno?.env?.get("ADMIN_API_KEY")?.trim() ?? null;
 }
 
-function isAdminRequest(req: Request): boolean {
-  const expected = getAdminApiKey();
-  if (!expected) return false;
-
-  const apiKey = req.headers.get("x-api-key")?.trim();
-  if (apiKey === expected) return true;
-
-  const authHeader = req.headers.get("authorization")?.trim();
-  if (authHeader === `Bearer ${expected}`) return true;
-
-  return false;
-}
-
 function isDateInDaysFromNow(date: Date, days: number, now = new Date()): boolean {
   const today = toDateOnlyLocal(now);
   if (!today) return false;
@@ -1123,10 +1121,28 @@ async function getUserEmail(userId: string): Promise<string | null> {
   return null;
 }
 
-async function sendRenewalReminderEmail(to: string, subscriptions: any[]): Promise<{ success: boolean; error?: string }> {
+async function sendRenewalReminderEmail(
+  userId: string | null,
+  to: string,
+  subscriptions: any[],
+): Promise<{ success: boolean; error?: string }> {
   const RESEND_API_KEY = Deno?.env?.get("RESEND_API_KEY")?.trim();
   const SENDGRID_API_KEY = Deno?.env?.get("SENDGRID_API_KEY")?.trim();
   const from = Deno?.env?.get("EMAIL_FROM")?.trim() || "noreply@subveris.com";
+  let unsubscribe: Awaited<ReturnType<typeof createEmailUnsubscribeDetails>> | null = null;
+  if (userId) {
+    try {
+      unsubscribe = await createEmailUnsubscribeDetails({
+        userId,
+        preference: "email_notifications",
+        supabaseUrl: SUPABASE_URL,
+        secret: Deno?.env?.get("UNSUBSCRIBE_TOKEN_SECRET") ?? "",
+      });
+    } catch (error) {
+      console.error("[Renewal] Could not create unsubscribe link.", error);
+      return { success: false, error: "Could not create email unsubscribe link." };
+    }
+  }
   const emailPayload = {
     subject: "Upcoming subscription renewal reminder",
     html: `
@@ -1136,6 +1152,7 @@ async function sendRenewalReminderEmail(to: string, subscriptions: any[]): Promi
         ${subscriptions.map(formatSubscriptionReminderLine).join("\n")}
       </ul>
       <p>If you want to make changes, open Subveris and update or cancel the subscription before the renewal date.</p>
+      ${unsubscribe ? `<p><a href="${unsubscribe.url}">Unsubscribe from renewal emails</a></p>` : ""}
     `,
   };
 
@@ -1151,6 +1168,7 @@ async function sendRenewalReminderEmail(to: string, subscriptions: any[]): Promi
           from,
           to,
           ...emailPayload,
+          ...(unsubscribe ? { headers: unsubscribe.headers } : {}),
         }),
       });
 
@@ -1176,6 +1194,7 @@ async function sendRenewalReminderEmail(to: string, subscriptions: any[]): Promi
           personalizations: [{
             to: [{ email: to }],
             subject: emailPayload.subject,
+            ...(unsubscribe ? { headers: unsubscribe.headers } : {}),
           }],
           from: { email: from },
           content: [{ type: "text/html", value: emailPayload.html }],
@@ -1895,8 +1914,8 @@ runtimeDeno?.serve?.(async (req: Request) => {
     });
     if (affiliateResponse) return sendCorsHeaders(affiliateResponse);
 
-    const requestUserId = extractUserId(req);
-    if (requestUserId && !req.headers.get("x-test-user-id")) {
+    const requestUserId = await extractUserId(req);
+    if (requestUserId) {
       let accountTimeZone = "UTC";
       try {
         const { data: authData, error: authError } = await supabase.auth.admin.getUserById(requestUserId);
@@ -1913,7 +1932,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
     }
 
     if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
-      const userId = extractUserId(req) || req.headers.get("x-test-user-id");
+      const userId = await extractUserId(req);
       const isPublicSecurityRoute = pathname === "/security/session";
       const isExtensionSessionRoute = pathname === "/security/extension-session";
       const isAdminRenewalRoute = pathname === "/admin/renewal-checks";
@@ -1931,7 +1950,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
     }
 
     if (pathname === "/security/session" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -1947,7 +1966,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
       }
 
       const rawToken = authHeader.slice(7);
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId || !rawToken) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -1962,7 +1981,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Refresh a stored Gmail grant after a Subveris login.
     if (pathname === "/auth/gmail-refresh" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId || !supabase) return sendJson({ error: "Unauthorized" }, { status: 401 });
       try {
         const { data: userData, error } = await supabase
@@ -1994,7 +2013,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Gmail connection status
     if (pathname === "/auth/gmail-status" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -2021,7 +2040,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
     }
 
     if (pathname === "/auth/gmail-disconnect" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) return sendJson({ error: "Unauthorized" }, { status: 401 });
 
       try {
@@ -2063,7 +2082,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Gmail OAuth URL generation
     if (pathname === "/auth/gmail-oauth-url" && (req.method === "GET" || req.method === "POST")) {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson(
           { error: "Unauthorized" },
@@ -2111,7 +2130,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Gmail OAuth token exchange
     if (pathname === "/auth/gmail-token" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson(
           { error: "Unauthorized" },
@@ -2200,7 +2219,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Extension detected subscriptions endpoint
     if (pathname === "/extension/detected-subscriptions" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -2380,7 +2399,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Extension session scan endpoint
     if (pathname === "/extension/session-scan" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -2431,7 +2450,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
     }
 
     if (pathname === "/cancellation-guides/scan" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) return sendJson({ error: "Login required" }, { status: 401 });
       const body = await req.json().catch(() => ({}));
       const websiteUrl = typeof body?.websiteUrl === "string" ? body.websiteUrl.trim() : "";
@@ -2449,7 +2468,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Get subscriptions
     if (pathname === "/subscriptions" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson([]);
       }
@@ -2475,7 +2494,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Update subscription fields
     if (pathname.match(/^\/subscriptions\/[^/]+$/) && req.method === "PATCH") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Login required" }, { status: 401 });
       }
@@ -2597,7 +2616,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Update subscription status endpoint alias
     if (pathname.match(/^\/subscriptions\/[^/]+\/status$/) && req.method === "PATCH") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Login required" }, { status: 401 });
       }
@@ -2639,7 +2658,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
     }
 
     if (pathname.match(/^\/subscriptions\/[^/]+\/confirm-cancellation$/) && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) return sendJson({ error: "Login required" }, { status: 401 });
 
       const subscriptionId = pathname.split('/')[2];
@@ -2679,7 +2698,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Update subscription usage count
     if (pathname.match(/^\/subscriptions\/[^/]+\/usage$/) && req.method === "PATCH") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Login required" }, { status: 401 });
       }
@@ -2717,7 +2736,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Log subscription usage
     if (pathname.match(/^\/subscriptions\/[^/]+\/log-usage$/) && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Login required" }, { status: 401 });
       }
@@ -2738,7 +2757,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Schedule a cancellation request
     if (pathname.match(/^\/subscriptions\/[^/]+\/schedule-cancellation$/) && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Login required" }, { status: 401 });
       }
@@ -2795,7 +2814,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Delete subscription
     if (pathname.match(/^\/subscriptions\/[^/]+$/) && req.method === "DELETE") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Login required" }, { status: 401 });
       }
@@ -2819,7 +2838,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Get premium status
     if (pathname === "/user/premium-status" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       
       if (!userId) {
         return sendJson({
@@ -2913,7 +2932,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Get notification preferences
     if (pathname === "/account/notification-preferences" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -2947,7 +2966,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Update notification preferences
     if (pathname === "/account/notification-preferences" && req.method === "PATCH") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -3000,7 +3019,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Initialize 2FA
     if (pathname === "/account/2fa/init" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -3061,7 +3080,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Enable 2FA (verify code)
     if (pathname === "/account/2fa" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -3117,17 +3136,14 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Export user data
     if (pathname === "/account/export" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
 
       try {
-        const authToken = req.headers.get("authorization")?.replace(/^Bearer\s+/, "");
-        const { data: verifiedData, error: verifiedError } = authToken && supabaseAuth
-          ? await supabaseAuth.auth.getUser(authToken)
-          : { data: null, error: new Error("Missing access token") };
-        if (verifiedError || verifiedData?.user?.id !== userId) {
+        const verifiedUserId = await extractUserId(req);
+        if (verifiedUserId !== userId) {
           return sendJson({ error: "Unauthorized" }, { status: 401 });
         }
 
@@ -3191,7 +3207,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Change email
     if (pathname === "/account/email" && req.method === "PATCH") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -3241,7 +3257,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Change password
     if (pathname === "/account/password" && req.method === "PATCH") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -3291,21 +3307,14 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Delete account
     if (pathname === "/account" && req.method === "DELETE") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
 
-      const authToken = req.headers.get('authorization')?.replace('Bearer ', '');
-      if (!authToken) {
-        return sendJson({ error: "Unauthorized" }, { status: 401 });
-      }
-
       try {
-        const { data: verifiedData, error: verifiedError } = supabaseAuth.auth
-          ? await supabaseAuth.auth.getUser(authToken)
-          : { data: null, error: new Error("Supabase auth unavailable") };
-        if (verifiedError || verifiedData?.user?.id !== userId) {
+        const verifiedUserId = await extractUserId(req);
+        if (verifiedUserId !== userId) {
           return sendJson({ error: "Unauthorized" }, { status: 401 });
         }
 
@@ -3377,7 +3386,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Update user currency preference
     if (pathname === "/user/currency" && req.method === "PATCH") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -3421,35 +3430,17 @@ runtimeDeno?.serve?.(async (req: Request) => {
         return sendJson({ error: "Invalid request body" }, { status: 400 });
       }
 
-      const authToken = typeof body.authToken === "string" && body.authToken.trim()
-        ? body.authToken.trim()
-        : req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || "";
-      const explicitUserId = typeof body.userId === "string" && body.userId.trim()
-        ? body.userId.trim()
-        : null;
-
       if (!supabaseAuth || !supabase) {
         return sendJson({ error: "Authentication service is unavailable" }, { status: 503 });
       }
 
-      let userId = explicitUserId;
+      let userId: string | null = null;
       let authUser: any = null;
 
       try {
-        if (authToken) {
-          const { data: { user }, error: authError } = await supabaseAuth.auth.getUser(authToken);
-          if (authError || !user) {
-            console.error("[Extension Sync] Invalid auth token:", authError);
-            return sendJson({ error: "Unauthorized" }, { status: 401 });
-          }
-          authUser = user;
-          userId = user.id;
-        } else {
-          const testUserId = req.headers.get("x-test-user-id");
-          if (!testUserId) {
-            return sendJson({ error: "Unauthorized" }, { status: 401 });
-          }
-          userId = testUserId;
+        userId = await extractUserId(req);
+        if (!userId) {
+          return sendJson({ error: "Unauthorized" }, { status: 401 });
         }
 
         if (!userId) {
@@ -3838,12 +3829,8 @@ runtimeDeno?.serve?.(async (req: Request) => {
       }
 
       const subscriptionId = typeof body.subscriptionId === "string" ? body.subscriptionId.trim() : "";
-      const providedUserId = typeof body.userId === "string" ? body.userId.trim() : "";
       const providedEmail = typeof body.email === "string" ? body.email.trim() : "";
       const customerName = typeof body.customerName === "string" ? body.customerName.trim() : "";
-      const authToken = typeof body.authToken === "string" && body.authToken.trim()
-        ? body.authToken.trim()
-        : req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || "";
 
       if (!subscriptionId) {
         return sendJson({ error: "Subscription ID is required" }, { status: 400 });
@@ -3853,22 +3840,11 @@ runtimeDeno?.serve?.(async (req: Request) => {
         return sendJson({ error: "Authentication service is unavailable" }, { status: 503 });
       }
 
-      let userId = providedUserId || extractUserId(req) || null;
+      let userId = await extractUserId(req);
 
       try {
-        if (authToken) {
-          const { data: { user }, error: authError } = await supabaseAuth.auth.getUser(authToken);
-          if (authError || !user?.id) {
-            console.error("[Cancel] Invalid auth token:", authError);
-            return sendJson({ error: "Unauthorized" }, { status: 401 });
-          }
-          userId = user.id;
-        } else if (!userId) {
-          const testUserId = req.headers.get("x-test-user-id");
-          if (!testUserId) {
-            return sendJson({ error: "Unauthorized" }, { status: 401 });
-          }
-          userId = testUserId;
+        if (!userId) {
+          return sendJson({ error: "Unauthorized" }, { status: 401 });
         }
 
         if (!userId) {
@@ -3981,7 +3957,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Create subscription
     if (pathname === "/subscriptions" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson(
           { error: "Login required to create subscriptions" },
@@ -4110,7 +4086,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Get insights
     if (pathname === "/insights" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       // If no user, return empty for dev purposes
       if (!userId) {
         return sendJson([]);
@@ -4136,7 +4112,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Generate personalized recommendations from this user's approved subscriptions.
     if (pathname === "/recommendations" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) return sendJson([]);
       if (!GEMINI_API_KEY) {
         return sendJson(
@@ -4236,7 +4212,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     // Metrics
     if (pathname === "/metrics" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       // If no user, return empty for dev purposes
       if (!userId) {
         return sendJson({
@@ -4318,7 +4294,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/family-groups" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson([]);
       }
@@ -4386,7 +4362,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/family-groups/me/membership" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ groups: [], isMemberOfFamily: false, membershipCount: 0, membershipInfo: [] });
       }
@@ -4462,7 +4438,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/family-groups/me/family-data" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ familyData: null, isMemberOfFamily: false });
       }
@@ -4557,7 +4533,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/family-groups/me/family-metrics" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ familyMetrics: null, isMemberOfFamily: false });
       }
@@ -4643,7 +4619,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/family-groups" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -4744,7 +4720,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
         return sendJson({ error: 'Invalid family group ID' }, { status: 400 });
       }
 
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: 'Unauthorized' }, { status: 401 });
       }
@@ -4793,7 +4769,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/family-invitations" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) return sendJson({ error: "Unauthorized" }, { status: 401 });
 
       const { data: invitations, error } = await supabase
@@ -4823,7 +4799,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
       const match = pathname.match(/^\/family-invitations\/([^/]+)\/(accept|decline)$/);
       const invitationId = match?.[1];
       const action = match?.[2];
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!invitationId || !action) return sendJson({ error: "Invalid invitation" }, { status: 400 });
       if (!userId) return sendJson({ error: "Unauthorized" }, { status: 401 });
 
@@ -4883,7 +4859,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
         return sendJson({ error: 'Invalid family group ID' }, { status: 400 });
       }
 
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: 'Unauthorized' }, { status: 401 });
       }
@@ -5034,7 +5010,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
         return sendJson({ error: 'Invalid request' }, { status: 400 });
       }
 
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: 'Unauthorized' }, { status: 401 });
       }
@@ -5119,7 +5095,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
         return sendJson({ error: 'Invalid request' }, { status: 400 });
       }
 
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: 'Unauthorized' }, { status: 401 });
       }
@@ -5187,7 +5163,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
         return sendJson({ error: "Invalid group ID" }, { status: 400 });
       }
 
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -5250,7 +5226,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
         return sendJson({ error: 'Invalid group ID' }, { status: 400 });
       }
 
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: 'Unauthorized' }, { status: 401 });
       }
@@ -5366,7 +5342,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
         return sendJson({ error: 'Invalid request' }, { status: 400 });
       }
 
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: 'Unauthorized' }, { status: 401 });
       }
@@ -5419,7 +5395,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
       const match = pathname.match(/^\/family-groups\/([^/]+)\/shared-subscriptions\/([^/]+)\/cost-splits$/);
       const groupId = match?.[1];
       const sharedId = match?.[2];
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!groupId || !sharedId) return sendJson({ error: 'Invalid request' }, { status: 400 });
       if (!userId) return sendJson({ error: 'Unauthorized' }, { status: 401 });
 
@@ -5493,7 +5469,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
       }
 
       try {
-        const userId = extractUserId(req);
+        const userId = await extractUserId(req);
         if (!userId) {
           return sendJson({ error: "Unauthorized" }, { status: 401 });
         }
@@ -5551,7 +5527,24 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/notifications/unsubscribe" && req.method === "POST") {
-      return sendJson({ success: true });
+      const userId = supabaseAuth
+        ? await extractVerifiedBearerUserId(req, supabaseAuth)
+        : null;
+      if (!userId) return sendJson({ error: "Unauthorized" }, { status: 401 });
+
+      try {
+        const body = await req.json();
+        const preference = resolveUnsubscribePreference(body);
+        if (!preference) {
+          return sendJson({ error: "Invalid notification preference" }, { status: 400 });
+        }
+
+        await persistNotificationUnsubscribe(supabase, userId, preference, generateId);
+        return sendJson({ success: true, preference });
+      } catch (error) {
+        console.error("[Preferences] Failed to unsubscribe notification preference:", error);
+        return sendJson({ error: "Failed to update notification preference" }, { status: 500 });
+      }
     }
 
     if (pathname === "/stripe/config" && req.method === "GET") {
@@ -5568,7 +5561,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/stripe/create-checkout-session" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       console.log("[Stripe] Create checkout session for user:", userId);
       
       if (!userId) {
@@ -5761,6 +5754,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
 
         const checkoutParams = new URLSearchParams({
           customer: customerId,
+          client_reference_id: userId,
           "line_items[0][price]": priceId,
           "line_items[0][quantity]": "1",
           mode: "subscription",
@@ -5825,14 +5819,14 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
 
     // Complete checkout session - retrieve session details and create subscription
     if (pathname === "/stripe/complete-checkout-session" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
 
       try {
         const body = await req.json();
-        const sessionId = body.sessionId;
+        const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
 
         if (!sessionId) {
           return sendJson({ error: "Missing sessionId" }, { status: 400 });
@@ -5845,7 +5839,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
 
         // Retrieve session details from Stripe
         const auth = btoa(stripeSecretKey + ':');
-        const sessionRes = await fetch(`https://api.stripe.com/v1/checkout/sessions/${sessionId}`, {
+        const sessionRes = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
           method: "GET",
           headers: {
             "Authorization": `Basic ${auth}`,
@@ -5861,15 +5855,15 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
         const sessionData = await sessionRes.json();
         console.log("[Stripe] Session retrieved:", { id: sessionData.id, payment_status: sessionData.payment_status, status: sessionData.status });
 
-        // Verify payment was successful
-        if (sessionData.payment_status !== "paid") {
-          return sendJson({ error: "Payment not completed" }, { status: 400 });
+        const ownerValidation = validateCheckoutSessionOwner(userId, sessionData);
+        if (ownerValidation) {
+          return sendJson({ error: ownerValidation.error }, { status: ownerValidation.status });
         }
 
-        // Get subscription ID from session
-        const subscriptionId = sessionData.subscription;
-        if (!subscriptionId) {
-          return sendJson({ error: "No subscription found in session" }, { status: 400 });
+        const customerId = getStripeResourceId(sessionData.customer);
+        const subscriptionId = getStripeResourceId(sessionData.subscription);
+        if (!customerId || !subscriptionId) {
+          return sendJson({ error: "Checkout session billing details could not be verified" }, { status: 409 });
         }
 
         // Retrieve subscription details to get price and customer
@@ -5888,6 +5882,36 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
 
         const subData = await subRes.json();
         console.log("[Stripe] Subscription retrieved:", { id: subData.id, status: subData.status, items: subData.items?.data?.length });
+
+        const [customerLinksResult, subscriptionLinksResult] = await Promise.all([
+          supabase
+            .from("user_subscriptions")
+            .select("user_id")
+            .eq("stripe_customer_id", customerId),
+          supabase
+            .from("user_subscriptions")
+            .select("user_id")
+            .eq("stripe_subscription_id", subscriptionId),
+        ]);
+        if (customerLinksResult.error || subscriptionLinksResult.error) {
+          console.error("[Stripe] Could not verify checkout session account links:", {
+            customerLinksError: customerLinksResult.error,
+            subscriptionLinksError: subscriptionLinksResult.error,
+          });
+          return sendJson({ error: "Could not verify checkout session ownership" }, { status: 500 });
+        }
+
+        const checkoutValidation = validateCheckoutSession({
+          userId,
+          session: sessionData,
+          subscription: subData,
+          customerLinkedUserIds: (customerLinksResult.data ?? []).map((row: { user_id: string }) => row.user_id),
+          subscriptionLinkedUserIds: (subscriptionLinksResult.data ?? []).map((row: { user_id: string }) => row.user_id),
+          planPriceIds: getStripePlanPriceIds((name) => runtimeDeno?.env?.get(name)),
+        });
+        if ("error" in checkoutValidation) {
+          return sendJson({ error: checkoutValidation.error }, { status: checkoutValidation.status });
+        }
 
         const price = subData.items?.data?.[0]?.price;
         const recurringInterval = price?.recurring?.interval || "month";
@@ -5924,16 +5948,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
           : new Date(Date.now());
 
         // Determine subscription type based on price ID
-        const priceId = subData.items?.data?.[0]?.price?.id;
-        const premiumPriceId = Deno?.env?.get("STRIPE_PREMIUM_PRICE_ID") || "";
-        const familyPriceId = Deno?.env?.get("STRIPE_FAMILY_PRICE_ID") || "";
-
-        let tier = "premium";
-        if (priceId === familyPriceId) {
-          tier = "family";
-        } else if (priceId === premiumPriceId) {
-          tier = "premium";
-        }
+        const { priceId, tier } = checkoutValidation;
 
         const subscriptionRow = {
           user_id: userId,
@@ -5985,8 +6000,8 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
 
         const planRecord = {
           user_id: userId,
-          stripe_customer_id: sessionData.customer,
-          stripe_subscription_id: subscriptionId,
+          stripe_customer_id: checkoutValidation.customerId,
+          stripe_subscription_id: checkoutValidation.subscriptionId,
           stripe_price_id: priceId,
           plan_type: tier,
           status: subData.status || "active",
@@ -6027,13 +6042,12 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
           },
         });
       } catch (err) {
-        console.error("Exception completing checkout session:", err);
-        return sendJson({ error: `Internal error: ${err}` }, { status: 500 });
+        return sendJson(checkoutCompletionError(err, console.error), { status: 500 });
       }
     }
 
     if (pathname === "/stripe/subscription-status" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -6058,7 +6072,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/stripe/schedule-plan-change" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -6190,7 +6204,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/stripe/cancel-subscription" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -6247,7 +6261,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/stripe/reactivate-subscription" && req.method === "POST") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -6322,7 +6336,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/spending/monthly" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         console.warn("[spending/monthly] No userId found");
         return sendJson([]);
@@ -6502,7 +6516,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/insights/behavioral" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson([]);
       }
@@ -6702,7 +6716,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/analysis/cost-per-use" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson([]);
       }
@@ -6852,7 +6866,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
 
     // Monthly savings from deleted subscriptions
     if (pathname === "/analytics/monthly-savings" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({
           monthlySavings: 0,
@@ -7032,7 +7046,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/calendar-events" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson([]);
       }
@@ -7042,7 +7056,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/health-score" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson(buildHealthScore([]));
       }
@@ -7052,7 +7066,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/user/currency" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ currency: "USD", symbol: "$" });
       }
@@ -7077,7 +7091,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname.match(/^\/family-groups\/[^/]+\/family-data$/) && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson({ error: "Login required" }, { status: 401 });
       }
@@ -7614,7 +7628,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
       }
 
       try {
-        const userId = extractUserId(req);
+        const userId = await extractUserId(req);
         if (!userId) {
           return sendJson({ error: "Unauthorized" }, { status: 401 });
         }
@@ -7668,7 +7682,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/spending/category" && req.method === "GET") {
-      const userId = extractUserId(req);
+      const userId = await extractUserId(req);
       if (!userId) {
         return sendJson([]);
       }
@@ -7958,7 +7972,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
     }
 
     if (pathname === "/admin/renewal-checks" && req.method === "POST") {
-      if (!isAdminRequest(req)) {
+      if (!isAdminRequest(req, getAdminApiKey())) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
 
@@ -7970,7 +7984,7 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
           }
 
           const testRenewalDate = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
-          const testResult = await sendRenewalReminderEmail(testEmail, [{
+          const testResult = await sendRenewalReminderEmail(null, testEmail, [{
             name: "Sample subscription (test)",
             amount: 9.99,
             currency: "USD",

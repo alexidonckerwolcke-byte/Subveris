@@ -13,22 +13,16 @@ export function getPaginationParams(req) {
   return { page, perPage };
 }
 
-function extractUserIdFromToken(authHeader) {
+async function verifyBearerUser(client, authHeader) {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.split(' ')[1];
-  const parts = token.split('.');
-  if (parts.length < 2) return null;
-  
-  // Try to find the payload part - could be parts[1] (normal JWT) or parts[2] (test format with leading 'a.')
-  let payloadIndex = 1;
-  if (parts.length >= 3 && parts[0] === 'a') {
-    payloadIndex = 2; // Test token format: a.header.payload.
-  }
-  
+  const token = authHeader.slice(7).trim();
+  if (!token) return null;
+
   try {
-    const payload = JSON.parse(Buffer.from(parts[payloadIndex], 'base64').toString('utf8'));
-    return payload.sub || null;
-  } catch (e) {
+    const { data, error } = await client.auth.getUser(token);
+    if (error || !data?.user?.id) return null;
+    return data.user.id;
+  } catch {
     return null;
   }
 }
@@ -36,16 +30,39 @@ function extractUserIdFromToken(authHeader) {
 export async function registerRoutes(server, app) {
   const client = getSupabaseClient();
 
-  // minimal endpoints used by tests
-  app.get('/api/family-groups/me/membership', (req, res) => {
-    res.status(200).json({ ok: true });
+  app.get('/api/family-groups/me/membership', async (req, res) => {
+    const userId = await verifyBearerUser(client, req.headers.authorization || '');
+    if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+
+    const { data: owned, error: ownedError } = await client
+      .from('family_groups')
+      .select('id,name,owner_id')
+      .eq('owner_id', userId)
+      .limit(1)
+      .maybeSingle();
+    if (ownedError) return res.status(500).json({ error: 'Failed to verify family membership' });
+
+    const { data: member, error: memberError } = await client
+      .from('family_group_members')
+      .select('family_group_id,role')
+      .eq('user_id', userId)
+      .limit(1)
+      .maybeSingle();
+    if (memberError) return res.status(500).json({ error: 'Failed to verify family membership' });
+
+    return res.status(200).json({
+      ok: true,
+      member: Boolean(owned || member),
+      groupId: owned?.id || member?.family_group_id || null,
+      role: owned ? 'owner' : (member?.role || null),
+    });
   });
 
   // Family groups POST endpoint
   app.post('/api/family-groups', async (req, res) => {
     try {
       const authHeader = req.headers.authorization || '';
-      const userId = extractUserIdFromToken(authHeader);
+      const userId = await verifyBearerUser(client, authHeader);
       
       if (!userId) {
         return res.status(401).json({ error: 'Unauthorized' });
@@ -78,7 +95,7 @@ export async function registerRoutes(server, app) {
   app.post('/api/family-groups/:groupId/members', async (req, res) => {
     try {
       const authHeader = req.headers.authorization || '';
-      const userId = extractUserIdFromToken(authHeader);
+      const userId = await verifyBearerUser(client, authHeader);
       
       if (!userId) {
         return res.status(401).json({ error: 'Unauthorized' });
@@ -136,7 +153,7 @@ export async function registerRoutes(server, app) {
   app.put('/api/family-groups/:groupId/settings', async (req, res) => {
     try {
       const authHeader = req.headers.authorization || '';
-      const userId = extractUserIdFromToken(authHeader);
+      const userId = await verifyBearerUser(client, authHeader);
       
       if (!userId) {
         return res.status(401).json({ error: 'Unauthorized' });
@@ -183,7 +200,7 @@ export async function registerRoutes(server, app) {
   app.post('/api/send-welcome-email', async (req, res) => {
     try {
       const authHeader = req.headers.authorization || '';
-      const userId = extractUserIdFromToken(authHeader);
+      const userId = await verifyBearerUser(client, authHeader);
       
       if (!userId) {
         return res.status(401).json({ error: 'Unauthorized' });
@@ -219,7 +236,11 @@ export async function registerRoutes(server, app) {
 
 export async function handleCostPerUse(req, res) {
   const client = getSupabaseClient();
-  const userId = extractUserIdFromToken(req.headers?.authorization || '');
+  const userId = await verifyBearerUser(client, req.headers?.authorization || '');
+  if (!userId) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
   const familyGroupId = req.query?.familyGroupId || req.query?.familyGroup || null;
 
   try {
@@ -230,6 +251,18 @@ export async function handleCostPerUse(req, res) {
       if (!fg || !ownerId) {
         res.status(404).json({ error: 'Family group not found' });
         return;
+      }
+      if (ownerId !== userId) {
+        const membershipRes = await client
+          .from('family_group_members')
+          .select('user_id')
+          .eq('family_group_id', familyGroupId)
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (membershipRes.error || !membershipRes.data) {
+          res.status(403).json({ error: 'Not authorized to view this family group' });
+          return;
+        }
       }
       const membersRes = await client.from('family_group_members').select('user_id').eq('family_group_id', familyGroupId);
       const membersData = membersRes?.data || membersRes || [];

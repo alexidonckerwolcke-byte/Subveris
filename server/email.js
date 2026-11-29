@@ -1,15 +1,17 @@
 import { Resend } from 'resend';
+import { createEmailUnsubscribeDetails } from '../shared/unsubscribe-token.js';
 
 const RESEND_API_KEY = process.env.RESEND_API_KEY?.trim();
 const SENDGRID_API_KEY = process.env.SENDGRID_API_KEY?.trim();
 
-async function sendWithResend({ to, subject, html }) {
+async function sendWithResend({ to, subject, html, headers }) {
   const resend = new Resend(RESEND_API_KEY);
   const response = await resend.emails.send({
     from: 'noreply@subveris.com',
     to,
     subject,
     html,
+    ...(headers ? { headers } : {}),
   });
 
   if (response?.data?.id) {
@@ -20,9 +22,9 @@ async function sendWithResend({ to, subject, html }) {
   return { success: false, error: `Resend email failed: ${errorMsg}` };
 }
 
-async function sendWithSendGrid({ to, subject, html }) {
+async function sendWithSendGrid({ to, subject, html, headers }) {
   const payload = {
-    personalizations: [{ to: [{ email: to }] }],
+    personalizations: [{ to: [{ email: to }], ...(headers ? { headers } : {}) }],
     from: { email: 'noreply@subveris.com' },
     subject,
     content: [{ type: 'text/html', value: html }],
@@ -45,10 +47,10 @@ async function sendWithSendGrid({ to, subject, html }) {
   return { success: false, error: `SendGrid error: ${errorText}` };
 }
 
-async function sendEmail({ to, subject, html }) {
+async function sendEmail({ to, subject, html, headers }) {
   if (RESEND_API_KEY) {
     try {
-      return await sendWithResend({ to, subject, html });
+      return await sendWithResend({ to, subject, html, headers });
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -56,7 +58,7 @@ async function sendEmail({ to, subject, html }) {
 
   if (SENDGRID_API_KEY) {
     try {
-      return await sendWithSendGrid({ to, subject, html });
+      return await sendWithSendGrid({ to, subject, html, headers });
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -65,7 +67,7 @@ async function sendEmail({ to, subject, html }) {
   return { success: false, error: 'No email provider configured. Set RESEND_API_KEY or SENDGRID_API_KEY.' };
 }
 
-function buildWeeklyDigestHtml({ monthlySpending, currency, topSubscriptions }) {
+function buildWeeklyDigestHtml({ monthlySpending, currency, topSubscriptions }, unsubscribeUrl) {
   const rows = topSubscriptions
     .map(
       (item) => `
@@ -95,14 +97,28 @@ function buildWeeklyDigestHtml({ monthlySpending, currency, topSubscriptions }) 
         </tbody>
       </table>
       <p style="margin-top: 24px;">Thanks for using Subveris.</p>
+      <p><a href="${unsubscribeUrl}">Unsubscribe from the weekly digest</a></p>
     </div>
   `;
 }
 
 async function sendWeeklyDigest(userId, email, data) {
   const subject = 'Your weekly Subveris digest';
-  const html = buildWeeklyDigestHtml(data);
-  return sendEmail({ to: email, subject, html });
+  try {
+    const unsubscribe = await createEmailUnsubscribeDetails({
+      userId,
+      preference: 'weekly_digest',
+      supabaseUrl: process.env.SUPABASE_URL,
+      secret: process.env.UNSUBSCRIBE_TOKEN_SECRET,
+    });
+    const html = buildWeeklyDigestHtml(data, unsubscribe.url);
+    return sendEmail({ to: email, subject, html, headers: unsubscribe.headers });
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 async function sendCancellationReminder(userId, email, details) {

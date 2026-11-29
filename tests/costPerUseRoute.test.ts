@@ -42,6 +42,13 @@ function makeFakeClient() {
   }
 
   return {
+    auth: {
+      getUser: vi.fn(async (token: string) => {
+        if (token === 'owner-token') return { data: { user: { id: 'owner123' } }, error: null };
+        if (token === 'member-token') return { data: { user: { id: 'member1' } }, error: null };
+        return { data: null, error: { message: 'invalid token' } };
+      }),
+    },
     from: (table: string) => {
       const chain: any = { _table: table, _query: [] };
       ['select', 'eq', 'in', 'neq'].forEach((op) => {
@@ -73,13 +80,6 @@ function makeFakeClient() {
   };
 }
 
-// simple token generator matching extractUserIdFromToken logic
-function generateToken(userId: string) {
-  const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64');
-  const payload = Buffer.from(JSON.stringify({ sub: userId })).toString('base64');
-  return `${header}.${payload}.signature`;
-}
-
 function makeRes() {
   const res: any = {};
   res.status = vi.fn().mockReturnValue(res);
@@ -95,7 +95,7 @@ describe('handleCostPerUse route', () => {
   });
 
   it('returns aggregated subscriptions for owner when familyGroupId present', async () => {
-    const req: any = { headers: { authorization: `Bearer ${generateToken('owner123')}` }, query: { familyGroupId: 'grp1' } };
+    const req: any = { headers: { authorization: ['Bearer', 'owner-token'].join(' ') }, query: { familyGroupId: 'grp1' } };
     const res = makeRes();
 
     await handleCostPerUse(req, res);
@@ -108,7 +108,7 @@ describe('handleCostPerUse route', () => {
   });
 
   it('allows a regular member to see aggregated data as well', async () => {
-    const req: any = { headers: { authorization: `Bearer ${generateToken('member1')}` }, query: { familyGroupId: 'grp1' } };
+    const req: any = { headers: { authorization: ['Bearer', 'member-token'].join(' ') }, query: { familyGroupId: 'grp1' } };
     const res = makeRes();
 
     await handleCostPerUse(req, res);
@@ -121,6 +121,13 @@ describe('handleCostPerUse route', () => {
   it('resets stale monthly usage to zero when computing cost per use', async () => {
     const staleMonth = '2000-01';
     const fakeClient = {
+      auth: {
+        getUser: vi.fn(async (token: string) =>
+          token === 'owner-token'
+            ? { data: { user: { id: 'owner123' } }, error: null }
+            : { data: null, error: { message: 'invalid token' } }
+        ),
+      },
       from: (table: string) => {
         const chain: any = { _table: table, _query: [] };
         ['select', 'eq', 'in', 'neq'].forEach((op) => {
@@ -171,7 +178,7 @@ describe('handleCostPerUse route', () => {
     };
     vi.spyOn(supabaseModule, 'getSupabaseClient').mockImplementation(() => fakeClient as any);
 
-    const req: any = { headers: { authorization: `Bearer ${generateToken('owner123')}` }, query: {} };
+    const req: any = { headers: { authorization: ['Bearer', 'owner-token'].join(' ') }, query: {} };
     const res = makeRes();
 
     await handleCostPerUse(req, res);

@@ -12,6 +12,16 @@ import {
 } from "./affiliate-test-mode.ts";
 import { getInvoicePaymentReferences } from "./invoice-payment-references.ts";
 import { getStripeWebhookMode } from "./stripe-mode.ts";
+import {
+  rejectMissingWebhookSecret,
+  rejectUnsignedWebhookRequest,
+} from "./webhook-security.ts";
+import { processStripeWebhookEvent } from "./event-processing.ts";
+import {
+  getStripeWebhookPlanPrices,
+  resolveStripeWebhookPlan,
+  runWithConfiguredStripePlan,
+} from "./plan-resolution.ts";
 
 // Debug: log environment at initialization
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -42,28 +52,11 @@ const testStripe = testStripeKey
   ? new Stripe(testStripeKey, { apiVersion: STRIPE_API_VERSION })
   : null;
 
-const STRIPE_PREMIUM_PRICE_ID = stripeMode === "test"
-  ? Deno.env.get("STRIPE_PREMIUM_PRICE_ID") ?? ""
-  : Deno.env.get("STRIPE_PREMIUM_PRICE_ID")
-    || Deno.env.get("VITE_STRIPE_PREMIUM_PRICE_ID")
-    || "price_1TM9r1JSf7SJ8WWRiocez8wo";
-const STRIPE_FAMILY_PRICE_ID = stripeMode === "test"
-  ? Deno.env.get("STRIPE_FAMILY_PRICE_ID") ?? ""
-  : Deno.env.get("STRIPE_FAMILY_PRICE_ID")
-    || Deno.env.get("VITE_STRIPE_FAMILY_PRICE_ID")
-    || "price_1TM9sSJSf7SJ8WWR4H26rSZ9";
-const STRIPE_TEST_PREMIUM_PRICE_ID = Deno.env.get("STRIPE_TEST_PREMIUM_PRICE_ID") ?? "";
-const STRIPE_TEST_FAMILY_PRICE_ID = Deno.env.get("STRIPE_TEST_FAMILY_PRICE_ID") ?? "";
-
-console.log(`[INIT] STRIPE_PREMIUM_PRICE_ID: ${STRIPE_PREMIUM_PRICE_ID ? STRIPE_PREMIUM_PRICE_ID.substring(0, 12) + '...' : 'MISSING'}`);
-console.log(`[INIT] STRIPE_FAMILY_PRICE_ID: ${STRIPE_FAMILY_PRICE_ID ? STRIPE_FAMILY_PRICE_ID.substring(0, 12) + '...' : 'MISSING'}`);
-
-const PRICE_ID_TO_PLAN_TYPE: Record<string, 'free' | 'premium' | 'family'> = {
-  [STRIPE_PREMIUM_PRICE_ID]: 'premium',
-  [STRIPE_FAMILY_PRICE_ID]: 'family',
-  ...(STRIPE_TEST_PREMIUM_PRICE_ID ? { [STRIPE_TEST_PREMIUM_PRICE_ID]: 'premium' as const } : {}),
-  ...(STRIPE_TEST_FAMILY_PRICE_ID ? { [STRIPE_TEST_FAMILY_PRICE_ID]: 'family' as const } : {}),
-};
+const STRIPE_WEBHOOK_PLAN_PRICES = getStripeWebhookPlanPrices((name) => Deno.env.get(name));
+console.log("[INIT] Stripe webhook plan price IDs configured:", {
+  premium: STRIPE_WEBHOOK_PLAN_PRICES.premium.length > 0,
+  family: STRIPE_WEBHOOK_PLAN_PRICES.family.length > 0,
+});
 
 function getPriceIdFromSubscription(subscription: Stripe.Subscription | any): string | undefined {
   if (!subscription?.items?.data?.length) {
@@ -86,23 +79,13 @@ function getPriceIdFromSubscription(subscription: Stripe.Subscription | any): st
   return item?.price?.id;
 }
 
-function getPlanTypeFromSubscription(subscription: Stripe.Subscription | any): 'free' | 'premium' | 'family' {
-  try {
-    const priceId = getPriceIdFromSubscription(subscription);
-    if (priceId && PRICE_ID_TO_PLAN_TYPE[priceId]) {
-      return PRICE_ID_TO_PLAN_TYPE[priceId];
-    }
-
-    const item = subscription.items?.data?.[0];
-    const price = item?.price;
-    if (price?.metadata?.plan_type) {
-      return price.metadata.plan_type as 'free' | 'premium' | 'family';
-    }
-  } catch (err) {
-    console.error('[Webhook] Error inferring plan type from subscription:', err);
+function getPlanTypeFromSubscription(subscription: Stripe.Subscription | any): 'premium' | 'family' | null {
+  const priceId = getPriceIdFromSubscription(subscription);
+  const planType = resolveStripeWebhookPlan(priceId, STRIPE_WEBHOOK_PLAN_PRICES);
+  if (!planType) {
+    console.warn("[Webhook] Ignoring subscription with an unconfigured Stripe price ID:", priceId ?? "missing");
   }
-
-  return 'premium';
+  return planType;
 }
 
 // Small helper: try to retrieve Stripe subscription, return null when not found
@@ -122,6 +105,9 @@ async function retrieveSubscriptionSafe(id: string | null | undefined) {
 }
 
 Deno.serve(async (req) => {
+  const missingSecretResponse = rejectMissingWebhookSecret(endpointSecret);
+  if (missingSecretResponse) return missingSecretResponse;
+
   // Webhooks don't require authentication; bypass Supabase auth checks
   // by returning early if this is a Stripe webhook
   if (req.method !== "POST") {
@@ -135,11 +121,8 @@ Deno.serve(async (req) => {
   console.log(`[Webhook] Using Stripe API version: ${STRIPE_API_VERSION}`);
   
   // If there's no Stripe signature, this isn't a webhook - might be auth issue
-  if (!stripeSignature) {
-    // For webhooks, we expect stripe-signature. If missing, return 401 for now
-    // (Supabase auth middleware will handle actual auth_required for other endpoints)
-    return new Response("No signature", { status: 400 });
-  }
+  const unsignedResponse = rejectUnsignedWebhookRequest(req);
+  if (unsignedResponse) return unsignedResponse;
 
   // At this point it's a Stripe webhook - run webhooks logic
   try {
@@ -151,7 +134,6 @@ Deno.serve(async (req) => {
     let testModeEvent = false;
 
     try {
-      const allowInsecure = Deno.env.get("ALLOW_INSECURE_WEBHOOK") === "1";
       if (stripeMode === "test") {
         event = await stripe.webhooks.constructEventAsync(
           body,
@@ -163,9 +145,6 @@ Deno.serve(async (req) => {
         if (event.livemode) throw new Error("Live events are disabled while STRIPE_MODE is set to test.");
         testModeEvent = true;
         signatureVerified = true;
-      } else if (allowInsecure) {
-        event = JSON.parse(body) as Stripe.Event;
-        testModeEvent = event.livemode === false;
       } else {
         try {
           event = await stripe.webhooks.constructEventAsync(
@@ -201,89 +180,103 @@ Deno.serve(async (req) => {
       );
     }
 
-    if (testModeEvent) {
-      if (!signatureVerified) {
-        return new Response("Test webhooks require a verified Stripe signature", { status: 400 });
-      }
-      if (!testStripe) {
-        return new Response("Stripe Test API key is not configured", { status: 500 });
-      }
-      const testWebhookRoute = getStripeTestWebhookRoute(stripeMode, event.type);
-      if (testWebhookRoute === "affiliate-only") {
-        switch (getAffiliateTestWebhookAction(event.type)) {
-          case "paid-invoice":
-            await handleAffiliatePaidInvoice(event.data.object as Stripe.Invoice, testStripe, testStripeKey);
-            break;
-          case "payment-risk":
-            await handleAffiliatePaymentRiskEvent(event, event.type, testStripe);
-            break;
-        }
-        return new Response(JSON.stringify({ received: true }), {
-          headers: { "Content-Type": "application/json" },
+    return await processStripeWebhookEvent(event, {
+      claim: async (eventId, eventType) => {
+        const { data, error } = await supabase.rpc("claim_stripe_webhook_event", {
+          p_event_id: eventId,
+          p_event_type: eventType,
         });
-      }
-      if (testWebhookRoute === "ignore") {
-        console.log(`Ignoring test-mode event ${event.type}; the primary Stripe mode is live.`);
-        return new Response(JSON.stringify({ received: true }), {
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-    }
-
-    // Handle the event
-    switch (event.type) {
-      case "checkout.session.completed":
-        await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
-        break;
-
-      case "invoice.payment_succeeded":
-        await handlePaymentSucceeded(event.data.object as Stripe.Invoice);
-        if (signatureVerified) {
-          await handleAffiliatePaidInvoice(event.data.object as Stripe.Invoice);
+        if (error) throw error;
+        return data === true;
+      },
+      process: async () => {
+        if (testModeEvent) {
+          if (!signatureVerified) {
+            throw new Error("Test webhook signature was not verified.");
+          }
+          if (!testStripe) {
+            throw new Error("Stripe Test API key is not configured.");
+          }
+          const testWebhookRoute = getStripeTestWebhookRoute(stripeMode, event.type);
+          if (testWebhookRoute === "affiliate-only") {
+            switch (getAffiliateTestWebhookAction(event.type)) {
+              case "paid-invoice":
+                await handleAffiliatePaidInvoice(event.data.object as Stripe.Invoice, testStripe, testStripeKey);
+                break;
+              case "payment-risk":
+                await handleAffiliatePaymentRiskEvent(event, event.type, testStripe);
+                break;
+            }
+            return;
+          }
+          if (testWebhookRoute === "ignore") {
+            console.log(`Ignoring test-mode event ${event.type}; the primary Stripe mode is live.`);
+            return;
+          }
         }
-        break;
 
-      case "invoice.payment_failed":
-        await handlePaymentFailed(event.data.object as Stripe.Invoice);
-        break;
-
-      case "invoice.finalized":
-        await handleInvoiceFinalized(event.data.object as Stripe.Invoice);
-        break;
-
-      case "customer.subscription.updated":
-      case "customer.subscription.created":
-        await handleSubscriptionUpdated(event.data.object as Stripe.Subscription);
-        break;
-
-      case "customer.subscription.deleted":
-        await handleSubscriptionDeleted(event.data.object as Stripe.Subscription);
-        break;
-
-      case "customer.subscription.trial_will_end":
-        await handleTrialWillEnd(event.data.object as Stripe.Subscription);
-        break;
-
-      case "charge.refunded":
-        if (signatureVerified) await handleAffiliatePaymentRiskEvent(event, "charge.refunded");
-        break;
-
-      case "charge.dispute.created":
-      case "charge.dispute.closed":
-        if (signatureVerified) await handleAffiliatePaymentRiskEvent(event, event.type);
-        break;
-
-      default:
-        console.log(`Unhandled event type ${event.type}`);
-    }
-
-    return new Response(JSON.stringify({ received: true }), {
-      headers: { "Content-Type": "application/json" },
+        switch (event.type) {
+          case "checkout.session.completed":
+            await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+            break;
+          case "invoice.payment_succeeded":
+            await handlePaymentSucceeded(event.data.object as Stripe.Invoice);
+            if (signatureVerified) await handleAffiliatePaidInvoice(event.data.object as Stripe.Invoice);
+            break;
+          case "invoice.payment_failed":
+            await handlePaymentFailed(event.data.object as Stripe.Invoice);
+            break;
+          case "invoice.finalized":
+            await handleInvoiceFinalized(event.data.object as Stripe.Invoice);
+            break;
+          case "customer.subscription.updated":
+          case "customer.subscription.created":
+            await handleSubscriptionUpdated(event.data.object as Stripe.Subscription);
+            break;
+          case "customer.subscription.deleted":
+            await handleSubscriptionDeleted(event.data.object as Stripe.Subscription);
+            break;
+          case "customer.subscription.trial_will_end":
+            await handleTrialWillEnd(event.data.object as Stripe.Subscription);
+            break;
+          case "charge.refunded":
+            if (signatureVerified) await handleAffiliatePaymentRiskEvent(event, "charge.refunded");
+            break;
+          case "charge.dispute.created":
+          case "charge.dispute.closed":
+            if (signatureVerified) await handleAffiliatePaymentRiskEvent(event, event.type);
+            break;
+          default:
+            console.log(`Unhandled event type ${event.type}`);
+        }
+      },
+      markProcessed: async (eventId) => {
+        const { data, error } = await supabase
+          .from("stripe_webhook_events")
+          .update({ status: "processed", processed_at: new Date().toISOString(), error: null })
+          .eq("event_id", eventId)
+          .eq("status", "processing")
+          .select("event_id")
+          .maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("Stripe webhook event was not marked processed.");
+      },
+      markFailed: async (eventId, errorMessage) => {
+        const { data, error } = await supabase
+          .from("stripe_webhook_events")
+          .update({ status: "failed", error: errorMessage })
+          .eq("event_id", eventId)
+          .eq("status", "processing")
+          .select("event_id")
+          .maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("Stripe webhook event was not marked failed.");
+      },
+      logError: (message, error) => console.error(message, error),
     });
   } catch (error) {
-    const errorMsg = error instanceof Error ? error.message : String(error);
-    console.error("Webhook error:", errorMsg);
-    return new Response(JSON.stringify({ error: errorMsg }), { 
+    console.error("Webhook request failed.", error);
+    return new Response(JSON.stringify({ error: "Webhook request failed" }), {
       status: 500,
       headers: { "Content-Type": "application/json" }
     });
@@ -293,7 +286,6 @@ Deno.serve(async (req) => {
 async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
   let userId = session.metadata?.user_id;
   const customerId = session.customer as string | undefined;
-  const replacementFlow = Boolean(session.metadata?.replaces_subscription_id);
 
   if (!userId && customerId) {
     const { data: existing } = await supabase
@@ -347,13 +339,14 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
         console.log("[dry-run] upsert user_subscriptions:", payload);
       } else {
         const { error } = await supabase.from("user_subscriptions").upsert(payload, { onConflict: "stripe_customer_id" });
-        if (error) console.error("Error upserting user_subscriptions on checkout (missing subscription):", error);
+        if (error) throw new Error(`Could not save checkout subscription: ${error.message}`);
       }
       console.log(`Checkout completed for user ${userId} but subscription not retrievable: ${session.subscription}`);
       return;
     }
 
     const planType = getPlanTypeFromSubscription(subscription);
+    if (!planType) return;
     const replacesSubscriptionId = session.metadata?.replaces_subscription_id;
     if (replacesSubscriptionId) {
       if (session.payment_status !== "paid" || subscription.status !== "active") {
@@ -386,7 +379,7 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
         .eq('user_id', userId);
 
       if (lookupError) {
-        console.error("Error querying existing user_subscriptions rows:", JSON.stringify(lookupError));
+        throw new Error(`Could not query existing subscriptions: ${lookupError.message}`);
       }
 
       if (existingRows?.length) {
@@ -413,7 +406,7 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
     }
   } catch (error) {
     console.error("Error in handleCheckoutCompleted:", error);
-    if (replacementFlow) throw error;
+    throw error;
   }
 }
 
@@ -458,7 +451,6 @@ async function cancelReplacedSubscription(
 
 async function handlePaymentSucceeded(invoice: Stripe.Invoice) {
   if (invoice.subscription) {
-    let replacementFlow = false;
     try {
       const subscription = await retrieveSubscriptionSafe(invoice.subscription as string);
       if (!subscription) {
@@ -467,9 +459,9 @@ async function handlePaymentSucceeded(invoice: Stripe.Invoice) {
       }
 
       const planType = getPlanTypeFromSubscription(subscription);
+      if (!planType) return;
       const replacesSubscriptionId = subscription.metadata?.replaces_subscription_id;
       if (replacesSubscriptionId && subscription.status === "active") {
-        replacementFlow = true;
         const userId = subscription.metadata?.user_id;
         if (!userId) throw new Error("Replacement subscription is missing its user metadata.");
 
@@ -513,13 +505,13 @@ async function handlePaymentSucceeded(invoice: Stripe.Invoice) {
         .eq("stripe_subscription_id", invoice.subscription);
 
       if (error) {
-        console.error("Error updating subscription on payment success:", error);
+        throw new Error(`Could not update subscription on payment success: ${error.message}`);
       } else {
         console.log(`Payment succeeded for subscription: ${invoice.subscription}`);
       }
     } catch (error) {
       console.error("Error in handlePaymentSucceeded:", error);
-      if (replacementFlow) throw error;
+      throw error;
     }
   }
 }
@@ -539,9 +531,8 @@ async function handleAffiliatePaidInvoice(
   }
 
   const subscription = await stripeClient.subscriptions.retrieve(subscriptionId);
-  const priceId = getPriceIdFromSubscription(subscription);
-  const planType = priceId ? PRICE_ID_TO_PLAN_TYPE[priceId] : undefined;
-  if (planType !== "premium" && planType !== "family") return;
+  const planType = getPlanTypeFromSubscription(subscription);
+  if (!planType) return;
 
   const customerId = typeof invoice.customer === "string"
     ? invoice.customer
@@ -661,43 +652,47 @@ async function handlePaymentFailed(invoice: Stripe.Invoice) {
         .eq("stripe_subscription_id", invoice.subscription);
 
       if (error) {
-        console.error("Error updating subscription on payment failure:", error);
+        throw new Error(`Could not update subscription after failed payment: ${error.message}`);
       } else {
         console.log(`Payment failed for subscription: ${invoice.subscription}`);
       }
     } catch (error) {
       console.error("Error in handlePaymentFailed:", error);
+      throw error;
     }
   }
 }
 
 async function handleSubscriptionUpdated(subscription: Stripe.Subscription) {
   try {
-    const planType = getPlanTypeFromSubscription(subscription);
     const priceId = getPriceIdFromSubscription(subscription) ?? null;
-    const updatePayload: any = {
-      status: subscription.status,
-      plan_type: planType,
-      current_period_start: new Date((subscription.current_period_start as number) * 1000),
-      current_period_end: new Date((subscription.current_period_end as number) * 1000),
-      cancel_at_period_end: !!subscription.cancel_at_period_end,
-      updated_at: new Date().toISOString(),
-    };
-    if (priceId) {
-      updatePayload.stripe_price_id = priceId;
-    }
-    const { error } = await supabase
-      .from("user_subscriptions")
-      .update(updatePayload)
-      .eq("stripe_subscription_id", subscription.id);
-
-    if (error) {
-      console.error("Error updating subscription:", error);
-    } else {
-      console.log(`Subscription updated: ${subscription.id}, status: ${subscription.status}, cancel_at_period_end: ${subscription.cancel_at_period_end}`);
+    const updated = await runWithConfiguredStripePlan(
+      priceId,
+      STRIPE_WEBHOOK_PLAN_PRICES,
+      async (planType) => {
+        const updatePayload: any = {
+          status: subscription.status,
+          plan_type: planType,
+          current_period_start: new Date((subscription.current_period_start as number) * 1000),
+          current_period_end: new Date((subscription.current_period_end as number) * 1000),
+          cancel_at_period_end: !!subscription.cancel_at_period_end,
+          updated_at: new Date().toISOString(),
+          stripe_price_id: priceId,
+        };
+        const { error } = await supabase
+          .from("user_subscriptions")
+          .update(updatePayload)
+          .eq("stripe_subscription_id", subscription.id);
+        if (error) throw new Error(`Could not update subscription: ${error.message}`);
+        console.log(`Subscription updated: ${subscription.id}, status: ${subscription.status}, cancel_at_period_end: ${subscription.cancel_at_period_end}`);
+      },
+    );
+    if (!updated) {
+      console.warn("[Webhook] Ignoring subscription update with an unconfigured Stripe price ID:", priceId ?? "missing");
     }
   } catch (error) {
     console.error("Error in handleSubscriptionUpdated:", error);
+    throw error;
   }
 }
 
@@ -723,11 +718,12 @@ async function handleSubscriptionDeleted(subscription: Stripe.Subscription) {
       .eq("stripe_subscription_id", subscription.id);
 
     if (error) {
-      console.error("Error deleting subscription:", error);
+      throw new Error(`Could not mark subscription as canceled: ${error.message}`);
     } else {
       console.log(`Subscription deleted: ${subscription.id}`);
     }
   } catch (error) {
     console.error("Error in handleSubscriptionDeleted:", error);
+    throw error;
   }
 }

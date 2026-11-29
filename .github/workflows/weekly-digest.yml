@@ -34,7 +34,12 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          UNSUBSCRIBE_TOKEN_SECRET: ${{ secrets.UNSUBSCRIBE_TOKEN_SECRET }}
         run: |
+          if [ -z "${UNSUBSCRIBE_TOKEN_SECRET}" ]; then
+            echo "UNSUBSCRIBE_TOKEN_SECRET must be configured in the production environment."
+            exit 1
+          fi
           npm run cron:weekly-digest
 
   # Manual one-time test job (runs only when you click "Run workflow")
@@ -62,7 +67,12 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          UNSUBSCRIBE_TOKEN_SECRET: ${{ secrets.UNSUBSCRIBE_TOKEN_SECRET }}
           TEST_USER_EMAIL: ${{ github.event.inputs.test_user_email }}
           TEST_RUN: 'true'
         run: |
+          if [ -z "${UNSUBSCRIBE_TOKEN_SECRET}" ]; then
+            echo "UNSUBSCRIBE_TOKEN_SECRET must be configured in the production environment."
+            exit 1
+          fi
           npm run cron:weekly-digest

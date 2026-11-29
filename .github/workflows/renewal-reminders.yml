@@ -49,20 +49,23 @@ jobs:
             exit 1
           fi
 
-          if [ -n "${TEST_EMAIL}" ]; then
-            if ! python3 - "${response_file}" <<'PY'
+          if ! python3 - "${response_file}" "${TEST_EMAIL}" <<'PY'
           import json
           import sys
 
           with open(sys.argv[1], encoding="utf-8") as response_file:
               payload = json.load(response_file)
 
-          if payload.get("test") is not True or payload.get("success") is not True:
+          if payload.get("success") is not True:
+              print("The renewal reminder job reported a failure.")
+              print("Deploy supabase/functions/api, then verify RESEND_API_KEY or SENDGRID_API_KEY, EMAIL_FROM, and UNSUBSCRIBE_TOKEN_SECRET in Supabase secrets.")
+              print(payload.get("failures", []))
+              raise SystemExit(1)
+
+          if sys.argv[2] and payload.get("test") is not True:
               print("The deployed function did not confirm a successful test email.")
-              print("Deploy supabase/functions/api, then verify RESEND_API_KEY or SENDGRID_API_KEY and EMAIL_FROM in Supabase secrets.")
               raise SystemExit(1)
           PY
-            then
-              exit 1
-            fi
+          then
+            exit 1
           fi
