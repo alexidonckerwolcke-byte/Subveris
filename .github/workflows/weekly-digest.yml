@@ -10,8 +10,9 @@ on:
         required: true
 
 jobs:
-  # Regular scheduled run (Mondays at 08:00 UTC) + manual trigger for testing
+  # Production sends run on the schedule; manual dispatch is test-recipient only.
   send:
+    if: ${{ github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     environment: production
     steps:
