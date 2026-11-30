@@ -1,4 +1,4 @@
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 // create a fake supabase client that can be used for both "supabase" and "supabaseAdmin"
 function makeFakeClient() {
@@ -166,8 +166,14 @@ import { getFamilyTrackableUserIds } from '../supabase/functions/api/index';
 
 
 describe('family-sharing helpers', () => {
-  // no beforeEach needed; the fake client lives inside the mock factory and its
-  // methods already start fresh for each test file run.
+  beforeEach(() => {
+    vi.stubEnv('SUPABASE_URL', 'https://test-project.supabase.co');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test-service-role-key');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
 
   it('merges owned and member family groups for the active user', () => {
     const groups = mergeFamilyGroupsForUser(
