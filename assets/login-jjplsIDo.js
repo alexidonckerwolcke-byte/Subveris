@@ -1,1 +1,0 @@
-import{d as e,b5 as a,j as r}from"./index-DGY3On8F.js";import{A as s}from"./auth-modal-Bvqk1ut4.js";import"./tabs-Dn2NB1xA.js";function f(){const[,t]=e(),n=a(new URLSearchParams(window.location.search).get("next"));return r.jsx(s,{open:!0,defaultTab:"signin",onOpenChange:o=>{o||t(n)}})}export{f as default};
