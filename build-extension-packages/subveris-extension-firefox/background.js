@@ -204,6 +204,7 @@ function normalizeApiUrl(apiUrl) {
   }
 
   const normalizedUrl = apiUrl.replace(/\/$/, '').replace(/\/api$/, '');
+
   try {
     const parsed = new URL(normalizedUrl);
     const hostname = parsed.hostname.replace(/^www\./i, '').toLowerCase();
@@ -413,6 +414,8 @@ function retainPendingGmailReviewCandidates(existingSubscriptions, refreshedSubs
   });
   return refreshedSubscriptions;
 }
+
+globalThis.retainPendingGmailReviewCandidates = retainPendingGmailReviewCandidates;
 
 function mergePendingGmailCandidate(existing, candidate) {
   return {
@@ -886,9 +889,11 @@ function sendUsageTracking(domain, timeSpent, serviceName, serviceUrl, callback 
     }
 
     updateZeroUsageSignal(domain, timeSpent, (isZeroUsage) => {
-      browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl'], (result) => {
+      browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl', 'accountTimeZone'], (result) => {
         const token = result.supabaseAuthToken || result.authToken;
         const apiUrl = result.subverisApiUrl || DEFAULT_API_URL;
+        const accountTimeZone = result.accountTimeZone || 'UTC';
+        const timeZoneQuery = `timeZone=${encodeURIComponent(accountTimeZone)}`;
 
         if (!token) {
           console.error('[Background] ❌ No auth token found for TRACK_USAGE');
@@ -906,9 +911,9 @@ function sendUsageTracking(domain, timeSpent, serviceName, serviceUrl, callback 
         });
 
         const usageTrackingEndpoints = [
-          { key: 'EXTENSION_USAGE_SYNC', url: `${apiUrl}/api/extension/usage-sync` },
-          { key: 'LEGACY_TRACK_USAGE', url: `${apiUrl}/api/track-usage-for-all-members` },
-          { key: 'TRACK_USAGE_FALLBACK', url: `${apiUrl}/api/track-usage-by-domain` }
+          { key: 'EXTENSION_USAGE_SYNC', url: `${apiUrl}/api/extension/usage-sync?${timeZoneQuery}` },
+          { key: 'LEGACY_TRACK_USAGE', url: `${apiUrl}/api/track-usage-for-all-members?${timeZoneQuery}` },
+          { key: 'TRACK_USAGE_FALLBACK', url: `${apiUrl}/api/track-usage-by-domain?${timeZoneQuery}` }
         ];
 
         const tryUsageTrackingEndpoint = (index) => {
@@ -1118,6 +1123,70 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.type === 'TRACK_USAGE') {
     console.log('[Background] TRACK_USAGE request for domain:', request.domain, 'timeSpent:', request.timeSpent);
     sendUsageTracking(request.domain, request.timeSpent, request.serviceName, request.serviceUrl, sendResponse);
+    return true;
+  }
+
+  if (request.type === 'CHECKOUT_OVERLAP') {
+    const payload = request.payload || {};
+    const merchantName = String(payload.merchantName || '').trim();
+    const merchantDomain = String(payload.merchantDomain || '').trim().toLowerCase();
+    const category = String(payload.category || '').trim();
+    if (!merchantName || !merchantDomain || !category) {
+      sendResponse({ success: false, error: 'Checkout details are incomplete.' });
+      return false;
+    }
+
+    ensureTierAccess((allowed, status) => {
+      if (!allowed) {
+        sendResponse({ success: false, error: `An active Premium or Family plan is required (current: ${status || 'unknown'}).` });
+        return;
+      }
+
+      browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl'], (stored) => {
+        const apiUrl = normalizeApiUrl(stored.subverisApiUrl || DEFAULT_API_URL);
+        const token = stored.supabaseAuthToken || stored.authToken;
+        if (!token) {
+          sendResponse({ success: false, error: 'No authenticated Subveris session is available.' });
+          return;
+        }
+
+        const submitAlert = (activeToken, retried = false) => {
+          fetch(`${apiUrl}/api/extension/checkout-overlap-alert`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + activeToken,
+            },
+            body: JSON.stringify({ merchantName, merchantDomain, category }),
+            keepalive: true,
+          }).then(async (response) => {
+            const result = await response.json().catch(() => ({}));
+            if (response.status === 401 && !retried) {
+              refreshOpaqueSessionFromStoredRawToken((refreshed) => {
+                if (!refreshed) {
+                  sendResponse({ success: false, error: 'Subveris session expired; please sign in again.' });
+                  return;
+                }
+                browser.storage.local.get(['authToken', 'supabaseAuthToken'], (updated) => {
+                  submitAlert(updated.supabaseAuthToken || updated.authToken, true);
+                });
+              });
+              return;
+            }
+            if (!response.ok) {
+              sendResponse({ success: false, error: result.error || `Checkout alert request failed (${response.status}).` });
+              return;
+            }
+            sendResponse(result);
+          }).catch((error) => {
+            console.error('[Background] Checkout overlap alert request failed:', error);
+            sendResponse({ success: false, error: 'Could not check for a subscription overlap.' });
+          });
+        };
+
+        submitAlert(token);
+      });
+    });
     return true;
   }
 
@@ -1416,7 +1485,6 @@ function extractGmailAmount(text) {
   } else if (normalized.includes('.')) {
     const decimalDigits = normalized.length - normalized.lastIndexOf('.') - 1;
     if (decimalDigits > 2) normalized = normalized.replace(/\./g, '');
-  } else {
   }
   const amount = Number.parseFloat(normalized);
   return Number.isFinite(amount) ? amount : null;
@@ -1582,6 +1650,7 @@ function buildGmailMessageFullUrl(messageId) {
 }
 
 globalThis.buildGmailMessageFullUrl = buildGmailMessageFullUrl;
+
 function isGmailReadOnlyScopeError(status, reason, message) {
   return Number(status) === 403 && /scope|insufficient\s+(?:authentication|permissions?)/i.test(`${reason || ''} ${message || ''}`);
 }
@@ -1723,7 +1792,7 @@ function buildGmailSubscriptionCandidate(subject, from, snippet, msgData, onReje
     amount,
     currency: 'USD',
     frequency: 'monthly',
-    status: 'active',
+    status: 'pending',
     detectedRenewalDate: renewalDate,
     requiresReview: true,
     isDetectedCandidate: true,

@@ -5,7 +5,8 @@ A cross-browser extension that automatically discovers and tracks your subscript
 ✅ **Website visit tracking** - Detects when you visit subscription services  
 ✅ **Gmail receipt scanning** - Finds subscription confirmations in your email  
 ✅ **CSV import detection** - Auto-detects subscription lists you download  
-✅ **Auth cookie scanning** - Identifies subscriptions from login cookies  
+✅ **Auth cookie scanning** - Identifies active service sessions without treating login as proof of payment
+✅ **Checkout overlap alerts** - Warns when a likely subscription checkout overlaps an active subscription category
 
 **Now available on:** Chrome • Edge • Firefox
 
@@ -55,6 +56,13 @@ After installation:
 - Logs time spent and usage patterns
 - Uses Page Visibility API for accurate measurements
 
+### 🛒 Subscription Checkout Overlap Alerts
+- Locally checks visible page text on likely subscription checkout pages, including supported generic payment-provider checkouts
+- Uses known service mappings and local text clues to identify the merchant and category; uncertain categories are ignored
+- Sends only the inferred merchant name, page domain, and category to Subveris—not page text, checkout URLs, form values, or payment details
+- When an active subscription exists in the same category, shows an in-extension warning and emails the account address, at most once per merchant every 24 hours
+- Respects the account's email notification preference; the checkout is never blocked or changed
+
 ### 📁 CSV Auto-Detection
 - Automatically finds subscription CSV files in your Downloads folder
 - Parses files with flexible column detection
@@ -69,6 +77,7 @@ After installation:
 
 - **Background Service Worker** (`background.js`): Orchestrates all detection methods, syncs to backend every 5 minutes
 - **Content Script** (`content.js`): Injects on web pages, tracks visits and usage time
+- **Checkout Detection** (`checkout-detection.js`): Locally classifies likely recurring checkout pages without transmitting their content
 - **Extension Popup** (`popup.html`/`popup.js`): Shows connection status and provides Gmail authorization UI
 - **Backend Sync** (`/api/extension/detected-subscriptions`): Sends detected subscriptions to Subveris backend
 

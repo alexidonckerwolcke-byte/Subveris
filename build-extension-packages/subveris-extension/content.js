@@ -2,7 +2,7 @@
 // Safari 15+, Firefox, and Edge use 'browser' global
 // Chrome uses 'chrome' global, so provide it as 'browser' for compatibility
 const browser = globalThis.browser || globalThis.chrome;
-const EXTENSION_BUILD = '1.3.1';
+const EXTENSION_BUILD = '1.4.0';
 
 let startTime = Date.now();
 let cachedAuthToken = null;
@@ -11,6 +11,7 @@ let authForwardInFlightKey = null;
 let pricingScanTimer = null;
 let pricingObserver = null;
 let usageSessionActive = null;
+let checkoutOverlapFingerprint = null;
 
 const USAGE_SESSION_INACTIVITY_MS = 30 * 60 * 1000;
 
@@ -385,6 +386,103 @@ function sendUsageTracking(domain, timeSpent) {
   }
 }
 
+function showSubscriptionOverlapWarning(merchantName, matches, emailStatus) {
+  const hostId = 'subveris-subscription-overlap-warning';
+  if (document.getElementById(hostId)) return;
+
+  const host = document.createElement('div');
+  host.id = hostId;
+  const shadow = host.attachShadow({ mode: 'closed' });
+  const style = document.createElement('style');
+  style.textContent = `
+    :host { all: initial; }
+    .panel {
+      position: fixed; z-index: 2147483647; top: 16px; right: 16px;
+      box-sizing: border-box; width: min(390px, calc(100vw - 32px));
+      padding: 18px; border: 1px solid #d5d9e2; border-radius: 12px;
+      background: #fff; color: #172033; box-shadow: 0 8px 32px #0003;
+      font: 14px/1.45 system-ui, sans-serif;
+    }
+    .title { margin: 0 28px 8px 0; font-size: 16px; font-weight: 700; }
+    .message { margin: 0 0 12px; }
+    .matches { margin: 0 0 14px; padding-left: 20px; }
+    .actions { display: flex; align-items: center; gap: 12px; }
+    .link { color: #155eef; font-weight: 600; text-decoration: none; }
+    .dismiss {
+      position: absolute; top: 10px; right: 10px; border: 0; background: transparent;
+      color: #475467; font: inherit; font-size: 20px; cursor: pointer;
+    }
+  `;
+  const panel = document.createElement('section');
+  panel.className = 'panel';
+  panel.setAttribute('role', 'status');
+  const dismiss = document.createElement('button');
+  dismiss.className = 'dismiss';
+  dismiss.type = 'button';
+  dismiss.setAttribute('aria-label', 'Dismiss subscription overlap warning');
+  dismiss.textContent = '×';
+  dismiss.addEventListener('click', () => host.remove());
+  const title = document.createElement('h2');
+  title.className = 'title';
+  title.textContent = 'You may already have a similar subscription';
+  const message = document.createElement('p');
+  message.className = 'message';
+  message.textContent = `Before subscribing to ${merchantName}, check whether you still need it. You already track:`;
+  const list = document.createElement('ul');
+  list.className = 'matches';
+  for (const match of matches.slice(0, 5)) {
+    const item = document.createElement('li');
+    item.textContent = String(match.name || 'Another subscription');
+    list.appendChild(item);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const link = document.createElement('a');
+  link.className = 'link';
+  link.href = 'https://subveris.com/subscriptions';
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = 'Review my subscriptions';
+  actions.appendChild(link);
+  const emailNotice = document.createElement('p');
+  emailNotice.className = 'message';
+  emailNotice.textContent = emailStatus === 'sent'
+    ? 'We also emailed you a reminder.'
+    : emailStatus === 'disabled'
+      ? 'Email alerts are turned off in your notification preferences.'
+      : 'We could not send the email reminder this time.';
+  panel.append(dismiss, title, message, list, actions);
+  panel.appendChild(emailNotice);
+  shadow.append(style, panel);
+  (document.body || document.documentElement).appendChild(host);
+}
+
+function detectSubscriptionOverlapCheckout() {
+  if (isSubverisPage() || !globalThis.SubverisCheckoutDetection || !document.body) return;
+
+  const detection = globalThis.SubverisCheckoutDetection.detectCheckout({
+    hostname: window.location.hostname,
+    pathname: window.location.pathname,
+    title: document.title,
+    text: String(document.body.innerText || '').slice(0, 12000),
+  });
+  if (!detection) return;
+  const fingerprint = `${detection.merchantDomain}:${detection.merchantName.toLowerCase()}:${detection.category}`;
+  if (checkoutOverlapFingerprint === fingerprint) return;
+  checkoutOverlapFingerprint = fingerprint;
+
+  getSubscriptionStatus((status) => {
+    if (!isTierAllowed(status)) return;
+    sendMessageToBackground({ type: 'CHECKOUT_OVERLAP', payload: detection }, (response, error) => {
+      if (response?.success && response.alert && Array.isArray(response.matches) && response.matches.length) {
+        showSubscriptionOverlapWarning(detection.merchantName, response.matches, response.emailStatus);
+      } else if (error || (response && !response.success)) {
+        console.warn('[Extension] Could not check this checkout for category overlap:', response?.error || error);
+      }
+    });
+  });
+}
+
 // Subscription service mapping
 const SUBSCRIPTION_MAPPING = {
   'netflix.com': 'Netflix',
@@ -618,11 +716,13 @@ function scanForSubscriptionPricing() {
 
     const priceData = extractSubscriptionPriceData();
     if (!priceData) {
+      detectSubscriptionOverlapCheckout();
       return;
     }
 
     console.log('[Extension] Detected pricing signal:', priceData);
     saveDiscoveredPrice(priceData);
+    detectSubscriptionOverlapCheckout();
   });
 }
 
@@ -638,6 +738,7 @@ function observePricingChanges() {
 
     pricingScanTimer = window.setTimeout(() => {
       scanForSubscriptionPricing();
+      detectSubscriptionOverlapCheckout();
     }, 1200);
   });
 
@@ -691,11 +792,13 @@ window.setTimeout(trackUsageIfNeeded, 10000);
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {
     detectAndTrackSubscription();
+    detectSubscriptionOverlapCheckout();
     scanForSubscriptionPricing();
     observePricingChanges();
   });
 } else {
   detectAndTrackSubscription();
+  detectSubscriptionOverlapCheckout();
   scanForSubscriptionPricing();
   observePricingChanges();
 }

@@ -51,7 +51,7 @@ function sendAuthToken(force = false) {
       type: 'SUBVERIS_AUTH_TOKEN',
       token: token,
       userId: userId
-    }, '*');
+    }, window.location.origin);
   } else {
     if (lastSentToken || lastSentUserId) {
       lastSentToken = null;
@@ -59,7 +59,7 @@ function sendAuthToken(force = false) {
       window.postMessage({
         type: 'SUBVERIS_AUTH_LOGOUT',
         userId: userId || null
-      }, '*');
+      }, window.location.origin);
     }
     console.log('[Inject] No authenticated session found on Subveris');
   }

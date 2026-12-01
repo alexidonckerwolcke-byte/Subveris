@@ -1214,6 +1214,106 @@ async function sendRenewalReminderEmail(
   return { success: false, error: "No email provider configured (RESEND_API_KEY or SENDGRID_API_KEY required)." };
 }
 
+async function sendSubscriptionOverlapEmail(
+  userId: string,
+  to: string,
+  merchantName: string,
+  matches: Array<{ name: string; category: string }>,
+): Promise<{ success: boolean; error?: string }> {
+  const RESEND_API_KEY = Deno?.env?.get("RESEND_API_KEY")?.trim();
+  const SENDGRID_API_KEY = Deno?.env?.get("SENDGRID_API_KEY")?.trim();
+  const from = Deno?.env?.get("EMAIL_FROM")?.trim() || "noreply@subveris.com";
+  const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character] || character);
+
+  let unsubscribe: Awaited<ReturnType<typeof createEmailUnsubscribeDetails>>;
+  try {
+    unsubscribe = await createEmailUnsubscribeDetails({
+      userId,
+      preference: "email_notifications",
+      supabaseUrl: SUPABASE_URL,
+      secret: Deno?.env?.get("UNSUBSCRIBE_TOKEN_SECRET") ?? "",
+    });
+  } catch (error) {
+    console.error("[Subscription Overlap] Could not create unsubscribe link.", error);
+    return { success: false, error: "Could not create email unsubscribe link." };
+  }
+
+  const safeMerchantName = escapeHtml(merchantName);
+  const matchList = matches
+    .map((subscription) => `<li>${escapeHtml(subscription.name)}</li>`)
+    .join("");
+  const payload = {
+    subject: `Before you subscribe to ${merchantName}`,
+    html: `
+      <div style="font-family:Arial,sans-serif;color:#172033;line-height:1.55;max-width:600px">
+        <h1 style="font-size:22px">You may already have a similar subscription</h1>
+        <p>Subveris noticed a subscription checkout for <strong>${safeMerchantName}</strong> and found active subscriptions in the same category:</p>
+        <ul>${matchList}</ul>
+        <p>Before you continue, consider whether you need both. This is only a reminder; Subveris has not changed or blocked your checkout.</p>
+        <p><a href="https://subveris.com/subscriptions">Review your subscriptions</a></p>
+        <p><a href="${escapeHtml(unsubscribe.url)}">Unsubscribe from Subveris email alerts</a></p>
+      </div>
+    `,
+  };
+
+  if (RESEND_API_KEY) {
+    try {
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          "Authorization": "Bearer " + RESEND_API_KEY,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from,
+          to,
+          ...payload,
+          headers: unsubscribe.headers,
+        }),
+      });
+      return response.ok
+        ? { success: true }
+        : { success: false, error: `Resend error ${response.status}` };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  if (SENDGRID_API_KEY) {
+    try {
+      const response = await fetch("https://api.sendgrid.com/v3/mail/send", {
+        method: "POST",
+        headers: {
+          "Authorization": "Bearer " + SENDGRID_API_KEY,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          personalizations: [{
+            to: [{ email: to }],
+            subject: payload.subject,
+            headers: unsubscribe.headers,
+          }],
+          from: { email: from },
+          content: [{ type: "text/html", value: payload.html }],
+        }),
+      });
+      return response.ok
+        ? { success: true }
+        : { success: false, error: `SendGrid error ${response.status}` };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  return { success: false, error: "No email provider configured." };
+}
+
 function isRenewalDateTodayOrEarlierInCurrentMonth(date: Date, now = new Date()): boolean {
   const { monthStart, today } = getLocalMonthRange(now);
   return date >= monthStart && date <= today;
@@ -2214,6 +2314,130 @@ runtimeDeno?.serve?.(async (req: Request) => {
           { error: "Failed to exchange authorization code", message: errorMessage },
           { status: 500 }
         );
+      }
+    }
+
+    // Send a user-authorized warning when a checkout overlaps an active subscription category.
+    if (pathname === "/extension/checkout-overlap-alert" && req.method === "POST") {
+      const userId = await extractUserId(req);
+      if (!userId) return sendJson({ error: "Unauthorized" }, { status: 401 });
+      if (!supabase) return sendJson({ error: "Subscription data is unavailable" }, { status: 503 });
+
+      let bodyValue: unknown;
+      try {
+        bodyValue = await req.json();
+      } catch {
+        return sendJson({ error: "Invalid request body" }, { status: 400 });
+      }
+      if (!bodyValue || typeof bodyValue !== "object" || Array.isArray(bodyValue)) {
+        return sendJson({ error: "Invalid request body" }, { status: 400 });
+      }
+      const body = bodyValue as Record<string, unknown>;
+
+      const merchantName = typeof body.merchantName === "string"
+        ? body.merchantName.replace(/[\u0000-\u001f\u007f]/g, "").trim()
+        : "";
+      const merchantDomain = normalizeDomain(typeof body.merchantDomain === "string" ? body.merchantDomain : null);
+      const category = typeof body.category === "string" ? body.category.trim() : "";
+      const validCategories = new Set([
+        "streaming", "software", "fitness", "cloud-storage", "news",
+        "gaming", "productivity", "finance", "education", "other",
+      ]);
+      if (
+        !merchantName ||
+        merchantName.length > 80 ||
+        !merchantDomain ||
+        merchantDomain.length > 253 ||
+        !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(merchantDomain) ||
+        !validCategories.has(category)
+      ) {
+        return sendJson({ error: "Invalid checkout merchant or category" }, { status: 400 });
+      }
+
+      try {
+        const { data: userPlan, error: planError } = await supabase
+          .from("user_subscriptions")
+          .select("plan_type, status")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (planError) throw planError;
+        if (
+          !userPlan ||
+          !["premium", "family"].includes(String(userPlan.plan_type).toLowerCase()) ||
+          !["active", "trialing"].includes(String(userPlan.status).toLowerCase())
+        ) {
+          return sendJson({ error: "Checkout alerts require an active Premium or Family plan" }, { status: 403 });
+        }
+
+        const { data: subscriptions, error: subscriptionsError } = await supabase
+          .from("subscriptions")
+          .select("name, category")
+          .eq("user_id", userId)
+          .eq("category", category)
+          .in("status", ["active", "unused"])
+          .limit(50);
+        if (subscriptionsError) throw subscriptionsError;
+
+        const matches = (subscriptions || [])
+          .filter((subscription: any) => typeof subscription.name === "string" && subscription.name.trim())
+          .map((subscription: any) => ({
+            name: subscription.name.trim().slice(0, 100),
+            category: String(subscription.category),
+          }));
+        if (!matches.length) return sendJson({ success: true, alert: false, reason: "no_category_match" });
+
+        const merchantKey = `${merchantDomain}:${merchantName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80)}`;
+        const { data: claimToken, error: claimError } = await supabase.rpc(
+          "claim_subscription_overlap_alert",
+          { p_user_id: userId, p_merchant_key: merchantKey },
+        );
+        if (claimError) throw claimError;
+        if (typeof claimToken !== "string" || !claimToken) {
+          return sendJson({ success: true, alert: false, reason: "cooldown" });
+        }
+
+        let emailStatus: "sent" | "disabled" | "failed" = "disabled";
+        let emailError: string | undefined;
+        const { data: preferences, error: preferencesError } = await supabase
+          .from("notification_preferences")
+          .select("email_notifications")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (preferencesError) {
+          console.error("[Subscription Overlap] Failed to load email preferences.", preferencesError);
+          emailError = "Could not read email preferences.";
+          emailStatus = "failed";
+        } else if (preferences?.email_notifications !== false) {
+          const { data: userData, error: userError } = await supabase.auth.admin.getUserById(userId);
+          if (userError || !userData?.user?.email) {
+            emailError = "Could not find the account email address.";
+            emailStatus = "failed";
+          } else {
+            const result = await sendSubscriptionOverlapEmail(userId, userData.user.email, merchantName, matches);
+            emailStatus = result.success ? "sent" : "failed";
+            emailError = result.error;
+          }
+        }
+
+        const { error: completeError } = await supabase.rpc(
+          "complete_subscription_overlap_alert",
+          { p_claim_token: claimToken },
+        );
+        if (completeError) {
+          console.error("[Subscription Overlap] Failed to complete alert cooldown.", completeError);
+        }
+        if (emailError) console.warn("[Subscription Overlap] Email was not sent.", emailError);
+
+        return sendJson({
+          success: true,
+          alert: true,
+          emailStatus,
+          emailError: emailError ? "The extension warning is available, but its email could not be sent." : undefined,
+          matches,
+        });
+      } catch (error) {
+        console.error("[Subscription Overlap] Alert request failed.", error);
+        return sendJson({ error: "Could not check for a subscription overlap" }, { status: 500 });
       }
     }
 

@@ -1126,6 +1126,70 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 
+  if (request.type === 'CHECKOUT_OVERLAP') {
+    const payload = request.payload || {};
+    const merchantName = String(payload.merchantName || '').trim();
+    const merchantDomain = String(payload.merchantDomain || '').trim().toLowerCase();
+    const category = String(payload.category || '').trim();
+    if (!merchantName || !merchantDomain || !category) {
+      sendResponse({ success: false, error: 'Checkout details are incomplete.' });
+      return false;
+    }
+
+    ensureTierAccess((allowed, status) => {
+      if (!allowed) {
+        sendResponse({ success: false, error: `An active Premium or Family plan is required (current: ${status || 'unknown'}).` });
+        return;
+      }
+
+      browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl'], (stored) => {
+        const apiUrl = normalizeApiUrl(stored.subverisApiUrl || DEFAULT_API_URL);
+        const token = stored.supabaseAuthToken || stored.authToken;
+        if (!token) {
+          sendResponse({ success: false, error: 'No authenticated Subveris session is available.' });
+          return;
+        }
+
+        const submitAlert = (activeToken, retried = false) => {
+          fetch(`${apiUrl}/api/extension/checkout-overlap-alert`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + activeToken,
+            },
+            body: JSON.stringify({ merchantName, merchantDomain, category }),
+            keepalive: true,
+          }).then(async (response) => {
+            const result = await response.json().catch(() => ({}));
+            if (response.status === 401 && !retried) {
+              refreshOpaqueSessionFromStoredRawToken((refreshed) => {
+                if (!refreshed) {
+                  sendResponse({ success: false, error: 'Subveris session expired; please sign in again.' });
+                  return;
+                }
+                browser.storage.local.get(['authToken', 'supabaseAuthToken'], (updated) => {
+                  submitAlert(updated.supabaseAuthToken || updated.authToken, true);
+                });
+              });
+              return;
+            }
+            if (!response.ok) {
+              sendResponse({ success: false, error: result.error || `Checkout alert request failed (${response.status}).` });
+              return;
+            }
+            sendResponse(result);
+          }).catch((error) => {
+            console.error('[Background] Checkout overlap alert request failed:', error);
+            sendResponse({ success: false, error: 'Could not check for a subscription overlap.' });
+          });
+        };
+
+        submitAlert(token);
+      });
+    });
+    return true;
+  }
+
   if (request.type === 'CHECK_SERVICE_SESSION') {
     const domain = String(request.domain || '').replace(/^www\./i, '').toLowerCase();
     if (!domain) {
