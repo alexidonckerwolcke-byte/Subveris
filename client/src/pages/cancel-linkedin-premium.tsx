@@ -2,23 +2,21 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { AlertCircle } from "lucide-react";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 export default function CancelLinkedInPremiumPage() {
-          const meta = pickMetaVariant("cancel-linkedin-premium", {
-            title: "How to cancel LinkedIn Premium: stop recurring fees | Subveris",
+          const meta = {
+            title: "How to Cancel LinkedIn Premium and Recruiter Lite",
             description: "Learn how to cancel LinkedIn Premium, stop future renewals, and keep your access until your current billing period ends.",
-            keywords: "how to cancel LinkedIn Premium, cancel LinkedIn Premium subscription, stop LinkedIn Premium recurring payment, LinkedIn Premium cancellation guide",
             canonical: "https://subveris.com/cancel-linkedin-premium",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+            publishedTime: "2026-12-05T00:00:00Z",
+            modifiedTime: "2026-12-05T00:00:00Z",
+          };
+          usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
@@ -38,7 +36,6 @@ export default function CancelLinkedInPremiumPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-linkedin-premium', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -69,7 +66,13 @@ export default function CancelLinkedInPremiumPage() {
           </section>
 
           <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
-            <h2 className="text-2xl font-semibold tracking-tight">How to cancel via desktop browser</h2>
+            <h2 className="text-2xl font-semibold tracking-tight">Cancel LinkedIn Recruiter Lite</h2>
+            <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Recruiter Lite is a separate account product from LinkedIn Premium. Open the Recruiter subscription or account settings, use LinkedIn's account-management path, and confirm the cancellation. Free-trial and billing-source rules can differ, so check the current LinkedIn help page for Recruiter Lite.</p>
+            <p className="mt-3 text-sm"><strong>Official source:</strong> <a className="underline" href="https://www.linkedin.com/help/linkedin/topic/6114" target="_blank" rel="noopener noreferrer">LinkedIn Help</a></p>
+          </section>
+
+          <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+            <h2 className="text-2xl font-semibold tracking-tight">How to cancel LinkedIn Premium via desktop browser</h2>
             <ol className="mt-5 space-y-3 pl-5 text-slate-600 dark:text-slate-300">
               <li className="list-decimal leading-7">Click the <strong>Me icon</strong> (your profile picture) at the top of your LinkedIn homepage.</li>
               <li className="list-decimal leading-7">Select <strong>Premium Subscriptions settings</strong> from the dropdown menu.</li>
@@ -96,7 +99,6 @@ export default function CancelLinkedInPremiumPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-linkedin-premium', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

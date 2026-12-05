@@ -17,6 +17,7 @@ import { useLocation } from "wouter";
 import { CurrencyProvider } from "@/lib/currency-context";
 import { ErrorBoundary } from "./components/error-boundary.js";
 import { AffiliateReferralCapture } from "./components/affiliate-referral-capture";
+import { CookieConsentProvider, useCookieConsent } from "./components/cookie-consent";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -42,7 +43,8 @@ const Support = lazy(() => import("./pages/support.js"));
 const Files = lazy(() => import("./pages/files.js"));
 const HomePage = lazy(() => import("./pages/home.js"));
 const BestSubscriptionTrackersPage = lazy(() => import("./pages/best-subscription-trackers.js"));
-const WhySubverisBestSubscriptionManagerPage = lazy(() => import("./pages/why-subveris-best-subscription-manager.js"));
+const WhySubverisPage = lazy(() => import("./pages/why-subveris.js"));
+const WhySubverisRedirect = lazy(() => import("./pages/why-subveris-redirect.js"));
 const Privacy = lazy(() => import("./pages/privacy.js"));
 const Login = lazy(() => import("./pages/login.js"));
 const Cookies = lazy(() => import("./pages/cookies.js"));
@@ -74,6 +76,12 @@ const FamilyCalendar = lazy(() => import("./pages/family-calendar.js"));
 const Calendar = lazy(() => import("./pages/calendar.js"));
 const FamilySharingPage = lazy(() => import("./pages/family-sharing.js"));
 const DocsPage = lazy(() => import("./pages/docs.js"));
+const CancelSubscriptionsHubPage = lazy(() => import("./pages/cancellation-guides-new.js").then(m => ({ default: m.CancelSubscriptionsHubPage })));
+const CancelIPhoneSubscriptionsPage = lazy(() => import("./pages/cancellation-guides-new.js").then(m => ({ default: m.CancelIPhoneSubscriptionsPage })));
+const CancelGooglePlaySubscriptionPage = lazy(() => import("./pages/cancellation-guides-new.js").then(m => ({ default: m.CancelGooglePlaySubscriptionPage })));
+const CancelPayPalAutomaticPaymentPage = lazy(() => import("./pages/cancellation-guides-new.js").then(m => ({ default: m.CancelPayPalAutomaticPaymentPage })));
+const FindAllSubscriptionsPage = lazy(() => import("./pages/cancellation-guides-new.js").then(m => ({ default: m.FindAllSubscriptionsPage })));
+const CancelChatGPTPlusPage = lazy(() => import("./pages/cancellation-guides-new.js").then(m => ({ default: m.CancelChatGPTPlusPage })));
 const ContactPage = lazy(async () => {
   const mod = await import("./pages/contact.js");
   return { default: mod.ContactPage };
@@ -111,7 +119,15 @@ function Router({ user }: { user: any }) {
     <Route key="contact" path="/contact" component={ContactPage} />,
     <Route key="docs" path="/docs" component={DocsPage} />,
     <Route key="best-subscription-trackers" path="/best-subscription-trackers" component={BestSubscriptionTrackersPage} />,
-    <Route key="why-subveris-best-subscription-manager" path="/why-subveris-best-subscription-manager" component={WhySubverisBestSubscriptionManagerPage} />,
+    <Route key="why-subveris" path="/why-subveris" component={WhySubverisPage} />,
+    <Route key="why-subveris-old" path="/why-subveris-best-subscription-manager" component={WhySubverisRedirect} />,
+    <Route key="subscription-manager-review" path="/subscription-manager-review" component={WhySubverisRedirect} />,
+    <Route key="cancel-subscriptions" path="/cancel-subscriptions" component={CancelSubscriptionsHubPage} />,
+    <Route key="cancel-iphone" path="/cancel-subscriptions-iphone" component={CancelIPhoneSubscriptionsPage} />,
+    <Route key="cancel-google-play" path="/cancel-google-play-subscription" component={CancelGooglePlaySubscriptionPage} />,
+    <Route key="cancel-paypal" path="/cancel-paypal-automatic-payment" component={CancelPayPalAutomaticPaymentPage} />,
+    <Route key="find-subscriptions" path="/find-all-my-subscriptions" component={FindAllSubscriptionsPage} />,
+    <Route key="cancel-chatgpt" path="/cancel-chatgpt-plus" component={CancelChatGPTPlusPage} />,
     <Route key="cancel-netflix" path="/cancel-netflix" component={CancelNetflixPage} />,
     <Route key="cancel-amazon-prime" path="/cancel-amazon-prime" component={CancelAmazonPrimePage} />,
     <Route key="cancel-spotify" path="/cancel-spotify" component={CancelSpotifyPage} />,
@@ -154,7 +170,15 @@ function Router({ user }: { user: any }) {
     <Route key="contact" path="/contact" component={ContactPage} />,
     <Route key="docs" path="/docs" component={DocsPage} />,
     <Route key="best-subscription-trackers" path="/best-subscription-trackers" component={BestSubscriptionTrackersPage} />,
-    <Route key="why-subveris-best-subscription-manager" path="/why-subveris-best-subscription-manager" component={WhySubverisBestSubscriptionManagerPage} />,
+    <Route key="why-subveris" path="/why-subveris" component={WhySubverisPage} />,
+    <Route key="why-subveris-old" path="/why-subveris-best-subscription-manager" component={WhySubverisRedirect} />,
+    <Route key="subscription-manager-review" path="/subscription-manager-review" component={WhySubverisRedirect} />,
+    <Route key="cancel-subscriptions" path="/cancel-subscriptions" component={CancelSubscriptionsHubPage} />,
+    <Route key="cancel-iphone" path="/cancel-subscriptions-iphone" component={CancelIPhoneSubscriptionsPage} />,
+    <Route key="cancel-google-play" path="/cancel-google-play-subscription" component={CancelGooglePlaySubscriptionPage} />,
+    <Route key="cancel-paypal" path="/cancel-paypal-automatic-payment" component={CancelPayPalAutomaticPaymentPage} />,
+    <Route key="find-subscriptions" path="/find-all-my-subscriptions" component={FindAllSubscriptionsPage} />,
+    <Route key="cancel-chatgpt" path="/cancel-chatgpt-plus" component={CancelChatGPTPlusPage} />,
     <Route key="cancel-netflix" path="/cancel-netflix" component={CancelNetflixPage} />,
     <Route key="cancel-amazon-prime" path="/cancel-amazon-prime" component={CancelAmazonPrimePage} />,
     <Route key="cancel-spotify" path="/cancel-spotify" component={CancelSpotifyPage} />,
@@ -191,6 +215,7 @@ function Router({ user }: { user: any }) {
 
 function AppContent() {
   // Call ALL hooks unconditionally at the top level
+  useCookieConsent();
   const [location] = useLocation();
   const { user, loading, signOut, justSignedUp, clearSignUpFlag, pendingMfaSession, isLoggingOut } = useAuth();
   const [postSignupOpen, setPostSignupOpen] = useState(false);
@@ -339,14 +364,16 @@ function AppContent() {
 
 function App() {
   return (
-    <ErrorBoundary>
-      <AuthProvider>
-        <CurrencyProvider>
-          <AffiliateReferralCapture />
-          <AppContent />
-        </CurrencyProvider>
-      </AuthProvider>
-    </ErrorBoundary>
+    <CookieConsentProvider>
+      <ErrorBoundary>
+        <AuthProvider>
+          <CurrencyProvider>
+            <AffiliateReferralCapture />
+            <AppContent />
+          </CurrencyProvider>
+        </AuthProvider>
+      </ErrorBoundary>
+    </CookieConsentProvider>
   );
 }
 

@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { AlertCircle } from "lucide-react";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
@@ -10,34 +9,36 @@ export default function CancelReadlyPage() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
 
-          const meta = pickMetaVariant("cancel-readly", {
-            title: "How to cancel Readly subscription: stop recurring billing | Subveris",
-            description: "Cancel Readly quickly and avoid another monthly charge. Check the billing settings and confirm the plan ends at your current renewal date.",
-            keywords: "how to cancel Readly, cancel Readly subscription, stop Readly recurring payment, Readly cancellation guide",
+          const meta = {
+            title: "How to Cancel Readly (Web, App Store, Google Play)",
+            description: "Cancel Readly through Readly or the store that bills you. Check App Store, Google Play, free-trial, and access rules using Readly's official help.",
             canonical: "https://subveris.com/cancel-readly",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+            publishedTime: "2026-12-05T00:00:00Z",
+            modifiedTime: "2026-12-05T00:00:00Z",
+          };
+          usePageMeta(meta);
   return (
     <main className="cancel-guide-page min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.14),_transparent_35%),linear-gradient(135deg,_#f8fffc_0%,_#f3f7f9_100%)] text-slate-900 dark:bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.16),_transparent_35%),linear-gradient(135deg,_#07140f_0%,_#0f172a_100%)] dark:text-slate-100">
       <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-10 sm:px-6 lg:px-8">
         <header className="rounded-[28px] border border-emerald-500/20 bg-white/80 p-8 shadow-[0_25px_80px_-30px_rgba(15,23,42,0.35)] backdrop-blur-xl dark:border-emerald-400/20 dark:bg-slate-900/70">
           <div className="inline-flex items-center rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-sm font-medium text-emerald-700 dark:text-emerald-300">{getProductBadge("Readly")}</div>
           <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-5xl">
-            How to cancel Readly subscription
+            How to cancel Readly
           </h1>
           <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600 dark:text-slate-300">
-            This guide shows how to cancel Readly, stop the recurring fee, and capture the confirmation details you need.
+            Readly (sometimes searched as "readily") is canceled through the website account if Readly bills you directly. If Apple or Google bills you, cancel in the corresponding store subscription settings instead.
+          </p>
+          <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
+            <strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time>. <strong>Official source:</strong>{" "}
+            <a className="underline underline-offset-4" href="https://support.readly.com/hc/en-us/articles/360011419400-How-do-I-cancel-my-subscription" target="_blank" rel="noopener noreferrer">Readly Help: Cancel your subscription</a>
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-readly', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -68,13 +69,29 @@ export default function CancelReadlyPage() {
           </section>
 
           <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
-            <h2 className="text-2xl font-semibold tracking-tight">How to cancel via desktop browser</h2>
+            <h2 className="text-2xl font-semibold tracking-tight">Cancel a Readly direct subscription on the web</h2>
             <ol className="mt-5 space-y-3 pl-5 text-slate-600 dark:text-slate-300">
-              <li className="list-decimal leading-7">Log into your account on <strong>Readly.com</strong>.</li>
-              <li className="list-decimal leading-7">Open your personal profile menu in the top right corner and click on <strong>My Account</strong>.</li>
-              <li className="list-decimal leading-7">Click on the <strong>Subscription</strong> section tab.</li>
-              <li className="list-decimal leading-7">Click the <strong>Cancel</strong> button and click through the confirmation prompts until the status changes to "Cancelled".</li>
+              <li className="list-decimal leading-7">Sign in to <strong>Readly.com</strong>.</li>
+              <li className="list-decimal leading-7">Open <strong>My Account</strong>, then <strong>Subscription</strong>.</li>
+              <li className="list-decimal leading-7">Choose <strong>Cancel</strong> and follow the confirmation prompts.</li>
+              <li className="list-decimal leading-7">Verify that the account status changes to canceled and keep the confirmation.</li>
             </ol>
+          </section>
+
+          <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+            <h2 className="text-2xl font-semibold tracking-tight">App Store or Google Play subscription</h2>
+            <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">If Apple or Google Play manages the purchase, cancel in that store's subscription settings. Canceling Readly in the app or deleting the app does not replace the store cancellation.</p>
+            <p className="mt-3"><Link href="/cancel-subscriptions-iphone" className="underline underline-offset-4">Cancel subscriptions on iPhone</Link> · <Link href="/cancel-google-play-subscription" className="underline underline-offset-4">Cancel on Google Play</Link></p>
+          </section>
+
+          <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+            <h2 className="text-2xl font-semibold tracking-tight">Canceling during a free trial</h2>
+            <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Cancel through whichever biller started the trial. The trial and renewal date shown by that biller determine when paid access begins or stops. Confirm the cancellation where the subscription was purchased.</p>
+          </section>
+
+          <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+            <h2 className="text-2xl font-semibold tracking-tight">What happens to access after cancellation?</h2>
+            <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Use the end date and confirmation shown by Readly or the relevant store. Readly's cancellation status should continue only through the period the biller states; recheck the account instead of relying on a universal notice period.</p>
           </section>
         </div>
 
@@ -90,7 +107,6 @@ export default function CancelReadlyPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-readly', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

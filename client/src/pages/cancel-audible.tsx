@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 import { AlertCircle } from "lucide-react";
 
@@ -10,18 +9,17 @@ export default function CancelAudiblePage() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
   
-          const meta = pickMetaVariant("cancel-audible", {
-            title: "How to cancel Audible subscription: stop recurring charges | Subveris",
+          const meta = {
+            title: "How to Cancel Audible and What Happens to Credits",
             description: "Cancel Audible membership and stop recurring billing with this simple guide. Keep your account active until the current billing cycle ends.",
-            keywords: "how to cancel Audible, cancel Audible subscription, stop Audible recurring payment, Audible cancellation guide",
             canonical: "https://subveris.com/cancel-audible",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+            publishedTime: "2026-12-05T00:00:00Z",
+            modifiedTime: "2026-12-05T00:00:00Z",
+          };
+          usePageMeta(meta);
 
   return (
     <main className="cancel-guide-page min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.14),_transparent_35%),linear-gradient(135deg,_#f8fffc_0%,_#f3f7f9_100%)] text-slate-900 dark:bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.16),_transparent_35%),linear-gradient(135deg,_#07140f_0%,_#0f172a_100%)] dark:text-slate-100">
@@ -29,7 +27,7 @@ export default function CancelAudiblePage() {
         <header className="rounded-[28px] border border-emerald-500/20 bg-white/80 p-8 shadow-[0_25px_80px_-30px_rgba(15,23,42,0.35)] backdrop-blur-xl dark:border-emerald-400/20 dark:bg-slate-900/70">
           <div className="inline-flex items-center rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-sm font-medium text-emerald-700 dark:text-emerald-300">{getProductBadge("Audible")}</div>
           <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-5xl">
-            How to cancel Audible subscription
+            How to cancel Audible
           </h1>
           <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600 dark:text-slate-300">
             This guide shows how to cancel Audible, stop recurring audiobook payments, and keep your account data safe.
@@ -38,7 +36,6 @@ export default function CancelAudiblePage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-audible', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -60,10 +57,12 @@ export default function CancelAudiblePage() {
             <div className="flex gap-4">
               <AlertCircle className="h-6 w-6 flex-shrink-0 text-red-600 dark:text-red-400" />
               <div>
-                <h2 className="text-xl font-semibold text-red-900 dark:text-red-200">Review unused credits before canceling</h2>
+                <h2 className="text-xl font-semibold text-red-900 dark:text-red-200">What happens to unused Audible credits?</h2>
                 <p className="mt-2 text-base leading-8 text-red-800 dark:text-red-300">
-                  Before you confirm, check Audible's cancellation screen and membership terms for what happens to unused credits on your plan and marketplace. Membership credits and audiobooks you already purchased can be treated differently; do not assume either will be retained or removed without checking the terms shown for your account.
+                  Credit rules can differ by Audible marketplace and membership. Check the Audible membership terms and cancellation confirmation for the account, and use the official help page before deciding. Purchased titles and membership credits should be reviewed separately.
                 </p>
+                <p className="mt-3 text-sm"><strong>Official source:</strong> <a className="underline" href="https://www.audible.com/help" target="_blank" rel="noopener noreferrer">Audible Help</a></p>
+                <p className="mt-2 text-sm"><strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time></p>
               </div>
             </div>
           </section>
@@ -91,7 +90,6 @@ export default function CancelAudiblePage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-audible', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

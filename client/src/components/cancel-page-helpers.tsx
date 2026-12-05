@@ -25,17 +25,32 @@ export const cancelPages = [
   { href: "/cancel-custom", label: "Other subscriptions" },
 ];
 
+export function CancelPageLastChecked({ productName, sourceLabel, sourceUrl }: { productName: string; sourceLabel: string; sourceUrl: string }) {
+  return (
+    <div className="mt-5 text-sm text-slate-600 dark:text-slate-300">
+      <p><strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time></p>
+      <p className="mt-1"><strong>Source:</strong> <a className="underline underline-offset-4" href={sourceUrl} target="_blank" rel="noopener noreferrer">{sourceLabel}</a></p>
+      <p className="mt-1">Instructions for {productName} may vary when a partner or app store manages billing.</p>
+    </div>
+  );
+}
+
 export function CancelRelatedGuides({ current }: { current: string }) {
+  const appStorePages = ["/cancel-icloud", "/cancel-tinder-gold", "/cancel-youtube-premium"];
+  const streamingPages = ["/cancel-netflix", "/cancel-spotify", "/cancel-amazon-prime", "/cancel-disney-plus", "/cancel-hbo-max", "/cancel-youtube-premium", "/cancel-tinder-gold"];
   const currentIndex = cancelPages.findIndex((page) => page.href === current);
-  const related = Array.from({ length: Math.min(4, cancelPages.length - 1) }, (_, index) =>
-    cancelPages[(currentIndex + index + 1 + cancelPages.length) % cancelPages.length]
-  ).filter((page) => page.href !== current);
+  const sameCategory = streamingPages.includes(current)
+    ? streamingPages.map((href) => cancelPages.find((page) => page.href === href)).filter((page): page is (typeof cancelPages)[number] => Boolean(page) && page.href !== current)
+    : appStorePages.includes(current)
+      ? appStorePages.map((href) => cancelPages.find((page) => page.href === href)).filter((page): page is (typeof cancelPages)[number] => Boolean(page) && page.href !== current)
+      : cancelPages.filter((page) => page.href !== current).slice((currentIndex + 1) % cancelPages.length, (currentIndex + 5) % cancelPages.length);
+  const related = sameCategory.slice(0, 4);
 
   return (
     <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
       <h2 className="text-2xl font-semibold tracking-tight">Related cancellation guides</h2>
       <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">
-        Looking for a different subscription? Use one of these quick guides to cancel popular services without extra fees.
+        Browse a guide in the same category, or use the app-store instructions when the biller is Apple or Google.
       </p>
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {related.map((page) => (
@@ -51,11 +66,20 @@ export function CancelRelatedGuides({ current }: { current: string }) {
       <div className="mt-7 border-t border-slate-200 pt-5 dark:border-slate-800">
         <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">More subscription resources</h3>
         <div className="mt-3 flex flex-col gap-2 text-sm">
+          <Link href="/cancel-subscriptions" className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800 dark:text-emerald-300">
+            Browse the cancellation guide hub
+          </Link>
+          <Link href="/cancel-subscriptions-iphone" className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800 dark:text-emerald-300">
+            Cancel subscriptions on iPhone
+          </Link>
+          <Link href="/cancel-google-play-subscription" className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800 dark:text-emerald-300">
+            Cancel subscriptions on Google Play
+          </Link>
           <Link href="/best-subscription-trackers" className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800 dark:text-emerald-300">
             Compare subscription trackers and optimizers
           </Link>
-          <Link href="/why-subveris-best-subscription-manager" className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800 dark:text-emerald-300">
-            Read our Subveris product review
+          <Link href="/why-subveris" className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800 dark:text-emerald-300">
+            Read the Subveris product overview
           </Link>
         </div>
       </div>
@@ -327,6 +351,7 @@ export function CancelPageFaq({ productName }: { productName: string }) {
   return (
     <section id="faq" className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
       <h2 className="text-2xl font-semibold tracking-tight">Frequently asked questions</h2>
+      <p className="mt-3 text-sm text-slate-600 dark:text-slate-300"><strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time>. The service's billing account or official support page is the final source for account-specific steps.</p>
       <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-sm leading-7 text-emerald-900 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-100">
         <span className="font-semibold">Why this matters for {productName}:</span> {insight}
       </div>
@@ -367,6 +392,7 @@ export function CancelPageJsonLd({ productName, url, steps }: { productName: str
     "@type": "HowTo",
     name: `How to cancel ${productName}`,
     description: `Step-by-step guide to cancel ${productName} subscription`,
+    dateModified: "2026-12-05",
     step: steps.map((step, index) => ({
       "@type": "HowToStep",
       position: index + 1,
@@ -390,7 +416,7 @@ export function CancelPageJsonLd({ productName, url, steps }: { productName: str
         "@type": "ListItem",
         position: 2,
         name: "Cancel Subscriptions",
-        item: "https://subveris.com/cancel",
+        item: "https://subveris.com/cancel-subscriptions",
       },
       {
         "@type": "ListItem",

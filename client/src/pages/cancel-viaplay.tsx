@@ -2,23 +2,21 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { AlertCircle } from "lucide-react";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 export default function CancelViaplayPage() {
-  const meta = pickMetaVariant("cancel-viaplay", {
-            title: "How to cancel Viaplay subscription: stop recurring charges | Subveris",
+  const meta = {
+            title: "How to Cancel Viaplay: Direct and TV-Provider Billing",
             description: "Cancel Viaplay with this step-by-step guide, stop the recurring fee, and confirm when your access ends.",
-            keywords: "how to cancel Viaplay, cancel Viaplay subscription, stop Viaplay recurring payment, Viaplay cancellation guide",
             canonical: "https://subveris.com/cancel-viaplay",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+            publishedTime: "2026-12-05T00:00:00Z",
+            modifiedTime: "2026-12-05T00:00:00Z",
+          };
+          usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
@@ -38,7 +36,6 @@ export default function CancelViaplayPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-viaplay', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -92,7 +89,6 @@ export default function CancelViaplayPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-viaplay', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

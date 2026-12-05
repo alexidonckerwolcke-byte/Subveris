@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 const steps = [
@@ -38,18 +37,17 @@ const outcomes = [
 ];
 
 export default function CancelHelloFreshPage() {
-          const meta = pickMetaVariant("cancel-hellofresh", {
+          const meta = {
             title: "How to cancel HelloFresh subscription: stop recurring charges | Subveris",
             description: "Cancel HelloFresh easily, avoid surprise recurring charges, and confirm the meal plan ends before the next delivery or renewal date.",
-            keywords: "how to cancel HelloFresh, cancel HelloFresh subscription, stop HelloFresh recurring payment, HelloFresh cancellation guide",
             canonical: "https://subveris.com/cancel-hellofresh",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+            publishedTime: "2026-12-05T00:00:00Z",
+            modifiedTime: "2026-12-05T00:00:00Z",
+          };
+          usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
@@ -69,7 +67,6 @@ export default function CancelHelloFreshPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-hellofresh', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -102,6 +99,12 @@ export default function CancelHelloFreshPage() {
                 </p>
               </section>
             ))}
+
+            <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+              <h2 className="text-2xl font-semibold tracking-tight">Pause or skip HelloFresh instead of canceling</h2>
+              <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Pause stops upcoming deliveries for the dates you choose; skip can remove a specific delivery before the cutoff. These controls do not permanently cancel the account. Use HelloFresh account settings and confirm each cutoff and delivery date in the official HelloFresh help center.</p>
+              <p className="mt-3 text-sm"><strong>Official source:</strong> <a className="underline" href="https://www.hellofresh.com/about/faq" target="_blank" rel="noopener noreferrer">HelloFresh Help</a></p>
+            </section>
 
             <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
               <h2 className="text-2xl font-semibold tracking-tight">Why do so many people cancel HelloFresh?</h2>
@@ -156,7 +159,6 @@ export default function CancelHelloFreshPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-hellofresh', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

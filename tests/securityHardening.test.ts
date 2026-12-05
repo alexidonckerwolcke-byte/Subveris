@@ -12,7 +12,7 @@ const testServer = process.env.VITE_API_URL || 'http://localhost:3000';
 
 describe('Security Hardening', () => {
   describe('CORS policy', () => {
-    const allowedOrigins = new Set(['https://subveris.com', 'https://www.subveris.com']);
+    const allowedOrigins = new Set(['https://subveris.com']);
 
     it('allows only explicitly configured origins in production', () => {
       expect(isAllowedCorsOrigin('https://subveris.com', allowedOrigins)).toBe(true);

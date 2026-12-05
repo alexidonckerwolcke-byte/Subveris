@@ -7,10 +7,11 @@ import { CurrencyProvider } from "../client/src/lib/currency-context";
 import { PageMetaCollectorContext, type PageMetaParams } from "../client/src/lib/usePageMeta";
 import { SubscriptionProvider } from "../client/src/lib/subscription-context";
 import { TooltipProvider } from "../client/src/components/ui/tooltip";
+import { CookieConsentProvider } from "../client/src/components/cookie-consent";
 import HomePage from "../client/src/pages/home";
 import PricingPage from "../client/src/pages/pricing";
 import BestSubscriptionTrackersPage from "../client/src/pages/best-subscription-trackers";
-import WhySubverisBestSubscriptionManagerPage from "../client/src/pages/why-subveris-best-subscription-manager";
+import WhySubverisPage from "../client/src/pages/why-subveris";
 import DocsPage from "../client/src/pages/docs";
 import SupportPage from "../client/src/pages/support";
 import { ContactPage } from "../client/src/pages/contact";
@@ -38,18 +39,25 @@ import CancelViaplayPage from "../client/src/pages/cancel-viaplay";
 import CancelXboxGamePassPage from "../client/src/pages/cancel-xbox-game-pass";
 import CancelYouTubePremiumPage from "../client/src/pages/cancel-youtube-premium";
 import NotFoundPage from "../client/src/pages/not-found";
+import { CancelSubscriptionsHubPage, CancelIPhoneSubscriptionsPage, CancelGooglePlaySubscriptionPage, CancelPayPalAutomaticPaymentPage, FindAllSubscriptionsPage, CancelChatGPTPlusPage } from "../client/src/pages/cancellation-guides-new";
 
 const publicPages = new Map<string, React.ComponentType>([
   ["/", HomePage],
   ["/pricing", PricingPage],
   ["/best-subscription-trackers", BestSubscriptionTrackersPage],
-  ["/why-subveris-best-subscription-manager", WhySubverisBestSubscriptionManagerPage],
+  ["/why-subveris", WhySubverisPage],
   ["/docs", DocsPage],
   ["/support", SupportPage],
   ["/contact", ContactPage],
   ["/privacy", PrivacyPage],
   ["/terms", TermsPage],
   ["/security", SecurityPage],
+  ["/cancel-subscriptions", CancelSubscriptionsHubPage],
+  ["/cancel-subscriptions-iphone", CancelIPhoneSubscriptionsPage],
+  ["/cancel-google-play-subscription", CancelGooglePlaySubscriptionPage],
+  ["/cancel-paypal-automatic-payment", CancelPayPalAutomaticPaymentPage],
+  ["/find-all-my-subscriptions", FindAllSubscriptionsPage],
+  ["/cancel-chatgpt-plus", CancelChatGPTPlusPage],
   ["/cancel-adobe", CancelAdobePage],
   ["/cancel-amazon-prime", CancelAmazonPrimePage],
   ["/cancel-audible", CancelAudiblePage],
@@ -79,19 +87,21 @@ function renderPage(path: string, Page: React.ComponentType) {
 
   const markup = renderToStaticMarkup(
     <Router hook={staticLocation}>
-      <QueryClientProvider client={queryClient}>
-        <AuthProvider>
-          <CurrencyProvider>
-            <SubscriptionProvider>
-              <TooltipProvider>
-                <PageMetaCollectorContext.Provider value={(meta) => { pageMeta = meta; }}>
-                  <Page />
-                </PageMetaCollectorContext.Provider>
-              </TooltipProvider>
-            </SubscriptionProvider>
-          </CurrencyProvider>
-        </AuthProvider>
-      </QueryClientProvider>
+      <CookieConsentProvider>
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <CurrencyProvider>
+              <SubscriptionProvider>
+                <TooltipProvider>
+                  <PageMetaCollectorContext.Provider value={(meta) => { pageMeta = meta; }}>
+                    <Page />
+                  </PageMetaCollectorContext.Provider>
+                </TooltipProvider>
+              </SubscriptionProvider>
+            </CurrencyProvider>
+          </AuthProvider>
+        </QueryClientProvider>
+      </CookieConsentProvider>
     </Router>,
   );
 

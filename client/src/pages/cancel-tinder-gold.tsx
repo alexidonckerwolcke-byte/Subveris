@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { AlertCircle } from "lucide-react";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
@@ -10,18 +9,17 @@ export default function CancelTinderGoldPage() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
 
-  const meta = pickMetaVariant("cancel-tinder-gold", {
+  const meta = {
             title: "How to cancel Tinder Gold subscription: stop recurring charges | Subveris",
             description: "Cancel Tinder Gold before the next renewal, avoid surprise charges, and confirm the billing cycle ends without extra fees.",
-            keywords: "how to cancel Tinder Gold, cancel Tinder Gold subscription, stop Tinder Gold recurring payment, Tinder Gold cancellation guide",
             canonical: "https://subveris.com/cancel-tinder-gold",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+            publishedTime: "2026-12-05T00:00:00Z",
+            modifiedTime: "2026-12-05T00:00:00Z",
+          };
+          usePageMeta(meta);
 
   return (
     <main className="cancel-guide-page min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.14),_transparent_35%),linear-gradient(135deg,_#f8fffc_0%,_#f3f7f9_100%)] text-slate-900 dark:bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.16),_transparent_35%),linear-gradient(135deg,_#07140f,_#0f172a_100%)] dark:text-slate-100">
@@ -38,7 +36,6 @@ export default function CancelTinderGoldPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-tinder-gold', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -80,6 +77,11 @@ export default function CancelTinderGoldPage() {
           </section>
 
           <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+            <h2 className="text-2xl font-semibold tracking-tight">How to cancel on the Tinder website</h2>
+            <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Sign in to Tinder at Tinder.com only if the website or another provider you recognize manages billing. Open account or subscription settings and cancel there. If Apple or Google Play appears on the receipt, manage it in that store instead.</p>
+          </section>
+
+          <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
             <h2 className="text-2xl font-semibold tracking-tight">How to cancel on Android (Google Play)</h2>
             <ol className="mt-5 space-y-3 pl-5 text-slate-600 dark:text-slate-300">
               <li className="list-decimal leading-7">Open the <strong>Google Play Store</strong>.</li>
@@ -103,7 +105,6 @@ export default function CancelTinderGoldPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-tinder-gold', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

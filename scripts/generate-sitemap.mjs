@@ -9,12 +9,18 @@ const commonUrls = [
   "/pricing",
   "/support",
   "/best-subscription-trackers",
-  "/why-subveris-best-subscription-manager",
   "/docs",
   "/privacy",
   "/terms",
   "/security",
   "/contact",
+  "/cancel-subscriptions",
+  "/cancel-subscriptions-iphone",
+  "/cancel-google-play-subscription",
+  "/cancel-paypal-automatic-payment",
+  "/find-all-my-subscriptions",
+  "/cancel-chatgpt-plus",
+  "/why-subveris",
 ];
 
 const pageFiles = fs.readdirSync(pagesDir).filter((file) =>
@@ -35,8 +41,7 @@ for (const url of urls) {
 
   lines.push("  <url>");
   lines.push(`    <loc>https://subveris.com${url}</loc>`);
-  lines.push("    <changefreq>monthly</changefreq>");
-  lines.push(`    <priority>${priority}</priority>`);
+  lines.push("    <lastmod>2026-12-05</lastmod>");
   lines.push("  </url>");
 }
 

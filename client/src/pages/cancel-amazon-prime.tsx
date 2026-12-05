@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 const steps = [
@@ -39,17 +38,16 @@ const reasons = [
 ];
 
 export default function CancelAmazonPrimePage() {
-          const meta = pickMetaVariant("cancel-amazon-prime", {
-            title: "How to cancel Amazon Prime membership: stop renewals | Subveris",
-            description: "Cancel Amazon Prime membership step by step, keep your benefits until renewal, and stop surprise Prime charges before the next billing date.",
-            keywords: "how to cancel Amazon Prime, cancel Amazon Prime membership, stop Amazon Prime recurring payment, Amazon Prime cancellation guide",
+          const meta = {
+            title: "How to Cancel Amazon Prime (and What Happens After)",
+            description: "Cancel Amazon Prime step by step, check whether benefits continue, turn off auto-renewal, and review refund eligibility using Amazon's official guidance.",
             canonical: "https://subveris.com/cancel-amazon-prime",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
+            publishedTime: "2026-12-05T00:00:00Z",
+            modifiedTime: "2026-12-05T00:00:00Z",
+          };
           usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -61,16 +59,19 @@ export default function CancelAmazonPrimePage() {
         <header className="rounded-[28px] border border-emerald-500/20 bg-white/80 p-8 shadow-[0_25px_80px_-30px_rgba(15,23,42,0.35)] backdrop-blur-xl dark:border-emerald-400/20 dark:bg-slate-900/70">
           <div className="inline-flex items-center rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-sm font-medium text-emerald-700 dark:text-emerald-300">{getProductBadge("Amazon Prime")}</div>
           <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-5xl">
-            How to cancel Amazon Prime membership
+            How to cancel Amazon Prime
           </h1>
           <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600 dark:text-slate-300">
-            If Prime is no longer worth the monthly fee, this guide walks you through canceling Amazon Prime and stopping future renewals.
+            For Amazon US memberships: sign in, open <strong>Prime Membership</strong>, choose <strong>Manage Membership</strong>, select <strong>End Membership</strong>, and confirm the option Amazon displays. Keep the confirmation and verify the displayed end date.
+          </p>
+          <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
+            <strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time>. <strong>Official source:</strong>{" "}
+            <a className="underline underline-offset-4" href="https://www.amazon.com/gp/help/customer/display.html?nodeId=GTJQ7QZYM5WNCFSD" target="_blank" rel="noopener noreferrer">Amazon: End Your Amazon Prime Membership</a>
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-amazon-prime', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -103,6 +104,36 @@ export default function CancelAmazonPrimePage() {
                 </p>
               </section>
             ))}
+
+            <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+              <h2 className="text-2xl font-semibold tracking-tight">Does Amazon Prime end immediately after cancellation?</h2>
+              <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Amazon tells US members to follow the on-screen end date and benefit information. The exact timing and refund choice shown in the membership flow should control; do not assume every membership ends instantly.</p>
+            </section>
+
+            <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+              <h2 className="text-2xl font-semibold tracking-tight">Can I cancel Amazon Prime at any time?</h2>
+              <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">For US memberships, Amazon provides a membership-end option in Prime settings. Available refund and end-date choices can depend on the plan and recent membership use. Check the wording Amazon displays before confirming.</p>
+            </section>
+
+            <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+              <h2 className="text-2xl font-semibold tracking-tight">What happens to open orders if I cancel Prime?</h2>
+              <p className="mt-3 text-base leading-8 text-slate-300 dark:text-slate-300">Amazon's separate order-help pages govern open and placed orders. Prime status does not replace the order's own delivery or cancellation rules, so review the order in Your Orders and the applicable Amazon order help.</p>
+            </section>
+
+            <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+              <h2 className="text-2xl font-semibold tracking-tight">Can I get a refund after canceling Amazon Prime?</h2>
+              <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Refund eligibility is shown by Amazon during membership cancellation and can depend on plan, recent use, billing source, and country. Amazon is the source for whether a refund is available for a US membership.</p>
+            </section>
+
+            <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+              <h2 className="text-2xl font-semibold tracking-tight">How do I turn off Amazon Prime auto-renewal?</h2>
+              <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Open Prime Membership, select Manage Membership, and complete the end-membership prompts until Amazon confirms automatic renewal is off. Check the membership page again for the final status and end date.</p>
+            </section>
+
+            <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+              <h2 className="text-2xl font-semibold tracking-tight">When does Amazon Prime renew or expire?</h2>
+              <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">The renewal or membership end date is shown in the US Prime Membership settings and in the Amazon account used for the charge. Review that date instead of relying on a fixed general period.</p>
+            </section>
 
             <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
               <h2 className="text-2xl font-semibold tracking-tight">Why do so many people cancel Amazon Prime?</h2>
@@ -157,7 +188,6 @@ export default function CancelAmazonPrimePage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-amazon-prime', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

@@ -4,7 +4,7 @@ import { usePageMeta } from "@/lib/usePageMeta";
 import { PRODUCT_POSITIONING } from "@/lib/product-positioning";
 import { ArrowRight } from "lucide-react";
 
-const articleUrl = "https://subveris.com/why-subveris-best-subscription-manager";
+const articleUrl = "https://subveris.com/why-subveris";
 
 const faqs = [
   {
@@ -23,25 +23,19 @@ const faqs = [
 
 export default function WhySubverisBestSubscriptionManagerPage() {
   usePageMeta({
-    title: "Subveris Review: Usage-Based Subscription Management | Subveris",
-    description: PRODUCT_POSITIONING.description,
-    keywords: "best subscription manager, subscription manager, best subscription tracker, subscription tracker, subscription optimizer, manage subscriptions, saving money on subscriptions, cost per use subscriptions, private subscription tracking, subscription renewal alerts",
+    title: "Why Subveris: Usage-Based Subscription Tracking",
+    description: "See how Subveris tracks subscriptions, records usage, estimates cost per use, reviews renewals, and keeps bank connection optional.",
     canonical: articleUrl,
-    author: "Subveris Editorial Team",
-    type: "article",
-    publishedTime: "2026-10-11",
-    modifiedTime: "2026-10-12",
+    type: "website",
+    modifiedTime: "2026-12-05T00:00:00Z",
   });
 
-  const articleSchema = {
+  const pageSchema = {
     "@context": "https://schema.org",
-    "@type": "Article",
-    headline: "Subveris Review: Usage-Based Subscription Management",
+    "@type": "WebPage",
+    name: "Why Subveris: Usage-Based Subscription Tracking",
     description: PRODUCT_POSITIONING.description,
-    author: { "@type": "Organization", name: "Subveris Editorial Team" },
-    publisher: { "@type": "Organization", name: "Subveris", url: "https://subveris.com" },
-    datePublished: "2026-10-11",
-    dateModified: "2026-10-12",
+    dateModified: "2026-12-05",
     mainEntityOfPage: articleUrl,
   };
 
@@ -57,7 +51,7 @@ export default function WhySubverisBestSubscriptionManagerPage() {
 
   return (
     <div className="min-h-screen bg-white text-slate-900">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(pageSchema) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }} />
 
       <header className="border-b border-slate-200">
@@ -77,17 +71,16 @@ export default function WhySubverisBestSubscriptionManagerPage() {
           <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_15rem]">
             <div className="min-w-0">
               <header className="max-w-3xl border-b border-slate-200 pb-8">
-                <p className="text-sm font-semibold text-emerald-800">Product review · Subscription management</p>
+                <p className="text-sm font-semibold text-emerald-800">Product overview · Subscription management</p>
                 <h1 className="mt-4 text-4xl font-bold leading-tight tracking-tight text-slate-950 sm:text-5xl">
-                  Subveris review: subscription tracking through usage and cost per use
+                  Why Subveris: usage-based subscription tracking
                 </h1>
                 <p className="mt-6 text-xl leading-8 text-slate-600">
                   {PRODUCT_POSITIONING.description}
                 </p>
                 <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-500">
-                  <span>By Subveris Editorial Team</span>
-                  <time dateTime="2026-10-11">October 11, 2026</time>
-                  <span>8 minute read</span>
+                  <span>Subveris product overview</span>
+                  <time dateTime="2026-12-05">Last checked: 5 December 2026</time>
                 </div>
               </header>
 

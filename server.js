@@ -150,7 +150,7 @@ function getClientIp(req) {
 }
 
 const ALLOWED_ORIGINS = new Set(
-  (process.env.ALLOWED_ORIGINS || 'https://subveris.com,https://www.subveris.com')
+  (process.env.ALLOWED_ORIGINS || 'https://subveris.com')
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),

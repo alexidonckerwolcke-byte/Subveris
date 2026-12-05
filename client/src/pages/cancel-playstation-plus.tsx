@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 const steps = [
@@ -36,18 +35,17 @@ const afterCancellation = [
 ];
 
 export default function CancelPlayStationPlusPage() {
-          const meta = pickMetaVariant("cancel-playstation-plus", {
-            title: "How to cancel PlayStation Plus subscription: stop renewal | Subveris",
+          const meta = {
+            title: "How to Cancel PlayStation Plus: Web, Console and Phone",
             description: "Learn how to cancel PlayStation Plus, stop the recurring charge, and keep your current access until the end of the billing period.",
-            keywords: "how to cancel PlayStation Plus, cancel PlayStation Plus subscription, stop PlayStation Plus recurring payment, PlayStation Plus cancellation guide",
             canonical: "https://subveris.com/cancel-playstation-plus",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+            publishedTime: "2026-12-05T00:00:00Z",
+            modifiedTime: "2026-12-05T00:00:00Z",
+          };
+          usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
@@ -58,16 +56,16 @@ export default function CancelPlayStationPlusPage() {
         <header className="rounded-[28px] border border-emerald-500/20 bg-white/80 p-8 shadow-[0_25px_80px_-30px_rgba(15,23,42,0.35)] backdrop-blur-xl dark:border-emerald-400/20 dark:bg-slate-900/70">
           <div className="inline-flex items-center rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-sm font-medium text-emerald-700 dark:text-emerald-300">{getProductBadge("PlayStation Plus")}</div>
           <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-5xl">
-            How to cancel PlayStation Plus subscription
+            How to cancel PlayStation Plus
           </h1>
           <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600 dark:text-slate-300">
-            Whether you are taking a break from gaming or trying to cut costs, canceling PlayStation Plus and turning off auto renewal is quick and straightforward.
+            Whether you are taking a break from gaming or trying to cut costs, turn off PlayStation Plus auto-renewal in the account or billing source that manages it.
           </p>
+          <p className="mt-3 text-sm text-slate-600 dark:text-slate-300"><strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time></p>
           <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-playstation-plus', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -100,6 +98,22 @@ export default function CancelPlayStationPlusPage() {
                 </p>
               </section>
             ))}
+
+            <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+              <h2 className="text-2xl font-semibold tracking-tight">Turn off auto-renewal on the web</h2>
+              <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Sign in to PlayStation account management on the web, open Subscriptions, select PlayStation Plus, and turn off auto-renewal. Official PlayStation support is the source for current account-navigation steps.</p>
+              <p className="mt-3 text-sm"><strong>Official source:</strong> <a className="underline" href="https://www.playstation.com/en-us/support/store/cancel-playstation-plus-subscription/" target="_blank" rel="noopener noreferrer">Sony: Cancel PlayStation Plus</a></p>
+            </section>
+
+            <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+              <h2 className="text-2xl font-semibold tracking-tight">Turn off auto-renewal on a console</h2>
+              <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">On a PS4 or PS5, open the account or subscription management settings and disable the auto-renewal option for PlayStation Plus. Menu labels can differ by console and account region.</p>
+            </section>
+
+            <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+              <h2 className="text-2xl font-semibold tracking-tight">Turn off auto-renewal on a phone</h2>
+              <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Sign in through PlayStation's web account management from the phone browser, open Subscriptions, and turn off auto-renewal. If the subscription was purchased through a mobile carrier or app store, use that billing provider for cancellation.</p>
+            </section>
 
             <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
               <h2 className="text-2xl font-semibold tracking-tight">Why do so many people cancel PlayStation Plus?</h2>
@@ -148,7 +162,6 @@ export default function CancelPlayStationPlusPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-playstation-plus', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}
