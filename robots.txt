@@ -14,6 +14,9 @@ Disallow: /private
 Disallow: /savings
 Disallow: /settings
 Disallow: /subscriptions
+Disallow: /login
+Disallow: /files
+Disallow: /affiliate/admin
 
 # Googlebot, Bingbot, and other crawlers are allowed unless a route is private.
 User-agent: *
@@ -31,5 +34,8 @@ Disallow: /private
 Disallow: /savings
 Disallow: /settings
 Disallow: /subscriptions
+Disallow: /login
+Disallow: /files
+Disallow: /affiliate/admin
 
 Sitemap: https://subveris.com/sitemap.xml

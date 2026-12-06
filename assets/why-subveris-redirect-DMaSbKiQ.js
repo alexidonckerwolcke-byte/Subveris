@@ -1,0 +1,1 @@
+import{r,j as e}from"./index-DwvAuPQP.js";function i(){return r.useEffect(()=>{window.location.replace("/why-subveris")},[]),e.jsxs("main",{children:[e.jsx("h1",{children:"Why Subveris"}),e.jsxs("p",{children:["Redirecting to ",e.jsx("a",{href:"/why-subveris",children:"Why Subveris"}),"."]})]})}export{i as default};
