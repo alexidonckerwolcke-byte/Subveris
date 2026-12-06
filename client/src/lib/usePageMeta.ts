@@ -3,7 +3,6 @@ import { createContext, useContext, useEffect } from "react";
 export interface PageMetaParams {
   title?: string;
   description?: string;
-  keywords?: string;
   canonical?: string;
   image?: string;
   author?: string;
@@ -41,7 +40,6 @@ function setCanonical(href: string) {
 export function usePageMeta({ 
   title, 
   description, 
-  keywords, 
   canonical, 
   image,
   author,
@@ -50,7 +48,7 @@ export function usePageMeta({
   modifiedTime,
 }: PageMetaParams) {
   const collectPageMeta = useContext(PageMetaCollectorContext);
-  collectPageMeta?.({ title, description, keywords, canonical, image, author, type, publishedTime, modifiedTime });
+  collectPageMeta?.({ title, description, canonical, image, author, type, publishedTime, modifiedTime });
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -66,10 +64,6 @@ export function usePageMeta({
       setMetaTag("name", "description", description);
       setMetaTag("property", "og:description", description);
       setMetaTag("name", "twitter:description", description);
-    }
-
-    if (keywords) {
-      setMetaTag("name", "keywords", keywords);
     }
 
     // Open Graph tags
@@ -123,5 +117,5 @@ export function usePageMeta({
     setMetaTag("name", "apple-mobile-web-app-capable", "yes");
     setMetaTag("name", "apple-mobile-web-app-status-bar-style", "default");
     
-  }, [title, description, keywords, canonical, image, author, type, publishedTime, modifiedTime]);
+  }, [title, description, canonical, image, author, type, publishedTime, modifiedTime]);
 }

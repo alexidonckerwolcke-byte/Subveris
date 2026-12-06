@@ -450,8 +450,8 @@ async function handleCostPerUse(method: string, params: URLSearchParams) {
         monthlyAmount: sub.amount || 0,
         currency: sub.currency || 'USD',
         equivalents: [
-          { item: 'Coffee', count: Math.floor((sub.amount || 0) / 5), icon: '☕' },
-          { item: 'Movie tickets', count: Math.floor((sub.amount || 0) / 15), icon: '🎬' },
+          { item: 'Coffee', count: Math.floor((sub.amount || 0) / 5) },
+          { item: 'Movie tickets', count: Math.floor((sub.amount || 0) / 15) },
         ],
         status: sub.status,
         subStatus: sub.status,

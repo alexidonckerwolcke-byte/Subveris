@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth-context";
 import { apiRequest } from "@/lib/queryClient";
 import { useCurrency } from "@/lib/currency-context";
 import { PER_PAGE } from "@/lib/constants";
+import { CookieSettingsLink } from "@/components/cookie-consent";
 import { getLocalDateQueryParams, getLocalMonthBounds, getLocalMonthKey } from "@/lib/savings-month";
 import type { Subscription } from "@shared/schema";
 import {
@@ -364,6 +365,7 @@ export function AppSidebar({ disabled = false }: { disabled?: boolean }) {
             </p>
           )}
         </div>
+        <CookieSettingsLink className="mt-3 inline-block text-xs font-medium text-sidebar-foreground/70 underline underline-offset-4 hover:text-sidebar-foreground" />
       </SidebarFooter>
     </Sidebar>
   );

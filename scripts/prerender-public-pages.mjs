@@ -211,7 +211,7 @@ try {
       inspect(schema);
     }
 
-    if (route.startsWith("/cancel-")) {
+    if (route.startsWith("/cancel-") && !["/cancel-subscriptions", "/cancel-subscriptions-iphone", "/cancel-google-play-subscription", "/cancel-paypal-automatic-payment", "/cancel-chatgpt-plus"].includes(route)) {
       const faqSchema = schemas.find((schema) => schema["@type"] === "FAQPage");
       const faqSection = document.querySelector("#faq");
       const questions = [...(faqSection?.querySelectorAll("h3") || [])];

@@ -28,16 +28,16 @@ function detectBrowser() {
   let browserNotes = '';
   
   if (userAgent.includes('Firefox')) {
-    browserName = 'Firefox 🦊';
+    browserName = 'Firefox';
     browserNotes = 'Firefox fully supports all features.';
   } else if (userAgent.includes('Safari') && !userAgent.includes('Chrome')) {
-    browserName = 'Safari 🧭';
+    browserName = 'Safari';
     browserNotes = 'Safari support is coming soon. The extension is currently available for Chrome, Edge, and Firefox.';
   } else if (userAgent.includes('Edg')) {
-    browserName = 'Microsoft Edge 🔷';
+    browserName = 'Microsoft Edge';
     browserNotes = 'Edge uses Chromium engine - all Chrome features work identically.';
   } else if (userAgent.includes('Chrome')) {
-    browserName = 'Chrome 🌐';
+    browserName = 'Chrome';
     browserNotes = 'Chrome has the widest compatibility. All features work perfectly.';
   }
   
@@ -285,7 +285,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (result.supabaseUserUUID && result.authToken) {
         if (loginButton) loginButton.style.display = 'none';
         if (loginForm) loginForm.style.display = 'none';
-        statusDiv.textContent = '✅ Connected to Subveris';
+        statusDiv.textContent = 'Connected to Subveris';
         statusDiv.className = 'status connected';
         
         let domain = 'current site';
@@ -300,7 +300,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (isFreeTier || result.trackingPaused) {
           if (trackingStatus) {
-            trackingStatus.textContent = `⚠️ Browser extension tracking requires Premium or Family.`;
+            trackingStatus.textContent = 'Browser extension tracking requires Premium or Family.';
             trackingStatus.className = 'status disconnected';
           }
           if (debugInfo) {
@@ -320,7 +320,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (trackingStatus) {
-          trackingStatus.textContent = `📊 Tracking enabled for: ${domain}`;
+          trackingStatus.textContent = `Tracking enabled for: ${domain}`;
           trackingStatus.className = 'status connected';
         }
         
@@ -354,10 +354,10 @@ document.addEventListener('DOMContentLoaded', () => {
           ].join('\n');
         }
       } else {
-        statusDiv.textContent = '❌ Not connected';
+        statusDiv.textContent = 'Not connected';
         statusDiv.className = 'status disconnected';
         if (trackingStatus) {
-          trackingStatus.textContent = '⚠️ Please log in to Subveris first';
+          trackingStatus.textContent = 'Please log in to Subveris first';
           trackingStatus.className = 'status disconnected';
         }
         
@@ -446,12 +446,12 @@ document.addEventListener('DOMContentLoaded', () => {
       if (result.gmailAuthToken) {
         gmailStatus.textContent = 'Gmail access token stored; the next scan will verify it';
         gmailStatus.style.color = '#4b5563';
-        authorizeGmailBtn.textContent = '🔄 Reauthorize Gmail';
+        authorizeGmailBtn.textContent = 'Reauthorize Gmail';
         authorizeGmailBtn.disabled = false;
       } else {
         gmailStatus.textContent = gmailRedirectUri
-          ? `⏳ Not connected - authorize Gmail. Redirect: ${gmailRedirectUri}`
-          : '⏳ Not yet connected - Click button to authorize';
+          ? `Not connected. Authorize Gmail at: ${gmailRedirectUri}`
+          : 'Not connected. Select Connect Gmail to authorize.';
         gmailStatus.style.color = '#ff9800';
       }
     }
@@ -461,8 +461,8 @@ document.addEventListener('DOMContentLoaded', () => {
   if (authorizeGmailBtn) {
     authorizeGmailBtn.addEventListener('click', async () => {
       authorizeGmailBtn.disabled = true;
-      authorizeGmailBtn.textContent = '🔄 Opening Google login...';
-      gmailStatus.textContent = '⏳ Waiting for your authorization...';
+      authorizeGmailBtn.textContent = 'Opening Google sign-in...';
+      gmailStatus.textContent = 'Waiting for authorization...';
       gmailStatus.style.color = '#ff9800';
       
       try {
@@ -471,27 +471,27 @@ document.addEventListener('DOMContentLoaded', () => {
           type: 'authorizeGmail'
         }, (response) => {
           if (response?.success) {
-            gmailStatus.textContent = '✅ Gmail authorized! Metadata scan started';
+            gmailStatus.textContent = 'Gmail authorized. Metadata scan started.';
             gmailStatus.style.color = '#28a745';
-            authorizeGmailBtn.textContent = '✅ Gmail Connected';
+            authorizeGmailBtn.textContent = 'Gmail connected';
             authorizeGmailBtn.disabled = true;
             setTimeout(() => {
               authorizeGmailBtn.disabled = false;
-              authorizeGmailBtn.textContent = '📧 Reauthorize Gmail';
+              authorizeGmailBtn.textContent = 'Reauthorize Gmail';
             }, 5000);
           } else {
-            gmailStatus.textContent = response?.error || '❌ Authorization failed. Try again?';
+            gmailStatus.textContent = response?.error || 'Authorization failed. Try again.';
             gmailStatus.style.color = '#dc3545';
             authorizeGmailBtn.disabled = false;
-            authorizeGmailBtn.textContent = '📧 Connect Gmail Account';
+            authorizeGmailBtn.textContent = 'Connect Gmail';
           }
         });
       } catch (error) {
         console.error('[Popup] Gmail auth error:', error);
-        gmailStatus.textContent = '❌ Authorization error. Check your connection.';
+        gmailStatus.textContent = 'Authorization error. Check your connection.';
         gmailStatus.style.color = '#dc3545';
         authorizeGmailBtn.disabled = false;
-        authorizeGmailBtn.textContent = '📧 Connect Gmail Account';
+        authorizeGmailBtn.textContent = 'Connect Gmail';
       }
     });
   }

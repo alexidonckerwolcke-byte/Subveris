@@ -95,7 +95,6 @@ export default function BestSubscriptionTrackersPage() {
   usePageMeta({
     title: "Subscription Tracker Comparison | Usage, Cost and Renewals | Subveris",
     description: "Compare subscription tools by recurring-cost visibility, recorded usage, estimated cost per use, renewal management, and broader budgeting. This publisher-authored comparison includes Subveris.",
-    keywords: "best subscription tracker, best subscription manager, subscription manager, subscription tracker comparison, best subscription optimizer, subscription management, track subscriptions, saving money on subscriptions, subscription savings app, recurring spend tracker",
     canonical: "https://subveris.com/best-subscription-trackers",
   });
 

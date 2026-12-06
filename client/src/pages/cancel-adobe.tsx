@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 const steps = [
@@ -41,18 +40,15 @@ export default function CancelAdobePage() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
   
-          const meta = pickMetaVariant("cancel-adobe", {
+          const meta = {
             title: "How to cancel Adobe subscription: stop recurring charges | Subveris",
             description: "Cancel Adobe and stop recurring fees with this step-by-step guide. Keep access until the end of your current billing period and avoid surprise renewals.",
-            keywords: "how to cancel Adobe, cancel Adobe subscription, stop Adobe recurring payment, Adobe cancellation guide",
             canonical: "https://subveris.com/cancel-adobe",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+          };
+          usePageMeta(meta);
 
   return (
     <main className="cancel-guide-page min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.14),_transparent_35%),linear-gradient(135deg,_#f8fffc_0%,_#f3f7f9_100%)] text-slate-900 dark:bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.16),_transparent_35%),linear-gradient(135deg,_#07140f_0%,_#0f172a_100%)] dark:text-slate-100">
@@ -69,7 +65,6 @@ export default function CancelAdobePage() {
             <button
               type="button"
               onClick={() => {
-                try { reportAbConversion('cancel-adobe', 'start-with-subveris'); } catch (e) {}
                 setAuthDefaultTab('signup');
                 setAuthModalOpen(true);
               }}
@@ -156,7 +151,6 @@ export default function CancelAdobePage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-adobe', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

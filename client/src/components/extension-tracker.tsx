@@ -82,7 +82,7 @@ export function ExtensionTracker({ subscriptions }: ExtensionTrackerProps) {
           })}
         </div>
         <div className="mt-4 p-3 bg-blue-50 rounded-lg text-sm text-blue-900 border border-blue-200">
-          <p className="font-medium mb-1">💡 How it works:</p>
+          <p className="font-medium mb-1">How it works</p>
           <ul className="list-disc list-inside space-y-1 text-xs">
               <li>Install the optional Subveris browser extension from your browser's app store</li>
             <li>Log in on Subveris to sync your account</li>

@@ -186,7 +186,7 @@ export default function Calendar() {
     
     // Debug: show what fields the subscription actually has
     if (subscriptions.length > 0 && !subscriptions[0].nextBillingDate) {
-      console.log('[calendar] ⚠️ FIRST SUBSCRIPTION HAS NO nextBillingDate!', subscriptions[0]);
+      console.log('[calendar] FIRST SUBSCRIPTION HAS NO nextBillingDate', subscriptions[0]);
     }
 
     const renewalEvents: CalendarEvent[] = subscriptions.reduce<CalendarEvent[]>((acc, sub) => {

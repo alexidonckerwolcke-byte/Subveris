@@ -508,7 +508,7 @@ export default function Insights() {
                             </p>
                             {insight.potentialSavings && (
                               <p className="text-sm font-semibold text-chart-2 mt-2">
-                                💰 Potential savings: {formatAmount(insight.potentialSavings)}/mo
+                                Potential savings: {formatAmount(insight.potentialSavings)}/mo
                               </p>
                             )}
                           </div>

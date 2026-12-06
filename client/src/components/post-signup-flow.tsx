@@ -37,7 +37,7 @@ export function PostSignupFlow({ open, onClose }: PostSignupFlowProps) {
     {
       name: 'Premium',
       tier: 'premium' as const,
-      price: "9,99 €",
+      price: "7,99 €",
       period: '/month',
       description: 'Unlock powerful insights',
       features: [
@@ -168,7 +168,7 @@ export function PostSignupFlow({ open, onClose }: PostSignupFlowProps) {
       <Dialog open={open}>
         <DialogContent className="w-full max-w-[min(calc(100vw-2rem),700px)] max-h-[calc(100vh-2rem)] overflow-y-auto" aria-describedby="plan-selection-desc">
           <DialogHeader>
-            <DialogTitle>Welcome to Subveris! 🎉</DialogTitle>
+            <DialogTitle>Welcome to Subveris</DialogTitle>
             <DialogDescription id="plan-selection-desc">
               Let's get you started. Choose a plan that works best for you.
             </DialogDescription>

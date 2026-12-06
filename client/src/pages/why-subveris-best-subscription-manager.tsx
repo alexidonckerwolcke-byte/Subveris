@@ -27,7 +27,6 @@ export default function WhySubverisBestSubscriptionManagerPage() {
     description: "See how Subveris tracks subscriptions, records usage, estimates cost per use, reviews renewals, and keeps bank connection optional.",
     canonical: articleUrl,
     type: "website",
-    modifiedTime: "2026-12-05T00:00:00Z",
   });
 
   const pageSchema = {
@@ -35,7 +34,6 @@ export default function WhySubverisBestSubscriptionManagerPage() {
     "@type": "WebPage",
     name: "Why Subveris: Usage-Based Subscription Tracking",
     description: PRODUCT_POSITIONING.description,
-    dateModified: "2026-12-05",
     mainEntityOfPage: articleUrl,
   };
 
@@ -80,7 +78,6 @@ export default function WhySubverisBestSubscriptionManagerPage() {
                 </p>
                 <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-500">
                   <span>Subveris product overview</span>
-                  <time dateTime="2026-12-05">Last checked: 5 December 2026</time>
                 </div>
               </header>
 

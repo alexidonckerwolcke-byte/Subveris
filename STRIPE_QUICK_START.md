@@ -22,7 +22,7 @@
 
 ### Step 2: Create Premium Product (5 min)
 - [ ] Create product "Premium Subscription"
-- [ ] Add monthly price ($9.99 recommended)
+- [ ] Add a recurring monthly price of €7.99
 - [ ] Copy Price ID (price_...)
 
 ### Step 3: Update .env File (2 min)
@@ -32,6 +32,7 @@ STRIPE_SECRET_KEY=sk_test_YOUR_KEY
 STRIPE_PUBLISHABLE_KEY=pk_test_YOUR_KEY
 VITE_STRIPE_PREMIUM_PRICE_ID=price_YOUR_PRICE
 ```
+Set the Premium price ID to the €7.99 monthly price in both your server and deployment environment (`STRIPE_PREMIUM_PRICE_ID` and, where used by the client, `VITE_STRIPE_PREMIUM_PRICE_ID`).
 
 ### Step 4: Set Up Webhook (10 min)
 

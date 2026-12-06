@@ -23,6 +23,8 @@ import {
   AlertCircle,
   Eye,
   Wallet,
+  Crown,
+  UserRound,
 } from "lucide-react";
 import { CostPerUse } from "@/components/cost-per-use";
 import { computeCostPerUseFromSubs } from "@/lib/cost-analysis";
@@ -785,7 +787,12 @@ export function FamilySharing() {
                     <div key={member.id || member.userId || (member as any).user_id || (member as any).email || `member-${index}`} className="flex items-center justify-between p-2 rounded bg-muted/50">
                       <div className="flex items-center gap-2 flex-1">
                         <Badge variant="outline">
-                          {member.role === 'owner' ? '👑 Owner' : '👤 Member'}
+                          <span className="inline-flex items-center gap-1">
+                            {member.role === 'owner'
+                              ? <Crown className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                              : <UserRound className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />}
+                            {member.role === 'owner' ? 'Owner' : 'Member'}
+                          </span>
                         </Badge>
                         <div className="flex flex-col gap-1 flex-1">
                           <span className="text-sm font-medium">

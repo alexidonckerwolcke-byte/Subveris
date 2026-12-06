@@ -306,7 +306,7 @@ window.addEventListener('message', (event) => {
         if (isExtensionContextInvalidated(err)) {
           console.info('[Extension] Auth token sync skipped because the extension context was reloaded.');
         } else {
-          console.error('[Extension] ❌ SUBVERIS_AUTH_TOKEN message failed:', err.message || err);
+          console.error('[Extension] SUBVERIS_AUTH_TOKEN message failed:', err.message || err);
         }
       } else {
         if (response?.success) lastForwardedAuthKey = authKey;
@@ -322,7 +322,7 @@ window.addEventListener('message', (event) => {
       if (isExtensionContextInvalidated(new Error('Background message failed to send.'))) {
         console.info('[Extension] Background message was deferred because the extension context was invalidated.');
       } else {
-        console.error('[Extension] ❌ SUBVERIS_AUTH_TOKEN message could not be sent. Reload the page after reloading the extension.');
+        console.error('[Extension] SUBVERIS_AUTH_TOKEN message could not be sent. Reload the page after reloading the extension.');
       }
     }
   }, 100);
@@ -362,17 +362,17 @@ function sendUsageTracking(domain, timeSpent) {
       if (isExtensionContextInvalidated(err)) {
         console.info('[Extension] Usage tracking was skipped because the extension context was reloaded.');
       } else {
-        console.error('[Extension] ❌ TRACK_USAGE message failed:', err.message || err);
-        console.log('[Extension] 💡 If this error persists, reload the page after reloading the extension.');
+        console.error('[Extension] TRACK_USAGE message failed:', err.message || err);
+        console.log('[Extension] If this error persists, reload the page after reloading the extension.');
       }
       return;
     }
     if (response?.skipped) {
       console.info('[Extension] Usage tracking skipped because this domain is not in Subveris yet:', domain);
     } else if (!response?.success) {
-      console.warn('[Extension] ⚠️ TRACK_USAGE was not accepted by the API:', response?.error || response);
+      console.warn('[Extension] TRACK_USAGE was not accepted by the API:', response?.error || response);
     } else {
-      console.log('[Extension] ✅ Usage tracking successful for:', domain);
+      console.log('[Extension] Usage tracking successful for:', domain);
     }
   });
 
@@ -380,8 +380,8 @@ function sendUsageTracking(domain, timeSpent) {
     if (isExtensionContextInvalidated(new Error('Background message failed to send.'))) {
       console.info('[Extension] Usage tracking was deferred because the extension context was invalidated.');
     } else {
-      console.error('[Extension] ❌ TRACK_USAGE message could not be sent to background.');
-      console.log('[Extension] 💡 Reload the page after reloading the extension in chrome://extensions/');
+      console.error('[Extension] TRACK_USAGE message could not be sent to background.');
+      console.log('[Extension] Reload the page after reloading the extension in chrome://extensions/');
     }
   }
 }
@@ -536,7 +536,7 @@ function detectAndTrackSubscription() {
       domain
     }, (response) => {
       if (!response?.authenticated) {
-        console.log('[Extension] ⏭️ Skipping detection; no active service session:', domain);
+        console.log('[Extension] Skipping detection; no active service session:', domain);
         return;
       }
       console.log('[Extension] Authenticated service session found; checking only for an existing Subveris subscription:', serviceName);
@@ -756,9 +756,9 @@ console.log(`[Extension] Content script loaded on: ${window.location.hostname} (
 initializeUsageSession();
 getAuthToken().then((token) => {
   if (token) {
-    console.log('[Extension] ✅ Auth token loaded on page load');
+    console.log('[Extension] Auth token loaded on page load');
   } else {
-    console.log('[Extension] ⚠️ No auth token available yet - will check at unload');
+    console.log('[Extension] No auth token available yet - will check at unload');
   }
 });
 
@@ -776,12 +776,12 @@ function trackUsageIfNeeded() {
   console.log(`[Extension] Page unload detected. Time spent: ${timeSpent}s on ${window.location.hostname}`);
 
   if (timeSpent < 10) {
-    console.log('[Extension] ⏭️  Skipping - less than 10 seconds');
+    console.log('[Extension] Skipping - less than 10 seconds');
     return;
   }
 
   window.__subverisUsageSent = true;
-  console.log(`[Extension] 📊 Tracking usage for domain: ${domain}`);
+  console.log(`[Extension] Tracking usage for domain: ${domain}`);
   // The background worker performs the authoritative plan check and can refresh stale status.
   sendUsageTracking(domain, timeSpent);
 }

@@ -42,8 +42,6 @@ export default function CancelPlayStationPlusPage() {
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2026-12-05T00:00:00Z",
-            modifiedTime: "2026-12-05T00:00:00Z",
           };
           usePageMeta(meta);
 
@@ -61,7 +59,6 @@ export default function CancelPlayStationPlusPage() {
           <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600 dark:text-slate-300">
             Whether you are taking a break from gaming or trying to cut costs, turn off PlayStation Plus auto-renewal in the account or billing source that manages it.
           </p>
-          <p className="mt-3 text-sm text-slate-600 dark:text-slate-300"><strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time></p>
           <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"

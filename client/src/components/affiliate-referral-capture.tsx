@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/hooks/use-toast";
+import { useCookieConsent } from "@/components/cookie-consent";
 import {
   AFFILIATE_TRACKING_ENABLED_EVENT,
   AFFILIATE_TRACKING_DISABLED_EVENT,
@@ -33,6 +34,7 @@ function getOrCreateVisitorToken(): string {
 export function AffiliateReferralCapture() {
   const [location] = useLocation();
   const { user } = useAuth();
+  const { consent } = useCookieConsent();
   const busyRef = useRef(false);
   const { toast } = useToast();
 
@@ -82,7 +84,7 @@ export function AffiliateReferralCapture() {
     if (!code) return;
     if (!isAffiliateTrackingEnabled()) return;
     void recordClick(code);
-  }, [location]);
+  }, [location, consent?.updatedAt]);
 
   useEffect(() => {
     if (!user?.id || !isAffiliateTrackingEnabled()) return;
@@ -90,7 +92,7 @@ export function AffiliateReferralCapture() {
     if (visitorToken && VISITOR_TOKEN_PATTERN.test(visitorToken)) {
       void claimStoredReferral(visitorToken);
     }
-  }, [user?.id]);
+  }, [user?.id, consent?.updatedAt]);
 
   useEffect(() => {
     const enableTracking = () => {

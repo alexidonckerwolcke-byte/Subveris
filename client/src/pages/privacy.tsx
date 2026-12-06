@@ -1,5 +1,6 @@
 import React from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { CookieStorageDisclosure } from "@/components/cookie-storage-disclosure";
 
 export default function Privacy() {
   return (
@@ -204,14 +205,7 @@ export default function Privacy() {
               </p>
             </div>
 
-            <div>
-              <h2 className="text-lg font-semibold">Cookies and Similar Technologies</h2>
-              <p className="mt-3 text-muted-foreground">
-                Subveris uses strictly necessary cookies or browser storage for authentication, session security, CSRF protection, preferences, and keeping you signed in.
-                The browser extension uses extension storage for its session token, plan status, and tracking queue. This policy does not state that optional analytics technologies are used.
-                You can control cookies through your browser settings, but disabling necessary storage may prevent login or core features from working.
-              </p>
-            </div>
+            <CookieStorageDisclosure />
 
             <div>
               <h2 className="text-lg font-semibold">Complaints</h2>

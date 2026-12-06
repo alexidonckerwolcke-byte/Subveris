@@ -275,32 +275,43 @@ export function calculateHealthScore(
   };
 }
 
+const POTENTIAL_SAVINGS_INACTIVITY_DAYS = 30;
+
 /**
- * Only explicitly unused or pending-cancellation subscriptions count as
- * potential savings; activity scores alone do not prove a user should cancel.
+ * Potential savings include marked-unused subscriptions, pending cancellations,
+ * and active subscriptions with recorded inactivity beyond the review threshold.
  */
-export function getSubscriptionsForPotentialSavings(subscriptions: any[]): any[] {
+export function getSubscriptionsForPotentialSavings(subscriptions: any[], now = new Date()): any[] {
   return subscriptions.filter((sub) => {
     const isDetected = sub?.isDetected === true || sub?.is_detected === true ||
       sub?.isDetected === "true" || sub?.is_detected === "true";
-    if (!sub || isDetected || sub.status === "deleted" || sub.deleted_at || sub.deletedAt) return false;
-    
-    if (sub.status === "to-cancel") return true;
-    return sub.status === "unused"
-      && getCurrentMonthUsageCount(sub) === 0
-      && hasSubscriptionActivityEvidence(sub);
+    if (!sub || isDetected || sub.deleted_at || sub.deletedAt) return false;
+    const status = String(sub.status || "").toLowerCase();
+    if (status === "deleted") return false;
+    if (status === "to-cancel") return true;
+    if (status === "unused") return true;
+
+    const currentMonthUsage = getCurrentMonthUsageCount(sub, now);
+    if (status !== "active" || currentMonthUsage !== null && currentMonthUsage > 0) return false;
+    const lastUsed = getSubscriptionLastUsedDate(sub);
+    return Boolean(
+      lastUsed &&
+      now.getTime() - lastUsed.getTime() > POTENTIAL_SAVINGS_INACTIVITY_DAYS * 86_400_000
+    );
   });
 }
 
 /**
  * Calculate total potential savings from subscriptions
- * Includes subscriptions explicitly marked unused or to cancel.
+ * Includes subscriptions marked unused or to cancel, and active subscriptions
+ * with more than 30 days of recorded inactivity.
  */
 export function calculatePotentialSavings(
   subscriptions: any[],
-  convertAmountFn?: (amount: number, from?: string, to?: string) => number
+  convertAmountFn?: (amount: number, from?: string, to?: string) => number,
+  now = new Date(),
 ): number {
-  const savingsSubs = getSubscriptionsForPotentialSavings(subscriptions);
+  const savingsSubs = getSubscriptionsForPotentialSavings(subscriptions, now);
   
   return savingsSubs.reduce((sum, sub) => {
     const monthlyCost = calculateMonthlyCost(Number(sub.amount) || 0, sub.frequency || "monthly");

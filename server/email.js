@@ -136,7 +136,7 @@ async function sendCancellationReminder(userId, email, details) {
 function buildWelcomeEmailHtml(email) {
   return `
     <div style="font-family: Arial, sans-serif; color: #111; line-height: 1.6; max-width: 600px;">
-      <h1 style="font-size: 28px; margin-bottom: 16px; color: #000;">Welcome to Subveris! 🎉</h1>
+      <h1 style="font-size: 28px; margin-bottom: 16px; color: #000;">Welcome to Subveris</h1>
       
       <p style="font-size: 16px; margin-bottom: 12px;">Hi there,</p>
       
@@ -159,7 +159,7 @@ function buildWelcomeEmailHtml(email) {
 
       <div style="background-color: #fef3cd; padding: 16px; border-radius: 8px; margin: 24px 0; border-left: 4px solid #ffc107;">
         <p style="font-size: 14px; margin-top: 0; color: #333;">
-          <strong>🔒 Secure your account:</strong> We recommend enabling two-factor authentication (2FA) in your settings to protect your subscription data. You can set it up anytime in your account settings.
+          <strong>Secure your account:</strong> We recommend enabling two-factor authentication (2FA) in your settings to protect your subscription data. You can set it up anytime in your account settings.
         </p>
       </div>
       

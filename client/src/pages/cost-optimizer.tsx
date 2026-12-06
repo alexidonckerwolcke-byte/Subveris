@@ -23,6 +23,10 @@ import {
   RefreshCw,
   ChevronDown,
   ChevronUp,
+  Pause,
+  Clock3,
+  TrendingDown,
+  CircleHelp,
 } from "lucide-react";
 import type { AIRecommendation } from "@shared/schema";
 import {
@@ -486,19 +490,19 @@ export default function CostOptimizer() {
   const getWasteIcon = (issue: string) => {
     switch (issue) {
       case "unused":
-        return "⏸️";
+        return Pause;
       case "inactive":
-        return "🕒";
+        return Clock3;
       case "underused":
-        return "📉";
+        return TrendingDown;
       case "status-mismatch":
-        return "🔄";
+        return RefreshCw;
       case "missing-data":
-        return "❔";
+        return CircleHelp;
       case "cancellation-pending":
-        return "✅";
+        return CheckCircle2;
       default:
-        return "⚠️";
+        return AlertCircle;
     }
   };
 
@@ -758,7 +762,7 @@ export default function CostOptimizer() {
                                     </Badge>
                                   )}
                                   {idx === 0 && action.priority === "critical" && (
-                                    <Badge className="bg-red-100 text-red-800 text-xs animate-pulse dark:bg-red-900/80 dark:text-red-200">🔥 TOP PRIORITY</Badge>
+                                    <Badge className="bg-red-100 text-red-800 text-xs dark:bg-red-900/80 dark:text-red-200">Top priority</Badge>
                                   )}
                                 </div>
                                 <p className="text-xs text-muted-foreground font-medium dark:text-slate-300">{action.action}</p>
@@ -780,7 +784,7 @@ export default function CostOptimizer() {
 
                             <div className="bg-white/70 rounded p-3 border border-current/10 dark:bg-slate-900/70 dark:border-slate-700/20">
                               <p className="text-sm leading-relaxed font-medium text-foreground dark:text-slate-100">
-                                💡 {action.recommendation}
+                                {action.recommendation}
                               </p>
                             </div>
 
@@ -816,7 +820,7 @@ export default function CostOptimizer() {
                               </Badge>
                               {action.dataQuality < 70 && (
                                 <Badge variant="outline" className="text-xs bg-yellow-50">
-                                  ⚠️ Limited data
+                                  Limited data
                                 </Badge>
                               )}
                             </div>
@@ -949,11 +953,15 @@ export default function CostOptimizer() {
                               </Badge>
                             </div>
                             <div className="flex flex-wrap gap-2 mb-3">
-                              {item.issues.map((issue) => (
-                                <Badge key={issue} variant="secondary" className="text-xs">
-                                  {getWasteIcon(issue)} {getIssueLabel(issue)}
-                                </Badge>
-                              ))}
+                              {item.issues.map((issue) => {
+                                const WasteIcon = getWasteIcon(issue);
+                                return (
+                                  <Badge key={issue} variant="secondary" className="text-xs">
+                                    <WasteIcon className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                                    {getIssueLabel(issue)}
+                                  </Badge>
+                                );
+                              })}
                             </div>
                             <div className="text-xs text-muted-foreground space-y-1">
                               <p>

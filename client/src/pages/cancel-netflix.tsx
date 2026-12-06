@@ -2,8 +2,7 @@ import { Link } from "wouter";
 import { useState } from "react";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
-import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
+import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, CancelPageLastChecked, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 const steps = [
   {
@@ -37,17 +36,14 @@ const reasons = [
 ];
 
 export default function CancelNetflixPage() {
-          const meta = pickMetaVariant("cancel-netflix", {
-            title: "How to cancel Netflix subscription: stop recurring charges | Subveris",
+          const meta = {
+            title: "How to Cancel Netflix (Web, iPhone, Android) | Subveris",
             description: "Follow our step-by-step guide to cancel Netflix, avoid surprise renewals, and keep access until your current billing period ends.",
-            keywords: "how to cancel Netflix, cancel Netflix subscription, stop Netflix recurring payment, Netflix cancellation guide, cancel Netflix premium",
             canonical: "https://subveris.com/cancel-netflix",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
+          };
           usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -59,16 +55,16 @@ export default function CancelNetflixPage() {
         <header className="rounded-[28px] border border-emerald-500/20 bg-white/80 p-8 shadow-[0_25px_80px_-30px_rgba(15,23,42,0.35)] backdrop-blur-xl dark:border-emerald-400/20 dark:bg-slate-900/70">
           <div className="inline-flex items-center rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-sm font-medium text-emerald-700 dark:text-emerald-300">{getProductBadge("Netflix")}</div>
           <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-5xl">
-            How to cancel Netflix subscription
+            How to Cancel Netflix (Web, iPhone, Android)
           </h1>
           <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600 dark:text-slate-300">
             {getProductIntro("Netflix")}
           </p>
+          <CancelPageLastChecked productName="Netflix" sourceLabel="Netflix Help: How to cancel Netflix" sourceUrl="https://help.netflix.com/en/node/407" />
           <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-netflix', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -87,6 +83,12 @@ export default function CancelNetflixPage() {
 
         <div className="grid gap-8 lg:grid-cols-[1.45fr_0.75fr]">
           <article className="space-y-6">
+            <section className="rounded-[24px] border border-amber-200 bg-amber-50 p-7 dark:border-amber-500/20 dark:bg-amber-500/10">
+              <h2 className="text-2xl font-semibold tracking-tight">Cancel Netflix billed through a partner</h2>
+              <p className="mt-3 leading-8 text-slate-700 dark:text-slate-300">Check the biller named on the Netflix receipt or card statement. If Apple, Google Play, a TV provider, or another company manages the plan, cancel from that provider instead of Netflix's membership page.</p>
+              <h2 className="mt-6 text-2xl font-semibold tracking-tight">Netflix cancel button missing</h2>
+              <p className="mt-3 leading-8 text-slate-700 dark:text-slate-300">Confirm the signed-in account and billing source. If there is no cancel control or the page shows an end date, the plan may already be set to end.</p>
+            </section>
             {steps.map((step, index) => (
               <section
                 key={step.title}
@@ -115,7 +117,7 @@ export default function CancelNetflixPage() {
                 ))}
               </ul>
               <p className="mt-5 text-base leading-8 text-slate-600 dark:text-slate-300">
-                By checking your subscriptions regularly, you can save dozens to hundreds of euros annually.
+                Reviewing recurring subscriptions regularly can help you identify services that no longer match your needs.
               </p>
             </section>
           </article>
@@ -155,7 +157,6 @@ export default function CancelNetflixPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-netflix', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

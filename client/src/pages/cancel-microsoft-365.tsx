@@ -2,23 +2,19 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { AlertCircle } from "lucide-react";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 export default function CancelMicrosoft365Page() {
-          const meta = pickMetaVariant("cancel-microsoft-365", {
+          const meta = {
             title: "How to cancel Microsoft 365 subscription: stop renewals | Subveris",
             description: "Cancel Microsoft 365 and stop recurring charges with this clear guide. See exactly how to end the plan and confirm the renewal date.",
-            keywords: "how to cancel Microsoft 365, cancel Microsoft 365 subscription, stop Microsoft 365 recurring payment, Microsoft 365 cancellation guide",
             canonical: "https://subveris.com/cancel-microsoft-365",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+          };
+          usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
@@ -38,7 +34,6 @@ export default function CancelMicrosoft365Page() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-microsoft-365', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -92,7 +87,6 @@ export default function CancelMicrosoft365Page() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-microsoft-365', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

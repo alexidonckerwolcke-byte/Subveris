@@ -6,6 +6,7 @@ import {
   getSubscriptionUsageCount,
   getSubscriptionActivitySignal,
   getSubscriptionPriorityScore,
+  getSubscriptionsForPotentialSavings,
   sortSubscriptionsByActionability,
 } from "../client/src/lib/health-score";
 
@@ -234,6 +235,35 @@ describe("potential savings deletion filtering", () => {
     expect(savings).toBe(0);
   });
 
+  it("includes explicitly unused subscriptions even when they have never been used", () => {
+    const subscriptions = [{
+      id: "never-used",
+      amount: 12,
+      frequency: "monthly",
+      status: "unused",
+      usage_count: 0,
+      monthly_usage_count: 0,
+      last_used_at: null,
+    }];
+
+    expect(getSubscriptionsForPotentialSavings(subscriptions)).toEqual(subscriptions);
+    expect(calculatePotentialSavings(subscriptions)).toBe(12);
+  });
+
+  it("includes subscriptions marked to cancel", () => {
+    const subscriptions = [{
+      id: "cancel-subscription",
+      amount: 8,
+      frequency: "monthly",
+      status: "to-cancel",
+      usage_count: 0,
+      last_used_at: null,
+    }];
+
+    expect(getSubscriptionsForPotentialSavings(subscriptions)).toEqual(subscriptions);
+    expect(calculatePotentialSavings(subscriptions)).toBe(8);
+  });
+
   it("converts each subscription to USD before the display layer formats the total", () => {
     const convertAmount = vi.fn((amount: number) => amount * 1.1);
     const savings = calculatePotentialSavings(
@@ -247,14 +277,15 @@ describe("potential savings deletion filtering", () => {
         usage_count: 1,
         last_used_at: "2026-10-01T00:00:00.000Z",
       }],
-      convertAmount
+      convertAmount,
+      new Date("2026-11-21T12:00:00.000Z")
     );
 
     expect(savings).toBe(22);
     expect(convertAmount).toHaveBeenCalledWith(20, "EUR", "USD");
   });
 
-  it("does not infer potential savings from a low activity score alone", () => {
+  it("includes active subscriptions unused for more than 30 days", () => {
     expect(calculatePotentialSavings([
       {
         id: "used-subscription",
@@ -263,8 +294,37 @@ describe("potential savings deletion filtering", () => {
         status: "active",
         usage_month: "2026-11",
         monthly_usage_count: 0,
-        last_used_at: "2026-08-01T00:00:00.000Z",
+        last_used_at: "2026-10-01T00:00:00.000Z",
       },
-    ])).toBe(0);
+    ], undefined, new Date("2026-11-21T12:00:00.000Z"))).toBe(20);
+  });
+
+  it("does not include active subscriptions used within the last 30 days", () => {
+    expect(calculatePotentialSavings([
+      {
+        id: "recently-used",
+        amount: 20,
+        frequency: "monthly",
+        status: "active",
+        usage_month: "2026-11",
+        monthly_usage_count: 0,
+        last_used_at: "2026-11-01T12:00:00.000Z",
+      },
+    ], undefined, new Date("2026-11-21T12:00:00.000Z"))).toBe(0);
+  });
+
+  it("does not include stale active subscriptions when current-month usage is recorded", () => {
+    const subscriptions = [{
+      id: "used-this-month",
+      amount: 20,
+      frequency: "monthly",
+      status: "active",
+      usage_month: "2026-11",
+      monthly_usage_count: 1,
+      last_used_at: "2026-10-01T00:00:00.000Z",
+    }];
+
+    expect(getSubscriptionsForPotentialSavings(subscriptions, new Date("2026-11-21T12:00:00.000Z"))).toEqual([]);
+    expect(calculatePotentialSavings(subscriptions, undefined, new Date("2026-11-21T12:00:00.000Z"))).toBe(0);
   });
 });

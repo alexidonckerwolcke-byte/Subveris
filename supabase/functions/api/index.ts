@@ -4474,8 +4474,22 @@ runtimeDeno?.serve?.(async (req: Request) => {
         const status = normalizeSubscriptionStatus(s.status);
         return status === "active" || status === "unused" || status === "to-cancel" || isSubscriptionDeleted(s) || isSubscriptionCanceled(s);
       });
-const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.status) === "unused");
-        const toCancelSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.status) === "to-cancel");
+      const currentUsageMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.status) === "unused");
+      const toCancelSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.status) === "to-cancel");
+      const inactiveActiveSubs = allSubs.filter((s: any) => {
+        if (normalizeSubscriptionStatus(s.status) !== "active" || isSubscriptionDeleted(s) || isPendingDetectedSubscription(s)) {
+          return false;
+        }
+
+        const lastUsedAt = s.last_used_at ? new Date(s.last_used_at) : null;
+        if (!lastUsedAt || Number.isNaN(lastUsedAt.getTime()) || now.getTime() - lastUsedAt.getTime() <= 30 * 86_400_000) {
+          return false;
+        }
+
+        const hasCurrentMonthUsage = s.usage_month === currentUsageMonth && Number(s.monthly_usage_count) > 0;
+        return !hasCurrentMonthUsage;
+      });
       
       // Calculate total monthly spend only for subscriptions renewing in this month.
       // Includes active, unused, and to-cancel subscriptions when their next renewal falls in the current month.
@@ -4484,8 +4498,8 @@ const unusedSubs = allSubs.filter((s: any) => normalizeSubscriptionStatus(s.stat
       
       const totalCost = calculateTotalMonthlySpending(allSubs, monthStart, monthEnd, now, getRequestTimeZone(url) || "UTC");
 
-      // Potential savings are from unused and to-cancel subscriptions (if cancelled)
-      const potentialSavings = [...unusedSubs, ...toCancelSubs].reduce((sum, s) => {
+      // Include active subscriptions with more than 30 days of recorded inactivity.
+      const potentialSavings = [...unusedSubs, ...toCancelSubs, ...inactiveActiveSubs].reduce((sum, s) => {
         const monthlyAmount = calculateMonthlyCost(Number(s.amount) || 0, s.frequency);
         return sum + convertToUSD(monthlyAmount, s.currency);
       }, 0);

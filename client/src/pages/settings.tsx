@@ -390,7 +390,10 @@ export default function Settings() {
           <CardContent>
             <div className="flex items-center justify-between p-4 rounded-lg border border-border">
               <div>
-                <p className="font-medium">📧 Gmail</p>
+                <p className="flex items-center gap-2 font-medium">
+                  <Mail className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                  Gmail
+                </p>
                 <p className="text-sm text-muted-foreground">
                   {gmailNeedsReauthorization
                     ? "Reconnect Gmail to grant read-only access for message scanning"

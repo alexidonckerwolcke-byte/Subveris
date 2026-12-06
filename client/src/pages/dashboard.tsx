@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { BarChart3, Calendar, Clock, DollarSign, Search, TrendingDown } from "lucide-react";
+import { BarChart3, Calendar, Clock, DollarSign, Radio, Search, TrendingDown } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
@@ -437,7 +437,8 @@ export default function Dashboard() {
                       className="w-full rounded-full border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100 dark:hover:bg-amber-950/50"
                       onClick={() => navigate("/detected-subscriptions")}
                     >
-                      📡 View {detectedSubscriptions} detected
+                      <Radio className="mr-2 inline h-4 w-4" aria-hidden="true" />
+                      View {detectedSubscriptions} detected
                     </Button>
                   )}
 

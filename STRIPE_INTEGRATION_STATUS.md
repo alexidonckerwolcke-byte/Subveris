@@ -56,7 +56,7 @@ The SubscriptionSense application has a fully implemented Stripe integration for
 
 2. **Stripe Dashboard Configuration**
    - Create product "Premium Subscription"
-   - Create monthly price (e.g., $9.99)
+   - Create a recurring monthly Premium price of €7.99
    - Configure webhook endpoint
    - Verify all events are being sent
 

@@ -1,4 +1,3 @@
-import "./home.css";
 import { useEffect, useRef, useState } from "react";
 import { motion, useInView, useReducedMotion } from "framer-motion";
 import { Link } from "wouter";
@@ -7,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { AuthModal } from "@/components/auth-modal";
 import { CurrencySelector } from "@/components/currency-selector";
+import { CookieSettingsLink } from "@/components/cookie-consent";
 import { usePageMeta } from "@/lib/usePageMeta";
 import { PRODUCT_POSITIONING } from "@/lib/product-positioning";
 import {
@@ -37,6 +37,7 @@ import {
   MessageCircle,
   X,
   Target as TargetIcon,
+  TrendingDown,
 } from "lucide-react";
 
 // Scroll reveal used by every section of the homepage.
@@ -83,9 +84,8 @@ function DirectionalReveal({
 
 export default function HomePage() {
   usePageMeta({
-    title: "Subveris | Subscription Tracking Through Usage and Cost per Use",
+    title: "Subscription Tracker Without Bank Login | Subveris",
     description: PRODUCT_POSITIONING.description,
-    keywords: "subscription optimization, recurring payments, save money, cancel subscriptions, subscription savings, subscription tracker",
     canonical: "https://subveris.com/",
   });
 
@@ -189,12 +189,7 @@ export default function HomePage() {
   ];
 
   return (
-    <motion.div
-      className="home-page min-h-screen bg-white"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-    >
+    <div className="home-page min-h-screen bg-white">
       {/* Header */}
       <header className="home-header border-b border-border/40 bg-white/90 backdrop-blur-sm sticky top-0 z-50">
         <div className="home-header-inner container mx-auto flex flex-wrap items-center justify-between gap-3 px-4 py-4">
@@ -237,31 +232,20 @@ export default function HomePage() {
       <main id="main-content">
 
       {/* 1️⃣ HERO SECTION */}
-      <DirectionalReveal className="home-section home-hero relative overflow-hidden bg-white text-center">
+      <section className="home-section home-hero relative overflow-hidden bg-white text-center">
         <div className="absolute inset-x-0 top-0 h-64 bg-white" />
 
-        <motion.div
-          className="home-hero-content mx-auto relative z-10"
-          initial="hidden"
-          whileInView="visible"
-          viewport={revealViewport}
-          variants={revealUp}
-          transition={revealTransition}
-        >
-          <Badge variant="secondary" className="home-hero-kicker mb-6 px-4 py-2 text-sm font-semibold">
-            <BarChart3 className="h-3 w-3 mr-2" />
+        <div className="home-hero-content mx-auto relative z-10">
+          <p className="home-hero-kicker mb-6">
             Subscription Tracking and Usage Insights
-          </Badge>
+          </p>
 
           <h1 className="home-hero-title text-6xl md:text-7xl font-bold tracking-tighter mb-8 leading-tight">
-            See what you pay, how you use it, and{" "}
-            <span className="bg-gradient-to-r from-primary to-blue-600 bg-clip-text text-transparent">what renews next.</span>
+            Subscription tracker for every renewal
           </h1>
 
           <p className="home-hero-copy text-2xl text-muted-foreground mb-12 max-w-2xl mx-auto leading-relaxed font-light">
-            {PRODUCT_POSITIONING.short}
-            <br />
-            <span className="font-semibold text-foreground">Start with the services you already pay for.</span>
+            For individuals and families: track subscriptions, record usage, estimate cost per use, review renewals, and share family plans without a bank connection.
           </p>
 
           <div className="home-hero-actions flex flex-col sm:flex-row gap-4 justify-center mb-16">
@@ -272,24 +256,69 @@ export default function HomePage() {
           </div>
 
           <div className="home-hero-media">
-            <img
-              src="/assets/subscriptions-hero.png"
-              alt="Subveris subscriptions view showing services, activity, renewals, and usage"
-              width={2026}
-              height={1180}
-              {...{ fetchpriority: "high" }}
-              decoding="sync"
-            />
+            <div className="hero-savings-preview" role="img" aria-label="Illustrative Subveris dashboard preview with sample potential savings, monthly spend, yearly projection, subscription counts, and family cost">
+              <p className="hero-savings-label">Illustrative demo data · not customer results</p>
+              <div className="hero-savings-summary">
+                <div>
+                  <p className="hero-savings-label">Total potential savings</p>
+                  <p className="hero-savings-value">$10.99<span>/mo</span></p>
+                  <p className="hero-savings-copy">Example amount only; results depend on the data recorded.</p>
+                </div>
+                <div className="hero-savings-icon" aria-hidden="true">
+                  <TrendingDown />
+                </div>
+              </div>
+
+              <div className="hero-savings-grid">
+                <div className="hero-savings-stat">
+                  <DollarSign className="hero-stat-icon hero-stat-cyan" aria-hidden="true" />
+                  <div>
+                    <p className="hero-savings-label">Monthly spend</p>
+                    <p className="hero-savings-number">$85.00</p>
+                    <p className="hero-savings-unit">/mo</p>
+                  </div>
+                </div>
+
+                <div className="hero-savings-stat">
+                  <BarChart3 className="hero-stat-icon hero-stat-green" aria-hidden="true" />
+                  <div>
+                    <p className="hero-savings-label">Yearly projection</p>
+                    <p className="hero-savings-number">$1,020.00</p>
+                    <p className="hero-savings-unit">/yr</p>
+                  </div>
+                </div>
+
+                <div className="hero-savings-stat">
+                  <Target className="hero-stat-icon hero-stat-purple" aria-hidden="true" />
+                  <div>
+                    <p className="hero-savings-label">Active subscriptions</p>
+                    <p className="hero-savings-number">3</p>
+                    <p className="hero-savings-unit">active</p>
+                  </div>
+                </div>
+
+                <div className="hero-savings-stat">
+                  <Gauge className="hero-stat-icon hero-stat-orange" aria-hidden="true" />
+                  <div>
+                    <p className="hero-savings-label">Detected subscriptions</p>
+                    <p className="hero-savings-number">0</p>
+                    <p className="hero-savings-unit">extension</p>
+                  </div>
+                </div>
+
+                <div className="hero-savings-stat">
+                  <DollarSign className="hero-stat-icon hero-stat-pink" aria-hidden="true" />
+                  <div>
+                    <p className="hero-savings-label">Your family cost</p>
+                    <p className="hero-savings-number">$6.45</p>
+                    <p className="hero-savings-unit">assigned share</p>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={revealViewport}
-            variants={revealUp}
-            transition={{ ...revealTransition, delay: 0.08 }}
-            className="home-proof-line mx-auto flex flex-wrap justify-center items-center gap-6 rounded-full border border-slate-200/70 bg-white px-6 py-4 shadow-lg shadow-slate-200/50 backdrop-blur-sm text-sm text-slate-600"
-          >
+          <div className="home-proof-line mx-auto flex flex-wrap justify-center items-center gap-6 rounded-full border border-slate-200/70 bg-white px-6 py-4 shadow-lg shadow-slate-200/50 backdrop-blur-sm text-sm text-slate-600">
             <div className="flex items-center gap-2">
               <Shield className="h-4 w-4 text-green-500" />
               <span>No bank connection required</span>
@@ -306,9 +335,9 @@ export default function HomePage() {
               <Star className="h-4 w-4 text-yellow-500 fill-yellow-500" />
               <span>Simple setup</span>
             </div>
-          </motion.div>
-        </motion.div>
-      </DirectionalReveal>
+          </div>
+        </div>
+      </section>
 
       {/* 2️⃣ PROBLEM SECTION */}
       <DirectionalReveal id="problem" className="home-section home-problem bg-white py-28" delay={0}>
@@ -479,6 +508,23 @@ export default function HomePage() {
               No invented reviews or inflated numbers. These are the product capabilities you can try and verify for yourself.
             </p>
           </div>
+        </motion.div>
+
+        <motion.div
+          className="home-cost-use-showcase"
+          initial="hidden"
+          whileInView="visible"
+          viewport={{ once: false, amount: 0.25 }}
+          variants={revealUp}
+          transition={{ ...revealTransition, duration: 0.65, delay: 0.08 }}
+        >
+          <img
+            src="/images/cost-per-use-analysis.png"
+            alt="Subveris cost-per-use analysis and spending comparison dashboard"
+            width={2462}
+            height={692}
+            loading="lazy"
+          />
         </motion.div>
 
         <div className="grid md:grid-cols-3 gap-8">
@@ -664,7 +710,7 @@ export default function HomePage() {
               <CardHeader className="text-center pb-6 pt-8">
                 <CardTitle className="text-3xl font-bold">Premium</CardTitle>
                 <div className="mt-6">
-                  <span className="text-5xl font-bold bg-gradient-to-r from-primary to-blue-500 bg-clip-text text-transparent">€9.99</span>
+                  <span className="text-5xl font-bold bg-gradient-to-r from-primary to-blue-500 bg-clip-text text-transparent">€7.99</span>
                   <span className="text-muted-foreground ml-2">/month</span>
                 </div>
                 <CardDescription className="mt-4 text-base font-medium">
@@ -779,10 +825,9 @@ export default function HomePage() {
             </Card>
           </div>
 
-          {/* Pricing Details */}
-          <div className="max-w-4xl mx-auto text-center mb-16">
-            <p className="text-muted-foreground mb-8">
-              <span className="font-semibold text-foreground">Average Premium user saves $120/month</span> — that's $1,440 per year.
+          <div className="home-pricing-savings-statement mx-auto mb-16 max-w-4xl">
+            <p>
+              The average family wastes <strong>€600 a year</strong> on unused and forgotten subscriptions.
             </p>
           </div>
 
@@ -935,7 +980,7 @@ export default function HomePage() {
                 </button>
                 {expandedFAQ === 'discount' && (
                   <div className="px-6 pb-6 pt-0 text-muted-foreground leading-relaxed border-t border-border/50">
-                    Currently we offer monthly billing at $9.99/month. We're evaluating annual plans for power users. Contact our team if you're interested!
+                    Premium is billed monthly at €7.99. Annual billing is not currently available.
                   </div>
                 )}
               </Card>
@@ -983,7 +1028,7 @@ export default function HomePage() {
         </motion.div>
       </DirectionalReveal>
 
-      {/* 🔟 FINAL CTA SECTION */}
+      {/* Final CTA section */}
       <DirectionalReveal className="home-section home-cta bg-white py-32 border-y border-border/50" delay={0}>
         <div className="container mx-auto px-4">
           <div className="max-w-4xl mx-auto text-center">
@@ -1056,7 +1101,7 @@ export default function HomePage() {
                   </div>
                   <h3 className="text-xl font-bold mb-3">Email Support</h3>
                   <p className="text-muted-foreground mb-4">
-                    Get help from our expert support team. We typically respond within 24 hours.
+                    Contact our support team for help with your account.
                   </p>
                   <a
                     href="mailto:help.subveris@gmail.com"
@@ -1093,6 +1138,7 @@ export default function HomePage() {
               <a href="/privacy" className="hover:text-foreground transition-colors">Privacy</a>
               <a href="/security" className="hover:text-foreground transition-colors">Security</a>
               <a href="/cookies" className="hover:text-foreground transition-colors">Cookies</a>
+              <CookieSettingsLink className="hover:text-foreground transition-colors" />
             </nav>
 
             <div className="text-sm text-muted-foreground">
@@ -1103,6 +1149,6 @@ export default function HomePage() {
       </footer>
 
       <AuthModal open={authModalOpen} onOpenChange={setAuthModalOpen} defaultTab={authDefaultTab} />
-    </motion.div>
+    </div>
   );
 }

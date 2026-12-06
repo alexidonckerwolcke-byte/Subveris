@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 const steps = [
@@ -36,18 +35,15 @@ const afterCancellation = [
 ];
 
 export default function CancelXboxGamePassPage() {
-  const meta = pickMetaVariant("cancel-xbox-game-pass", {
+  const meta = {
             title: "How to cancel Xbox Game Pass subscription: stop renewal | Subveris",
             description: "Cancel Xbox Game Pass before the next renewal, keep the plan until the current period ends, and avoid unwanted recurring charges.",
-            keywords: "how to cancel Xbox Game Pass, cancel Xbox Game Pass subscription, stop Xbox Game Pass recurring payment, Xbox Game Pass cancellation guide",
             canonical: "https://subveris.com/cancel-xbox-game-pass",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+          };
+          usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
@@ -67,7 +63,6 @@ export default function CancelXboxGamePassPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-xbox-game-pass', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -148,7 +143,6 @@ export default function CancelXboxGamePassPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-xbox-game-pass', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

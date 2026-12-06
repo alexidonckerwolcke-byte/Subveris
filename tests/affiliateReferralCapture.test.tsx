@@ -28,26 +28,31 @@ vi.mock("@/hooks/use-toast", () => ({
 }));
 
 import { AffiliateReferralCapture } from "../client/src/components/affiliate-referral-capture";
+import { CookieConsentProvider } from "../client/src/components/cookie-consent";
 import {
-  AFFILIATE_TRACKING_ENABLED_EVENT,
+  COOKIE_CONSENT_KEY,
+} from "../client/src/lib/cookie-consent";
+import {
   AFFILIATE_TRACKING_ENABLED_KEY,
-  AFFILIATE_TRACKING_DISABLED_EVENT,
   AFFILIATE_TRACKING_DISABLED_KEY,
   AFFILIATE_VISITOR_EXPIRY_KEY,
   AFFILIATE_VISITOR_TOKEN_KEY,
 } from "../client/src/lib/affiliate-referral-storage";
-import Cookies from "../client/src/pages/cookies";
 
 describe("AffiliateReferralCapture", () => {
+  const renderCapture = () => render(
+    <CookieConsentProvider>
+      <AffiliateReferralCapture />
+    </CookieConsentProvider>,
+  );
+
   beforeEach(() => {
     window.localStorage.clear();
     window.history.replaceState({}, "", "/?ref=creator-code");
     mocks.apiRequest.mockReset();
     mocks.toast.mockReset();
   });
-
   it("records a referral only after tracking has been enabled", async () => {
-    window.localStorage.setItem(AFFILIATE_TRACKING_ENABLED_KEY, "true");
     mocks.apiRequest.mockResolvedValue({
       json: async () => ({
         recorded: true,
@@ -55,7 +60,11 @@ describe("AffiliateReferralCapture", () => {
       }),
     });
 
-    render(<AffiliateReferralCapture />);
+    renderCapture();
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Settings" }))[0]);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Marketing/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save choices" }));
 
     await waitFor(() => {
       expect(mocks.apiRequest).toHaveBeenCalledWith("POST", "/api/affiliate/click", {
@@ -70,67 +79,39 @@ describe("AffiliateReferralCapture", () => {
     expect(window.localStorage.getItem(AFFILIATE_VISITOR_EXPIRY_KEY)).toBe(
       String(new Date("2026-12-10T00:00:00.000Z").getTime()),
     );
+    expect(window.localStorage.getItem(AFFILIATE_TRACKING_ENABLED_KEY)).toBe("true");
   });
 
-  it("does not record a referral before tracking is enabled", async () => {
-    mocks.apiRequest.mockResolvedValue({
-      json: async () => ({ recorded: true, expiresAt: "2026-12-10T00:00:00.000Z" }),
-    });
-    render(<><AffiliateReferralCapture /><Cookies /></>);
+  it("does not record a referral or create a token before Marketing consent", async () => {
+    renderCapture();
 
     expect(mocks.apiRequest).not.toHaveBeenCalled();
     expect(window.localStorage.getItem(AFFILIATE_VISITOR_TOKEN_KEY)).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Turn on referral tracking" }));
-    await waitFor(() => expect(mocks.apiRequest).toHaveBeenCalledWith(
-      "POST",
-      "/api/affiliate/click",
-      { code: "creator-code", visitorToken: expect.any(String) },
-    ));
-    expect(window.location.search).toBe("");
+    expect(window.localStorage.getItem(AFFILIATE_VISITOR_EXPIRY_KEY)).toBeNull();
+    expect(window.location.search).toBe("?ref=creator-code");
   });
 
   it("does not record referrals when tracking has been turned off", async () => {
     window.localStorage.setItem(AFFILIATE_TRACKING_DISABLED_KEY, "true");
 
-    render(<AffiliateReferralCapture />);
+    renderCapture();
 
     expect(window.location.search).toBe("?ref=creator-code");
     expect(mocks.apiRequest).not.toHaveBeenCalled();
     expect(window.localStorage.getItem(AFFILIATE_VISITOR_TOKEN_KEY)).toBeNull();
   });
 
-  it("lets visitors turn referral tracking off and back on from Cookie Policy", async () => {
-    window.localStorage.setItem(AFFILIATE_TRACKING_ENABLED_KEY, "true");
-    window.localStorage.setItem(AFFILIATE_VISITOR_TOKEN_KEY, "visitor-token");
-    window.localStorage.setItem(AFFILIATE_VISITOR_EXPIRY_KEY, "123");
-    const dispatchSpy = vi.spyOn(window, "dispatchEvent");
-
-    render(<Cookies />);
-
-    await screen.findByText("Referral tracking is on for this browser.");
-    fireEvent.click(screen.getByRole("button", { name: "Turn off referral tracking" }));
-    expect(window.localStorage.getItem(AFFILIATE_TRACKING_DISABLED_KEY)).toBe("true");
-    expect(window.localStorage.getItem(AFFILIATE_TRACKING_ENABLED_KEY)).toBeNull();
-    expect(window.localStorage.getItem(AFFILIATE_VISITOR_TOKEN_KEY)).toBeNull();
-    expect(window.localStorage.getItem(AFFILIATE_VISITOR_EXPIRY_KEY)).toBeNull();
-    expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({
-      type: AFFILIATE_TRACKING_DISABLED_EVENT,
-    }));
-
-    fireEvent.click(await screen.findByRole("button", { name: "Turn on referral tracking" }));
-    expect(window.localStorage.getItem(AFFILIATE_TRACKING_DISABLED_KEY)).toBeNull();
-    expect(window.localStorage.getItem(AFFILIATE_TRACKING_ENABLED_KEY)).toBe("true");
-    expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({
-      type: AFFILIATE_TRACKING_ENABLED_EVENT,
-    }));
-    dispatchSpy.mockRestore();
-  });
-
   it("notifies the visitor and leaves the referral URL available when recording fails", async () => {
+    window.localStorage.setItem(COOKIE_CONSENT_KEY, JSON.stringify({
+      necessary: true,
+      analytics: false,
+      marketing: true,
+      updatedAt: new Date().toISOString(),
+    }));
     window.localStorage.setItem(AFFILIATE_TRACKING_ENABLED_KEY, "true");
     mocks.apiRequest.mockRejectedValue(new Error("Network unavailable"));
 
-    render(<AffiliateReferralCapture />);
+    renderCapture();
 
     await waitFor(() => {
       expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({

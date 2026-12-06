@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 const steps = [
@@ -37,18 +36,15 @@ const afterCancellation = [
 ];
 
 export default function CancelDisneyPlusPage() {
-          const meta = pickMetaVariant("cancel-disney-plus", {
+          const meta = {
             title: "How to cancel Disney Plus subscription: stop recurring charges | Subveris",
             description: "Follow this Disney Plus cancellation guide to stop the recurring fee, avoid surprise renewals, and keep access until the end of your billing cycle.",
-            keywords: "how to cancel Disney Plus, cancel Disney Plus subscription, stop Disney Plus recurring payment, Disney Plus cancellation guide",
             canonical: "https://subveris.com/cancel-disney-plus",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+          };
+          usePageMeta(meta);
             const [authModalOpen, setAuthModalOpen] = useState(false);
             const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
 
@@ -67,7 +63,6 @@ export default function CancelDisneyPlusPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-disney-plus', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -151,7 +146,6 @@ export default function CancelDisneyPlusPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-disney-plus', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

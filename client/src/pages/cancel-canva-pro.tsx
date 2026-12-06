@@ -2,23 +2,19 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 import { AlertCircle } from "lucide-react";
 
 export default function CancelCanvaProPage() {
-          const meta = pickMetaVariant("cancel-canva-pro", {
+          const meta = {
             title: "How to cancel Canva Pro subscription: stop recurring costs | Subveris",
             description: "Cancel Canva Pro before the next renewal, keep your current plan until the billing cycle ends, and stop surprise recurring charges.",
-            keywords: "how to cancel Canva Pro, cancel Canva Pro subscription, stop Canva Pro recurring payment, Canva Pro cancellation guide",
             canonical: "https://subveris.com/cancel-canva-pro",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+          };
+          usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
@@ -38,7 +34,6 @@ export default function CancelCanvaProPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-canva-pro', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -92,7 +87,6 @@ export default function CancelCanvaProPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-canva-pro', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

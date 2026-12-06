@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 const steps = [
@@ -39,17 +38,14 @@ const reasons = [
 ];
 
 export default function CancelSpotifyPage() {
-          const meta = pickMetaVariant("cancel-spotify", {
+          const meta = {
             title: "How to cancel Spotify Premium: stop recurring charges | Subveris",
             description: "Learn how to cancel Spotify Premium, keep your playlists, and avoid Spotify renewals before the end of your current billing cycle.",
-            keywords: "how to cancel Spotify, cancel Spotify subscription, stop Spotify recurring payment, Spotify Premium cancellation, cancel Spotify Premium",
             canonical: "https://subveris.com/cancel-spotify",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
+          };
           usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -70,7 +66,6 @@ export default function CancelSpotifyPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-spotify', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -160,7 +155,6 @@ export default function CancelSpotifyPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-spotify', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

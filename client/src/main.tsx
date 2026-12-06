@@ -2,6 +2,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
+import "./pages/home.css";
 
 const preloadRecoveryKey = "subveris-preload-recovery";
 let hasRetriedPreload = false;
@@ -56,13 +57,15 @@ const appRoot = document.getElementById("root")!;
 const prerenderedContent = document.getElementById("seo-prerender");
 const root = createRoot(appRoot);
 
-if (prerenderedContent) {
-	const observer = new MutationObserver(() => {
-		if (!appRoot.hasChildNodes()) return;
+if (prerenderedContent?.hasChildNodes()) {
+	const removePrerenderAfterPageMount = () => {
+		if (!appRoot.querySelector("h1")) return;
 		prerenderedContent.remove();
 		observer.disconnect();
-	});
-	observer.observe(appRoot, { childList: true });
+	};
+	const observer = new MutationObserver(removePrerenderAfterPageMount);
+	observer.observe(appRoot, { childList: true, subtree: true });
+	removePrerenderAfterPageMount();
 }
 
 root.render(<App />);

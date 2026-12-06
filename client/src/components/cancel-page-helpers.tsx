@@ -28,7 +28,6 @@ export const cancelPages = [
 export function CancelPageLastChecked({ productName, sourceLabel, sourceUrl }: { productName: string; sourceLabel: string; sourceUrl: string }) {
   return (
     <div className="mt-5 text-sm text-slate-600 dark:text-slate-300">
-      <p><strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time></p>
       <p className="mt-1"><strong>Source:</strong> <a className="underline underline-offset-4" href={sourceUrl} target="_blank" rel="noopener noreferrer">{sourceLabel}</a></p>
       <p className="mt-1">Instructions for {productName} may vary when a partner or app store manages billing.</p>
     </div>
@@ -351,7 +350,7 @@ export function CancelPageFaq({ productName }: { productName: string }) {
   return (
     <section id="faq" className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
       <h2 className="text-2xl font-semibold tracking-tight">Frequently asked questions</h2>
-      <p className="mt-3 text-sm text-slate-600 dark:text-slate-300"><strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time>. The service's billing account or official support page is the final source for account-specific steps.</p>
+      <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">The service's billing account or official support page is the final source for account-specific steps.</p>
       <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-sm leading-7 text-emerald-900 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-100">
         <span className="font-semibold">Why this matters for {productName}:</span> {insight}
       </div>
@@ -369,13 +368,20 @@ export function CancelPageFaq({ productName }: { productName: string }) {
   );
 }
 
-export function CancelPageJsonLd({ productName, url, steps }: { productName: string; url: string; steps?: Array<{ title: string; description: string }> }) {
-  const faqs = getCancelGuideFaqs(productName);
+export function CancelPageJsonLd({ productName, url, steps, faqs: customFaqs, lastReviewed }: {
+  productName: string;
+  url: string;
+  steps?: Array<{ title: string; description: string }>;
+  faqs?: CancellationFaq[];
+  lastReviewed?: string;
+}) {
+  const faqs = customFaqs ?? getCancelGuideFaqs(productName);
 
   // Structured data for FAQ
   const faqSchema = {
     "@context": "https://schema.org",
     "@type": "FAQPage",
+    ...(lastReviewed ? { dateModified: lastReviewed } : {}),
     mainEntity: faqs.map((faq) => ({
       "@type": "Question",
       name: faq.question,
@@ -392,7 +398,7 @@ export function CancelPageJsonLd({ productName, url, steps }: { productName: str
     "@type": "HowTo",
     name: `How to cancel ${productName}`,
     description: `Step-by-step guide to cancel ${productName} subscription`,
-    dateModified: "2026-12-05",
+    ...(lastReviewed ? { dateModified: lastReviewed } : {}),
     step: steps.map((step, index) => ({
       "@type": "HowToStep",
       position: index + 1,

@@ -69,6 +69,7 @@ export default function Subscriptions() {
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [firstRunAdd, setFirstRunAdd] = useState(false);
   const [editingSubscription, setEditingSubscription] = useState<Subscription | null>(null);
   const [isSubmittingLocal, setIsSubmittingLocal] = useState(false);
   const [currentTab, setCurrentTab] = useState<string>("all");
@@ -98,6 +99,15 @@ export default function Subscriptions() {
   useEffect(() => {
     setCurrentTab(tabFromUrl);
   }, [tabFromUrl]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.split("?")[1] || "");
+    if (params.get("onboarding") !== "add") return;
+
+    setFirstRunAdd(true);
+    setDialogOpen(true);
+    setLocation("/subscriptions");
+  }, [location, setLocation]);
 
   // Ensure form is cleared when dialog closes to prevent accidental resubmissions
   useEffect(() => {
@@ -241,6 +251,7 @@ export default function Subscriptions() {
         queryClient.invalidateQueries({ queryKey: [`/api/analysis/cost-per-use?familyGroupId=${familyGroupId}`] });
       }
       setDialogOpen(false);
+      setFirstRunAdd(false);
       form.reset();
       toast({
         title: "Subscription added",
@@ -454,7 +465,10 @@ export default function Subscriptions() {
           </div>
           <Dialog open={dialogOpen} onOpenChange={(open) => {
             setDialogOpen(open);
-            if (!open) setEditingSubscription(null);
+            if (!open) {
+              setEditingSubscription(null);
+              setFirstRunAdd(false);
+            }
           }}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-subscription">
@@ -469,6 +483,17 @@ export default function Subscriptions() {
                   {editingSubscription ? "Update the details for this subscription." : "Manually add a subscription that wasn't automatically detected."}
                 </DialogDescription>
               </DialogHeader>
+              {firstRunAdd && !editingSubscription && (
+                <div className="rounded-lg border border-primary/20 bg-primary/5 p-4 text-sm">
+                  <p className="font-semibold">Your first subscription</p>
+                  <p className="mt-1 text-muted-foreground">
+                    Add the service name, category, price for one billing period, billing frequency, and next charge date. The website fields are optional.
+                  </p>
+                  <p className="mt-2 text-muted-foreground">
+                    Check these details against your provider account or receipt. Do not enter your password. You can edit this record later.
+                  </p>
+                </div>
+              )}
               <Form {...form}>
                 <form
                   onSubmit={(e) => {
@@ -491,6 +516,7 @@ export default function Subscriptions() {
                         <FormControl>
                           <Input placeholder="e.g., Spotify" {...field} data-testid="input-sub-name" />
                         </FormControl>
+                        {firstRunAdd && <p className="text-xs text-muted-foreground">Enter the provider or plan name you will recognize in your list.</p>}
                         <FormMessage />
                       </FormItem>
                     )}
@@ -515,6 +541,7 @@ export default function Subscriptions() {
                             ))}
                           </SelectContent>
                         </Select>
+                        {firstRunAdd && <p className="text-xs text-muted-foreground">Choose the closest match. You can change it later.</p>}
                         <FormMessage />
                       </FormItem>
                     )}
@@ -529,6 +556,7 @@ export default function Subscriptions() {
                           <FormControl>
                             <Input type="number" step="0.01" placeholder="9.99" {...field} data-testid="input-amount" />
                           </FormControl>
+                          {firstRunAdd && <p className="text-xs text-muted-foreground">Enter the charge for one billing period.</p>}
                           <FormMessage />
                         </FormItem>
                       )}
@@ -552,6 +580,7 @@ export default function Subscriptions() {
                               <SelectItem value="yearly">Yearly</SelectItem>
                             </SelectContent>
                           </Select>
+                          {firstRunAdd && <p className="text-xs text-muted-foreground">Match how often the provider charges you.</p>}
                           <FormMessage />
                         </FormItem>
                       )}
@@ -566,6 +595,7 @@ export default function Subscriptions() {
                         <FormControl>
                           <Input type="date" {...field} data-testid="input-billing-date" />
                         </FormControl>
+                        {firstRunAdd && <p className="text-xs text-muted-foreground">Enter the next expected charge date, not the date you signed up.</p>}
                         <FormMessage />
                       </FormItem>
                     )}

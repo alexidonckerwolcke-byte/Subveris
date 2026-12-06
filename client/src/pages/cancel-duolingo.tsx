@@ -2,23 +2,19 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 import { AlertCircle } from "lucide-react";
 
 export default function CancelDuolingoPage() {
-          const meta = pickMetaVariant("cancel-duolingo", {
+          const meta = {
             title: "How to cancel Duolingo subscription: stop the monthly charge | Subveris",
             description: "Follow this Duolingo cancellation guide to stop recurring charges, cancel your subscription, and avoid unexpected billing.",
-            keywords: "how to cancel Duolingo, cancel Duolingo subscription, stop Duolingo recurring payment, Duolingo cancellation guide",
             canonical: "https://subveris.com/cancel-duolingo",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+          };
+          usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
@@ -38,7 +34,6 @@ export default function CancelDuolingoPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-duolingo', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -98,7 +93,6 @@ export default function CancelDuolingoPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-duolingo', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

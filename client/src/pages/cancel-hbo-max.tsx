@@ -3,21 +3,17 @@ import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { AlertCircle } from "lucide-react";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 export default function CancelHBOMaxPage() {
-          const meta = pickMetaVariant("cancel-hbo-max", {
+          const meta = {
             title: "How to cancel HBO Max subscription: stop recurring charges | Subveris",
             description: "Cancel HBO Max the easy way, stop recurring billing, and keep access until your current plan period ends.",
-            keywords: "how to cancel HBO Max, cancel HBO Max subscription, stop HBO Max recurring payment, HBO Max cancellation guide",
             canonical: "https://subveris.com/cancel-hbo-max",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
+          };
           usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -38,7 +34,6 @@ export default function CancelHBOMaxPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-hbo-max', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -110,7 +105,6 @@ export default function CancelHBOMaxPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-hbo-max', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

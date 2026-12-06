@@ -7,9 +7,11 @@
   const hash = window.location.hash;
   const search = window.location.search;
   const currentUrl = new URL(window.location.href);
-  const reloadAttempts = Number(sessionStorage.getItem('staleBuildReloadAttempts') || '0');
   const hasReloadedFresh = currentUrl.searchParams.has('fresh');
   const isDevPort = window.location.port === '5173';
+  const reloadAttempts = isDevPort
+    ? Number(sessionStorage.getItem('staleBuildReloadAttempts') || '0')
+    : 0;
 
   const clearStaleCaches = async () => {
     if (!('caches' in window)) {
@@ -26,6 +28,10 @@
   };
 
   const reloadFresh = () => {
+    if (!isDevPort) {
+      return;
+    }
+
     if (reloadAttempts >= 5) {
       console.warn('[SW] stale build recovery already attempted five times, not reloading again');
       return;

@@ -235,24 +235,24 @@ const DocsPage: React.FC = () => {
         <tbody>
           <tr style={{borderBottom: '1px solid #eee'}}>
             <td style={{padding: '8px'}}>Website tracking</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>✅</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>✅</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>✅</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>✅</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Supported</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Supported</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Supported</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Supported</td>
           </tr>
           <tr style={{borderBottom: '1px solid #eee'}}>
             <td style={{padding: '8px'}}>Gmail scanning</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>✅</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>✅</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>✅</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>✅</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Supported</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Supported</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Supported</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Supported</td>
           </tr>
           <tr style={{borderBottom: '1px solid #eee'}}>
             <td style={{padding: '8px'}}>CSV detection</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>✅</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>✅</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>✅</td>
-            <td style={{textAlign: 'center', padding: '8px'}}>⚠️ Limited</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Supported</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Supported</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Supported</td>
+            <td style={{textAlign: 'center', padding: '8px'}}>Limited</td>
           </tr>
         </tbody>
       </table>

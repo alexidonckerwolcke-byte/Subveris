@@ -11,12 +11,11 @@ export default function CancelReadlyPage() {
 
           const meta = {
             title: "How to Cancel Readly (Web, App Store, Google Play)",
-            description: "Cancel Readly through Readly or the store that bills you. Check App Store, Google Play, free-trial, and access rules using Readly's official help.",
+            description: "Follow Readly UK help to cancel a direct, Apple, or Google Play subscription, and check when cancellation takes effect.",
             canonical: "https://subveris.com/cancel-readly",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2026-12-05T00:00:00Z",
             modifiedTime: "2026-12-05T00:00:00Z",
           };
           usePageMeta(meta);
@@ -29,12 +28,13 @@ export default function CancelReadlyPage() {
             How to cancel Readly
           </h1>
           <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600 dark:text-slate-300">
-            Readly (sometimes searched as "readily") is canceled through the website account if Readly bills you directly. If Apple or Google bills you, cancel in the corresponding store subscription settings instead.
+            Readly (sometimes searched as "readily"): the steps below follow Readly UK help. Cancel through Readly if it bills you directly, or through Apple or Google Play if that store manages billing.
           </p>
           <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
-            <strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time>. <strong>Official source:</strong>{" "}
-            <a className="underline underline-offset-4" href="https://support.readly.com/hc/en-us/articles/360011419400-How-do-I-cancel-my-subscription" target="_blank" rel="noopener noreferrer">Readly Help: Cancel your subscription</a>
+            <strong>Official source:</strong>{" "}
+            <a className="underline underline-offset-4" href="https://support.readly.co/hc/en-gb/articles/44500043820817-Cancel-my-subscription" target="_blank" rel="noopener noreferrer">Readly UK Help: Cancel my subscription</a>
           </p>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300"><strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time></p>
           <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
@@ -60,9 +60,9 @@ export default function CancelReadlyPage() {
             <div className="flex gap-4">
               <AlertCircle className="h-6 w-6 flex-shrink-0 text-red-600 dark:text-red-400" />
               <div>
-                <h2 className="text-xl font-semibold text-red-900 dark:text-red-200">Check the cutoff for your billing source</h2>
+                <h2 className="text-xl font-semibold text-red-900 dark:text-red-200">When does a Readly UK cancellation take effect?</h2>
                 <p className="mt-2 text-base leading-8 text-red-800 dark:text-red-300">
-                  Check the renewal date and any cancellation deadline shown in your Readly account or by the store or provider that bills you. Do not rely on a universal 24-hour rule. After canceling, verify the account shows a canceled state or end date and keep the confirmation for your records.
+                  Readly UK says cancellation takes effect before the next due date. Its help page does not specify the exact end of access, so check the date and status shown in your account or app-store subscription.
                 </p>
               </div>
             </div>
@@ -72,32 +72,32 @@ export default function CancelReadlyPage() {
             <h2 className="text-2xl font-semibold tracking-tight">Cancel a Readly direct subscription on the web</h2>
             <ol className="mt-5 space-y-3 pl-5 text-slate-600 dark:text-slate-300">
               <li className="list-decimal leading-7">Sign in to <strong>Readly.com</strong>.</li>
-              <li className="list-decimal leading-7">Open <strong>My Account</strong>, then <strong>Subscription</strong>.</li>
-              <li className="list-decimal leading-7">Choose <strong>Cancel</strong> and follow the confirmation prompts.</li>
-              <li className="list-decimal leading-7">Verify that the account status changes to canceled and keep the confirmation.</li>
+              <li className="list-decimal leading-7">Open <strong>My Account</strong> at the top right of the homepage.</li>
+              <li className="list-decimal leading-7">Choose <strong>My Subscription</strong>, then select <strong>Cancel</strong>.</li>
             </ol>
           </section>
 
           <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
             <h2 className="text-2xl font-semibold tracking-tight">App Store or Google Play subscription</h2>
-            <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">If Apple or Google Play manages the purchase, cancel in that store's subscription settings. Canceling Readly in the app or deleting the app does not replace the store cancellation.</p>
+            <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">For an Apple-billed subscription, Readly UK lists Settings → iTunes Store and App Store → Apple ID → View Apple ID → Subscriptions → Readly → Cancel Subscription. For Google Play on Android, open Play Store → profile picture → Payments and subscriptions → Subscriptions → Readly → Cancel subscription. In a browser, use the Google Play subscription page, sign in, find Readly, and choose Cancel subscription.</p>
+            <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">If the labels differ on your device, follow the current subscription controls in the store account that bills you.</p>
             <p className="mt-3"><Link href="/cancel-subscriptions-iphone" className="underline underline-offset-4">Cancel subscriptions on iPhone</Link> · <Link href="/cancel-google-play-subscription" className="underline underline-offset-4">Cancel on Google Play</Link></p>
           </section>
 
           <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
             <h2 className="text-2xl font-semibold tracking-tight">Canceling during a free trial</h2>
-            <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Cancel through whichever biller started the trial. The trial and renewal date shown by that biller determine when paid access begins or stops. Confirm the cancellation where the subscription was purchased.</p>
+            <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">The Readly UK help article does not state a separate free-trial cancellation deadline. Check the due date and cancellation terms shown for the account or store that started the trial, or contact Readly support.</p>
           </section>
 
           <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
             <h2 className="text-2xl font-semibold tracking-tight">What happens to access after cancellation?</h2>
-            <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Use the end date and confirmation shown by Readly or the relevant store. Readly's cancellation status should continue only through the period the biller states; recheck the account instead of relying on a universal notice period.</p>
+            <p className="mt-3 text-base leading-8 text-slate-600 dark:text-slate-300">Readly UK says cancellation takes effect before the next due date, but its help page does not specify the exact access end time. Check your account or app-store subscription for the status and date shown for your plan.</p>
           </section>
         </div>
 
         <CancelRelatedGuides current="/cancel-readly" />
         <CancelPageFaq productName="Readly" />
-        <CancelPageJsonLd productName="Readly" url="https://subveris.com/cancel-readly" />
+        <CancelPageJsonLd productName="Readly" url="https://subveris.com/cancel-readly" lastReviewed="2026-12-05" />
 
         <section className="rounded-[32px] border border-emerald-500/20 bg-gradient-to-br from-emerald-600 via-emerald-500 to-cyan-600 p-8 text-white shadow-[0_25px_90px_-35px_rgba(5,150,105,0.6)]">
           <h2 className="text-3xl font-semibold tracking-tight">Stop hidden charges before they happen</h2>

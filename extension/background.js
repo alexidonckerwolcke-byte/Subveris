@@ -314,7 +314,7 @@ function refreshOpaqueSessionFromStoredRawToken(callback = () => {}) {
           callback(false);
           return;
         }
-        console.log('[Background] ✅ Refreshed stale extension session without logging the user out.');
+        console.log('[Background] Refreshed stale extension session without logging the user out.');
         refreshSubscriptionStatus(() => {});
         callback(true);
       });
@@ -395,7 +395,7 @@ function loadKnownSubscriptions() {
           console.error('[Background] Failed to store hydrated subscriptions:', browser.runtime.lastError);
           return;
         }
-        console.log('[Background] ✅ Hydrated known subscriptions from backend:', Object.keys(merged).length);
+        console.log('[Background] Hydrated known subscriptions from backend:', Object.keys(merged).length);
       });
     }).catch((error) => {
       console.error('[Background] Error hydrating known subscriptions from backend:', error);
@@ -475,7 +475,7 @@ function approveReviewedSubscription(serviceName, callback = () => {}) {
         callback({ success: false, error: browser.runtime.lastError.message });
         return;
       }
-      console.log('[Background] ✅ Approved Gmail review item:', serviceName);
+      console.log('[Background] Approved Gmail review item:', serviceName);
       syncDetectedSubscriptions(subs);
       callback({ success: true });
     });
@@ -625,7 +625,7 @@ function syncDetectedSubscriptions(subscriptions, onComplete = () => {}) {
         return;
       }
       response.json().catch(() => ({})).then((body) => {
-        console.log('[Background] ✅ Subscriptions synced successfully:', body);
+        console.log('[Background] Subscriptions synced successfully:', body);
         publishGmailScanEvent('review_queue_sync_succeeded', {
           received: body.received,
           persisted: body.persisted,
@@ -871,7 +871,7 @@ function runCookieSessionScan() {
             console.warn('[Background] Cookie scan sync returned', response.status, response.statusText);
             return;
           }
-          console.log('[Background] ✅ Cookie session scan synced for domains:', domains);
+          console.log('[Background] Cookie session scan synced for domains:', domains);
         }).catch((error) => {
           console.error('[Background] Cookie session scan sync failed:', error);
         });
@@ -896,7 +896,7 @@ function sendUsageTracking(domain, timeSpent, serviceName, serviceUrl, callback 
         const timeZoneQuery = `timeZone=${encodeURIComponent(accountTimeZone)}`;
 
         if (!token) {
-          console.error('[Background] ❌ No auth token found for TRACK_USAGE');
+          console.error('[Background] No auth token found for TRACK_USAGE');
           callback({ success: false, error: 'No authenticated session token found.' });
           return;
         }
@@ -956,7 +956,7 @@ function sendUsageTracking(domain, timeSpent, serviceName, serviceUrl, callback 
               return callback({ success: false, error: `HTTP ${response.status}` });
             }
 
-            console.log(`[Background] ✅ ${endpoint.key} successful for:`, domain);
+            console.log(`[Background] ${endpoint.key} successful for:`, domain);
             return response.json().then((body) => callback({ success: true, body })).catch(() => callback({ success: true }));
           }).catch((error) => {
             console.warn(`[Background] ${endpoint.key} fetch failed:`, error?.message || error);
@@ -1000,7 +1000,7 @@ function sendUsageTrackingFallback(domain, timeSpent, token, apiUrl, serviceName
       console.error('[Background] TRACK_USAGE fallback request failed:', response.status, response.statusText);
       response.text().then((error) => callback({ success: false, error: error || `HTTP ${response.status}` }));
     } else {
-      console.log('[Background] ✅ TRACK_USAGE fallback successful for:', domain);
+      console.log('[Background] TRACK_USAGE fallback successful for:', domain);
       response.json().then((body) => callback({ success: true, body })).catch(() => callback({ success: true }));
     }
   }).catch((error) => {
@@ -1094,7 +1094,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
           console.error('[Background] Storage error:', browser.runtime.lastError);
           sendResponse({ success: false, error: browser.runtime.lastError });
         } else {
-          console.log('[Background] ✅ Stored opaque extension session token and API URL: User ID =', request.userId, 'apiUrl =', apiUrl);
+          console.log('[Background] Stored opaque extension session token and API URL: User ID =', request.userId, 'apiUrl =', apiUrl);
           refreshSubscriptionStatus((status, statusError) => {
             if (statusError) {
               sendResponse({ success: false, error: 'Could not verify your Subveris plan.' });
@@ -1416,7 +1416,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 gmailUserUUID: result.supabaseUserUUID,
                 gmailReauthorizationRequired: false,
               }, () => {
-                console.log('[Background] ✅ Gmail authorized successfully');
+                console.log('[Background] Gmail authorized successfully');
                 scanGmailForSubscriptions(true);
                 sendResponse({ success: true });
               });
@@ -2081,7 +2081,7 @@ function scanGmailForSubscriptions(force = false) {
                       approvedForSync: false,
                       isDetectedCandidate: true,
                     };
-                    console.log('[Background] ✅ Suggested Gmail candidate pending approval:', candidate.serviceName, {
+                    console.log('[Background] Suggested Gmail candidate pending approval:', candidate.serviceName, {
                       ageInDays,
                       amount: candidate.amount,
                       detectedRenewalDate: candidate.detectedRenewalDate,
@@ -2245,7 +2245,7 @@ function monitorDownloadsForCSV() {
                 approvedForSync: false,
                 isDetectedCandidate: true,
               };
-              console.log('[Background] ✅ Parsed from CSV:', name, amount ? `($${amount})` : '');
+              console.log('[Background] Parsed from CSV:', name, amount ? `($${amount})` : '');
             }
           });
 

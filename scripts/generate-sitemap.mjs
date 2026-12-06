@@ -41,7 +41,6 @@ for (const url of urls) {
 
   lines.push("  <url>");
   lines.push(`    <loc>https://subveris.com${url}</loc>`);
-  lines.push("    <lastmod>2026-12-05</lastmod>");
   lines.push("  </url>");
 }
 

@@ -28,7 +28,7 @@ interface Plan {
 
 export default function PricingPage() {
   usePageMeta({
-    title: "Subveris Pricing | Subscription Tracking and Usage Insights",
+    title: "Subveris Pricing: Free, Premium and Family Plans",
     description: `Compare Subveris plans. ${PRODUCT_POSITIONING.description}`,
     canonical: "https://subveris.com/pricing",
   });
@@ -206,18 +206,6 @@ export default function PricingPage() {
       return res.json();
     },
     onSuccess: async () => {
-      // Only remove family-related queries and storage, not all user data
-      try {
-        // Remove family-related localStorage/sessionStorage keys
-        localStorage.removeItem('familyGroupId');
-        localStorage.removeItem('familySettings');
-        localStorage.removeItem('showFamilyData');
-        sessionStorage.removeItem('familyGroupId');
-        sessionStorage.removeItem('familySettings');
-        sessionStorage.removeItem('showFamilyData');
-      } catch (e) {
-        console.warn('[Pricing] Failed to clear family data from storage:', e);
-      }
       // Remove/invalidate only family-related queries
       queryClient.removeQueries({ queryKey: ["/api/family-groups"] });
       queryClient.removeQueries({ queryKey: ["/api/family-groups", "settings"] });
@@ -402,15 +390,45 @@ export default function PricingPage() {
       variant: "destructive",
     });
   }
+  const pricingSchema = {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: "Subveris subscription plans",
+    itemListElement: plans.map((plan, index) => ({
+      "@type": "Product",
+      position: index + 1,
+      name: `Subveris ${plan.name}`,
+      description: plan.description,
+      offers: {
+        "@type": "Offer",
+        priceCurrency: "EUR",
+        price: plan.tier === "free" ? "0" : plan.tier === "premium" ? "9.99" : "14.99",
+        priceSpecification: { "@type": "UnitPriceSpecification", priceCurrency: "EUR", price: plan.tier === "free" ? "0" : plan.tier === "premium" ? "9.99" : "14.99", billingDuration: "P1M" },
+      },
+    })),
+  };
+
+  const faqSchema = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      { "@type": "Question", name: "Can I cancel my paid Subveris plan anytime?", acceptedAnswer: { "@type": "Answer", text: "Use your account subscription settings to manage or cancel your paid plan. Cancellation controls and access through the paid period are shown in the account flow." } },
+      { "@type": "Question", name: "What is included in the Free plan?", acceptedAnswer: { "@type": "Answer", text: "The Free plan includes tracking for up to 5 recurring services, cost-per-use analytics for up to 2 subscriptions, basic spending overview, monthly reports, manual entry, cancellation guides, and email support." } },
+      { "@type": "Question", name: "How does Family sharing work?", acceptedAnswer: { "@type": "Answer", text: "Family plans include Premium features and provide household subscription sharing, cost splitting, and a family spending overview. Exact membership controls are shown in your account." } },
+    ],
+  };
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-background via-background to-muted/10">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(pricingSchema) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }} />
       <div className="container max-w-6xl py-16 px-6">
         <div className="text-center mb-20 relative">
           <div className="absolute top-0 left-1/4 w-96 h-96 bg-primary/5 rounded-full blur-3xl -z-10" />
           <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-blue-500/5 rounded-full blur-3xl -z-10" />
           
           <h1 className="text-4xl sm:text-5xl md:text-7xl font-bold tracking-tight mb-6 bg-gradient-to-r from-foreground to-primary bg-clip-text text-transparent">
-            Plans for Subscription Tracking
+            Subveris Pricing: Free, Premium and Family Plans
           </h1>
           <p className="text-xl text-muted-foreground max-w-3xl mx-auto leading-relaxed mb-8">
             {PRODUCT_POSITIONING.short} Compare plans for individual or shared subscription management.
@@ -439,6 +457,31 @@ export default function PricingPage() {
             </Badge>
           )}
         </div>
+
+        <div className="mb-16 overflow-x-auto rounded-2xl border border-border">
+          <table className="w-full border-collapse bg-card text-left text-sm">
+            <thead><tr className="border-b"><th className="p-4">Plan</th><th className="p-4">Monthly price</th><th className="p-4">Main features</th></tr></thead>
+            <tbody>
+              {plans.map((plan) => (
+                <tr key={plan.name} className="border-b last:border-b-0">
+                  <th className="p-4">{plan.name}</th>
+                  <td className="p-4 font-semibold">{plan.price} / month</td>
+                  <td className="p-4">{plan.features.join("; ")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <section className="mb-16 rounded-2xl border border-border p-6">
+          <h2 className="text-2xl font-semibold">Pricing FAQ</h2>
+          <h3 className="mt-5 text-lg font-semibold">Can I cancel my paid Subveris plan anytime?</h3>
+          <p className="mt-2 text-muted-foreground">Use your account subscription settings to manage or cancel your paid plan. Cancellation controls and access through the paid period are shown in the account flow.</p>
+          <h3 className="mt-5 text-lg font-semibold">What is included in the Free plan?</h3>
+          <p className="mt-2 text-muted-foreground">The Free plan includes tracking for up to 5 recurring services, cost-per-use analytics for up to 2 subscriptions, basic spending overview, monthly reports, manual entry, cancellation guides, and email support.</p>
+          <h3 className="mt-5 text-lg font-semibold">How does Family sharing work?</h3>
+          <p className="mt-2 text-muted-foreground">Family plans include Premium features and provide household subscription sharing, cost splitting, and a family spending overview. Exact membership controls are shown in your account.</p>
+        </section>
 
         <div className="grid gap-10 max-w-7xl mx-auto mb-16 lg:grid-cols-3">
           {plans.map((plan) => (

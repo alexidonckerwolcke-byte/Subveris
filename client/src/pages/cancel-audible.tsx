@@ -16,8 +16,6 @@ export default function CancelAudiblePage() {
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2026-12-05T00:00:00Z",
-            modifiedTime: "2026-12-05T00:00:00Z",
           };
           usePageMeta(meta);
 
@@ -62,7 +60,6 @@ export default function CancelAudiblePage() {
                   Credit rules can differ by Audible marketplace and membership. Check the Audible membership terms and cancellation confirmation for the account, and use the official help page before deciding. Purchased titles and membership credits should be reviewed separately.
                 </p>
                 <p className="mt-3 text-sm"><strong>Official source:</strong> <a className="underline" href="https://www.audible.com/help" target="_blank" rel="noopener noreferrer">Audible Help</a></p>
-                <p className="mt-2 text-sm"><strong>Last checked:</strong> <time dateTime="2026-12-05">5 December 2026</time></p>
               </div>
             </div>
           </section>

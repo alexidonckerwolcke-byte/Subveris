@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 const steps = [
@@ -36,18 +35,15 @@ const afterCancellation = [
 ];
 
 export default function CancelYouTubePremiumPage() {
-  const meta = pickMetaVariant("cancel-youtube-premium", {
+  const meta = {
             title: "How to cancel YouTube Premium: stop monthly charges | Subveris",
             description: "Cancel YouTube Premium in minutes, avoid unwanted renewal fees, and confirm your plan ends at the correct billing date.",
-            keywords: "how to cancel YouTube Premium, cancel YouTube Premium subscription, stop YouTube Premium recurring payment, YouTube Premium cancellation guide",
             canonical: "https://subveris.com/cancel-youtube-premium",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
-  usePageMeta(meta);
+          };
+          usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
@@ -67,7 +63,6 @@ export default function CancelYouTubePremiumPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-youtube-premium', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -148,7 +143,6 @@ export default function CancelYouTubePremiumPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-youtube-premium', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}

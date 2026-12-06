@@ -44,8 +44,6 @@ export default function CancelHelloFreshPage() {
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2026-12-05T00:00:00Z",
-            modifiedTime: "2026-12-05T00:00:00Z",
           };
           usePageMeta(meta);
 

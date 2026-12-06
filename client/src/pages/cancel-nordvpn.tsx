@@ -3,21 +3,17 @@ import { Link } from "wouter";
 import { AuthModal } from "@/components/auth-modal";
 import { AlertCircle } from "lucide-react";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { pickMetaVariant, reportAbConversion } from "@/lib/abMeta";
 import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy, getProductSidebarCopy, getProductIntro, getProductBadge } from "@/components/cancel-page-helpers";
 
 export default function CancelNordVPNPage() {
-          const meta = pickMetaVariant("cancel-nordvpn", {
+          const meta = {
             title: "How to cancel NordVPN subscription: stop recurring charges | Subveris",
             description: "Cancel NordVPN step by step, avoid repeat charges, and keep your current access until the current billing cycle ends.",
-            keywords: "how to cancel NordVPN, cancel NordVPN subscription, stop NordVPN recurring payment, NordVPN cancellation guide",
             canonical: "https://subveris.com/cancel-nordvpn",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
             type: "guide",
-            publishedTime: "2024-01-01T00:00:00Z",
-            modifiedTime: new Date().toISOString(),
-          });
+          };
           usePageMeta(meta);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -38,7 +34,6 @@ export default function CancelNordVPNPage() {
             <button
               type="button"
               onClick={() => {
-                  try { reportAbConversion('cancel-nordvpn', 'start-with-subveris'); } catch (e) {}
                   setAuthDefaultTab('signup');
                   setAuthModalOpen(true);
                 }}
@@ -92,7 +87,6 @@ export default function CancelNordVPNPage() {
           <button
             type="button"
             onClick={() => {
-              try { reportAbConversion('cancel-nordvpn', 'create-account-hero'); } catch (e) {}
               setAuthDefaultTab('signup');
               setAuthModalOpen(true);
             }}
