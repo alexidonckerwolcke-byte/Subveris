@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { currencyOptions } from '@/components/currency-selector';
+import { BillingCycleToggle, type BillingCycle } from '@/components/billing-cycle-toggle';
 
 interface PostSignupFlowProps {
   open: boolean;
@@ -21,6 +22,7 @@ interface PostSignupFlowProps {
 export function PostSignupFlow({ open, onClose }: PostSignupFlowProps) {
   const { setCurrency } = useCurrency();
   const [step, setStep] = useState<'currency' | 'plan' | 'mfa'>('currency');
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
 
   const plans = [
     {
@@ -37,8 +39,8 @@ export function PostSignupFlow({ open, onClose }: PostSignupFlowProps) {
     {
       name: 'Premium',
       tier: 'premium' as const,
-      price: "7,99 €",
-      period: '/month',
+      monthlyPrice: "9,99 €",
+      yearlyPrice: "79,99 €",
       description: 'Unlock powerful insights',
       features: [
         "Unlimited subscriptions",
@@ -51,8 +53,8 @@ export function PostSignupFlow({ open, onClose }: PostSignupFlowProps) {
     {
       name: 'Family',
       tier: 'family' as const,
-      price: "14,99 €",
-      period: '/month',
+      monthlyPrice: "14,99 €",
+      yearlyPrice: "149,99 €",
       description: 'Share with your family and save together',
       features: [
         'Everything in Premium',
@@ -69,9 +71,13 @@ export function PostSignupFlow({ open, onClose }: PostSignupFlowProps) {
       localStorage.setItem('postSignupPlan', tier);
       localStorage.setItem('postSignupFlowCompleted', 'true');
       onClose();
-      // Redirect after a brief delay to allow modal to close
+      const checkoutParams = new URLSearchParams({
+        plan: tier,
+        billingCycle,
+        checkout: '1',
+      });
       setTimeout(() => {
-        window.location.href = '/pricing';
+        window.location.href = `/pricing?${checkoutParams.toString()}`;
       }, 100);
     } else {
       // Go to 2FA prompt
@@ -174,7 +180,11 @@ export function PostSignupFlow({ open, onClose }: PostSignupFlowProps) {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-6">
+            <div className="flex justify-center">
+              <BillingCycleToggle value={billingCycle} onChange={setBillingCycle} />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-6">
             {plans.map((plan) => (
               <Card
                 key={plan.tier}
@@ -200,8 +210,16 @@ export function PostSignupFlow({ open, onClose }: PostSignupFlowProps) {
                 <CardContent className="flex-1">
                   <div className="mb-6">
                     <div className="flex items-baseline gap-1">
-                      <span className="text-3xl font-bold">{plan.price}</span>
-                      {plan.period && <span className="text-muted-foreground">{plan.period}</span>}
+                      <span className="text-3xl font-bold">
+                        {plan.tier === 'free'
+                          ? plan.price
+                          : billingCycle === 'yearly'
+                          ? plan.yearlyPrice
+                          : plan.monthlyPrice}
+                      </span>
+                      {plan.tier === 'free'
+                        ? <span className="text-muted-foreground">forever</span>
+                        : <span className="text-muted-foreground">/{billingCycle === 'yearly' ? 'year' : 'month'}</span>}
                     </div>
                   </div>
 

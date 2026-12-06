@@ -5,6 +5,8 @@ describe("Stripe checkout price resolution", () => {
   const configuredPriceIds = {
     premium: "price_premium_current",
     family: "price_family_current",
+    premiumYearly: "price_premium_yearly",
+    familyYearly: "price_family_yearly",
   };
 
   it("uses the current server-configured price for the selected plan, not a stale client price", () => {
@@ -14,6 +16,21 @@ describe("Stripe checkout price resolution", () => {
         configuredPriceIds,
       ),
     ).toEqual({ priceId: "price_family_current" });
+  });
+
+  it("uses the annual price configured on the server when yearly billing is selected", () => {
+    expect(
+      resolveStripeCheckoutPrice(
+        { plan: "premium", billingCycle: "yearly" },
+        configuredPriceIds,
+      ),
+    ).toEqual({ priceId: "price_premium_yearly" });
+    expect(
+      resolveStripeCheckoutPrice(
+        { plan: "family", billingCycle: "yearly" },
+        configuredPriceIds,
+      ),
+    ).toEqual({ priceId: "price_family_yearly" });
   });
 
   it("resolves legacy price-id requests only when the id matches current configuration", () => {
@@ -33,9 +50,28 @@ describe("Stripe checkout price resolution", () => {
       error: "Invalid subscription plan.",
       status: 400,
     });
-    expect(resolveStripeCheckoutPrice({ plan: "family" }, { premium: "", family: "" })).toEqual({
-      error: "Stripe price ID for the family plan is not configured.",
+    expect(resolveStripeCheckoutPrice({ plan: "family" }, {
+      premium: "",
+      family: "",
+      premiumYearly: "",
+      familyYearly: "",
+    })).toEqual({
+      error: "Stripe price ID for the family monthly plan is not configured.",
       status: 500,
+    });
+    expect(resolveStripeCheckoutPrice(
+      { plan: "family", billingCycle: "yearly" },
+      { ...configuredPriceIds, familyYearly: "" },
+    )).toEqual({
+      error: "Stripe price ID for the family yearly plan is not configured.",
+      status: 500,
+    });
+    expect(resolveStripeCheckoutPrice(
+      { plan: "family", billingCycle: "weekly" },
+      configuredPriceIds,
+    )).toEqual({
+      error: "Invalid billing period.",
+      status: 400,
     });
   });
 
@@ -44,11 +80,15 @@ describe("Stripe checkout price resolution", () => {
       STRIPE_PREMIUM_PRICE_ID: "price_premium_server",
       VITE_STRIPE_PREMIUM_PRICE_ID: "price_premium_client",
       VITE_STRIPE_FAMILY_PRICE_ID: "price_family_fallback",
+      STRIPE_PREMIUM_YEARLY_PRICE_ID: "price_premium_yearly_server",
+      VITE_STRIPE_FAMILY_YEARLY_PRICE_ID: "price_family_yearly_fallback",
     };
 
     expect(getStripePlanPriceIds((name) => env[name])).toEqual({
       premium: "price_premium_server",
       family: "price_family_fallback",
+      premiumYearly: "price_premium_yearly_server",
+      familyYearly: "price_family_yearly_fallback",
     });
   });
 });

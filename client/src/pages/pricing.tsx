@@ -6,13 +6,13 @@ import { useSubscription, SubscriptionTier } from "@/lib/subscription-context";
 import { useToast } from "@/hooks/use-toast";
 import { useFamilyDataMode } from "@/hooks/use-family-data";
 import { useLocation } from "wouter";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { getStripePriceIds } from "@/lib/stripe-config";
-import { useCurrency } from "@/lib/currency-context";
 import { usePageMeta } from "@/lib/usePageMeta";
 import { PRODUCT_POSITIONING } from "@/lib/product-positioning";
+import { BillingCycleToggle, type BillingCycle } from "@/components/billing-cycle-toggle";
 
 interface Plan {
   name: string;
@@ -36,10 +36,17 @@ export default function PricingPage() {
   const { tier: currentTier, subscriptionStatus } = useSubscription();
   const { toast } = useToast();
   const { familyGroupId, isInFamily } = useFamilyDataMode();
-  const { formatAmount } = useCurrency();
   const [, setLocation] = useLocation();
   // Message state for redirect
   const [redirectMsg, setRedirectMsg] = useState<string | null>(null);
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>(() => {
+    if (typeof window === "undefined") return "monthly";
+    return new URLSearchParams(window.location.search).get("billingCycle") === "yearly"
+      ? "yearly"
+      : "monthly";
+  });
+  const [priceConfigLoaded, setPriceConfigLoaded] = useState(false);
+  const signupCheckoutStarted = useRef(false);
 
   const plans: Plan[] = [
     {
@@ -63,7 +70,7 @@ export default function PricingPage() {
       name: "Premium",
       tier: "premium",
       price: "9,99 €",
-      period: "per month",
+      period: "month",
       description: "Review usage, cost per use, and renewals across your subscriptions.",
       features: [
         "Unlimited subscriptions",
@@ -84,7 +91,7 @@ export default function PricingPage() {
       name: "Family",
       tier: "family",
       price: "14,99 €",
-      period: "per month",
+      period: "month",
       description: "Share subscriptions and review household spending together.",
       features: [
         "All Premium Features",
@@ -104,18 +111,25 @@ export default function PricingPage() {
       popular: true,
     },
   ];
+  const displayedPlans = plans.map((plan): Plan => {
+    if (billingCycle === "monthly" || plan.tier === "free") return plan;
+
+    return {
+      ...plan,
+      price: plan.tier === "premium" ? "79,99 €" : "149,99 €",
+      period: "year",
+    };
+  });
 
   const [priceIdMap, setPriceIdMap] = useState({
     premium: import.meta.env.VITE_STRIPE_PREMIUM_PRICE_ID ?? "",
     family: import.meta.env.VITE_STRIPE_FAMILY_PRICE_ID ?? "",
+    premiumYearly: import.meta.env.VITE_STRIPE_PREMIUM_YEARLY_PRICE_ID ?? "",
+    familyYearly: import.meta.env.VITE_STRIPE_FAMILY_YEARLY_PRICE_ID ?? "",
   });
   const [priceConfigError, setPriceConfigError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (priceIdMap.premium && priceIdMap.family) {
-      return;
-    }
-
     const fetchStripeConfig = async () => {
       try {
         setPriceIdMap(await getStripePriceIds());
@@ -123,20 +137,25 @@ export default function PricingPage() {
         const errorMessage = err instanceof Error ? err.message : "Failed to load subscription pricing.";
         console.warn("[Pricing] Pricing load failed:", errorMessage);
         setPriceConfigError(errorMessage);
+      } finally {
+        setPriceConfigLoaded(true);
       }
     };
 
     fetchStripeConfig();
-  }, [priceIdMap.family, priceIdMap.premium]);
+  }, []);
 
   const createCheckoutMutation = useMutation({
-    mutationFn: async (tier: "premium" | "family") => {
-      const selectedPriceId = priceIdMap[tier];
+    mutationFn: async ({ tier, billingCycle: selectedBillingCycle }: { tier: "premium" | "family"; billingCycle: BillingCycle }) => {
+      const selectedPriceId = selectedBillingCycle === "yearly"
+        ? priceIdMap[tier === "premium" ? "premiumYearly" : "familyYearly"]
+        : priceIdMap[tier];
       if (!selectedPriceId) {
-        throw new Error("Stripe price ID is not configured.");
+        throw new Error(`Stripe price ID for the ${tier} ${selectedBillingCycle} plan is not configured.`);
       }
       const res = await apiRequest("POST", "/api/stripe/create-checkout-session", {
         plan: tier,
+        billingCycle: selectedBillingCycle,
       });
       return res.json();
     },
@@ -166,8 +185,10 @@ export default function PricingPage() {
   });
 
   const schedulePlanChangeMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/stripe/schedule-plan-change");
+    mutationFn: async (targetBillingCycle: BillingCycle) => {
+      const res = await apiRequest("POST", "/api/stripe/schedule-plan-change", {
+        billingCycle: targetBillingCycle,
+      });
       return res.json();
     },
     onSuccess: async (data) => {
@@ -188,7 +209,7 @@ export default function PricingPage() {
           title: "Resuming checkout",
           description: "No active Stripe subscription was found, so we’re starting a fresh checkout flow.",
         });
-        createCheckoutMutation.mutate("premium");
+        createCheckoutMutation.mutate({ tier: "premium", billingCycle });
         return;
       }
 
@@ -271,10 +292,10 @@ export default function PricingPage() {
       return;
     }
     if (isFamilyDowngrade) {
-      schedulePlanChangeMutation.mutate();
+      schedulePlanChangeMutation.mutate(billingCycle);
     } else if (plan.tier === "premium" || plan.tier === "family") {
       // Upgrade to premium or family - use Stripe checkout
-      createCheckoutMutation.mutate(plan.tier);
+      createCheckoutMutation.mutate({ tier: plan.tier, billingCycle });
     } else if (plan.tier === "free" && (currentTier === "premium" || currentTier === "family")) {
       if (subscriptionStatus?.cancelAtPeriodEnd) {
         // Reactivate subscription
@@ -285,6 +306,38 @@ export default function PricingPage() {
       }
     }
   };
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !priceConfigLoaded || signupCheckoutStarted.current) return;
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("checkout") !== "1") return;
+
+    const tier = params.get("plan");
+    if (tier !== "premium" && tier !== "family") {
+      signupCheckoutStarted.current = true;
+      return;
+    }
+
+    const priceIdKey = billingCycle === "yearly"
+      ? tier === "premium" ? "premiumYearly" : "familyYearly"
+      : tier;
+    if (!priceIdMap[priceIdKey]) {
+      signupCheckoutStarted.current = true;
+      return;
+    }
+
+    signupCheckoutStarted.current = true;
+    params.delete("plan");
+    params.delete("billingCycle");
+    params.delete("checkout");
+    const search = params.toString();
+    window.history.replaceState({}, "", `${window.location.pathname}${search ? `?${search}` : ""}`);
+    const selectedPlan = plans.find((plan) => plan.tier === tier);
+    if (selectedPlan) {
+      handleSelectPlan(selectedPlan);
+    }
+  }, [billingCycle, priceConfigLoaded, priceIdMap, plans]);
 
   const getButtonText = (plan: Plan) => {
     if (plan.tier === currentTier) {
@@ -297,6 +350,9 @@ export default function PricingPage() {
     if (plan.tier === "premium" || plan.tier === "family") {
       if (plan.tier === "premium" && currentTier === "family") {
         return schedulePlanChangeMutation.isPending ? "Scheduling..." : "Schedule Premium Downgrade";
+      }
+      if (billingCycle === "yearly" && !priceIdMap[plan.tier === "premium" ? "premiumYearly" : "familyYearly"]) {
+        return "Yearly checkout unavailable";
       }
       return createCheckoutMutation.isPending ? "Redirecting..." : plan.tier === "family" ? "Upgrade to Family" : "Upgrade to Premium";
     }
@@ -394,7 +450,7 @@ export default function PricingPage() {
     "@context": "https://schema.org",
     "@type": "ItemList",
     name: "Subveris subscription plans",
-    itemListElement: plans.map((plan, index) => ({
+    itemListElement: displayedPlans.map((plan, index) => ({
       "@type": "Product",
       position: index + 1,
       name: `Subveris ${plan.name}`,
@@ -402,8 +458,13 @@ export default function PricingPage() {
       offers: {
         "@type": "Offer",
         priceCurrency: "EUR",
-        price: plan.tier === "free" ? "0" : plan.tier === "premium" ? "9.99" : "14.99",
-        priceSpecification: { "@type": "UnitPriceSpecification", priceCurrency: "EUR", price: plan.tier === "free" ? "0" : plan.tier === "premium" ? "9.99" : "14.99", billingDuration: "P1M" },
+        price: plan.tier === "free" ? "0" : billingCycle === "yearly" ? plan.tier === "premium" ? "79.99" : "149.99" : plan.tier === "premium" ? "9.99" : "14.99",
+        priceSpecification: {
+          "@type": "UnitPriceSpecification",
+          priceCurrency: "EUR",
+          price: plan.tier === "free" ? "0" : billingCycle === "yearly" ? plan.tier === "premium" ? "79.99" : "149.99" : plan.tier === "premium" ? "9.99" : "14.99",
+          billingDuration: plan.tier === "free" || billingCycle === "monthly" ? "P1M" : "P1Y",
+        },
       },
     })),
   };
@@ -433,6 +494,12 @@ export default function PricingPage() {
           <p className="text-xl text-muted-foreground max-w-3xl mx-auto leading-relaxed mb-8">
             {PRODUCT_POSITIONING.short} Compare plans for individual or shared subscription management.
           </p>
+          <BillingCycleToggle value={billingCycle} onChange={setBillingCycle} />
+          {billingCycle === "yearly" && (!priceIdMap.premiumYearly || !priceIdMap.familyYearly) && (
+            <p className="mx-auto mt-3 max-w-2xl text-sm text-amber-700 dark:text-amber-400">
+              Yearly prices are shown below, but checkout is not yet configured for all yearly plans. Annual Stripe Price IDs must be added before those plans can be purchased.
+            </p>
+          )}
           {priceConfigError ? (
             <div className="mx-auto max-w-3xl rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 mb-8">
               <strong>Unable to load subscription pricing.</strong> {priceConfigError}
@@ -460,12 +527,12 @@ export default function PricingPage() {
 
         <div className="mb-16 overflow-x-auto rounded-2xl border border-border">
           <table className="w-full border-collapse bg-card text-left text-sm">
-            <thead><tr className="border-b"><th className="p-4">Plan</th><th className="p-4">Monthly price</th><th className="p-4">Main features</th></tr></thead>
+            <thead><tr className="border-b"><th className="p-4">Plan</th><th className="p-4">{billingCycle === "yearly" ? "Yearly price" : "Monthly price"}</th><th className="p-4">Main features</th></tr></thead>
             <tbody>
-              {plans.map((plan) => (
+              {displayedPlans.map((plan) => (
                 <tr key={plan.name} className="border-b last:border-b-0">
                   <th className="p-4">{plan.name}</th>
-                  <td className="p-4 font-semibold">{plan.price} / month</td>
+                  <td className="p-4 font-semibold">{plan.price}{plan.tier === "free" ? " forever" : ` / ${billingCycle === "yearly" ? "year" : "month"}`}</td>
                   <td className="p-4">{plan.features.join("; ")}</td>
                 </tr>
               ))}
@@ -479,12 +546,14 @@ export default function PricingPage() {
           <p className="mt-2 text-muted-foreground">Use your account subscription settings to manage or cancel your paid plan. Cancellation controls and access through the paid period are shown in the account flow.</p>
           <h3 className="mt-5 text-lg font-semibold">What is included in the Free plan?</h3>
           <p className="mt-2 text-muted-foreground">The Free plan includes tracking for up to 5 recurring services, cost-per-use analytics for up to 2 subscriptions, basic spending overview, monthly reports, manual entry, cancellation guides, and email support.</p>
+          <h3 className="mt-5 text-lg font-semibold">What are the yearly plan prices?</h3>
+          <p className="mt-2 text-muted-foreground">Premium is €79.99 per year and Family is €149.99 per year. The Free plan remains free.</p>
           <h3 className="mt-5 text-lg font-semibold">How does Family sharing work?</h3>
           <p className="mt-2 text-muted-foreground">Family plans include Premium features and provide household subscription sharing, cost splitting, and a family spending overview. Exact membership controls are shown in your account.</p>
         </section>
 
         <div className="grid gap-10 max-w-7xl mx-auto mb-16 lg:grid-cols-3">
-          {plans.map((plan) => (
+          {displayedPlans.map((plan) => (
             <Card
               key={plan.name}
               className={`relative flex flex-col transition-all duration-300 border ${
@@ -532,7 +601,7 @@ export default function PricingPage() {
                       ? "bg-gradient-to-r from-purple-600 to-pink-600"
                       : "bg-gradient-to-r from-primary to-blue-500"
                   }`}>{plan.price}</span>
-                  <span className="text-muted-foreground ml-3 text-lg">/{plan.period}</span>
+                  <span className="text-muted-foreground ml-3 text-lg">{plan.tier === "free" ? ` ${plan.period}` : `/${plan.period}`}</span>
                 </div>
                 <CardDescription className="mt-4 text-base leading-relaxed">
                   {plan.description}
@@ -566,6 +635,7 @@ export default function PricingPage() {
                   onClick={() => handleSelectPlan(plan)}
                   disabled={
                     plan.tier === currentTier || 
+                    (billingCycle === "yearly" && plan.tier !== "free" && !priceIdMap[plan.tier === "premium" ? "premiumYearly" : "familyYearly"]) ||
                     createCheckoutMutation.isPending || 
                     cancelSubscriptionMutation.isPending ||
                     reactivateSubscriptionMutation.isPending

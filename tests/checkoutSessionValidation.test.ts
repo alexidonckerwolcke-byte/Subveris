@@ -32,7 +32,12 @@ const baseInput: CheckoutSessionValidationInput = {
   },
   customerLinkedUserIds: [],
   subscriptionLinkedUserIds: [],
-  planPriceIds: { premium: "price_premium", family: "price_family" },
+  planPriceIds: {
+    premium: "price_premium",
+    family: "price_family",
+    premiumYearly: "price_premium_yearly",
+    familyYearly: "price_family_yearly",
+  },
 };
 
 describe("Stripe checkout session validation", () => {
@@ -83,6 +88,19 @@ describe("Stripe checkout session validation", () => {
       subscriptionId: "sub_a",
       priceId: "price_premium",
       tier: "premium",
+    });
+  });
+
+  it("accepts a yearly price as its configured plan tier", () => {
+    expect(validateCheckoutSession({
+      ...baseInput,
+      subscription: {
+        ...baseInput.subscription,
+        items: { data: [{ price: { id: "price_family_yearly" } }] },
+      },
+    })).toMatchObject({
+      priceId: "price_family_yearly",
+      tier: "family",
     });
   });
 

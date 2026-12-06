@@ -115,10 +115,12 @@ describe("Stripe webhook event processing", () => {
     expect(resolveStripeWebhookPlan(undefined, configuredPrices)).toBeNull();
   });
 
-  it("recognizes plan prices only from the four server environment variables", () => {
+  it("recognizes configured monthly and yearly plan prices", () => {
     const env: Record<string, string> = {
       STRIPE_PREMIUM_PRICE_ID: "price_live_premium",
       STRIPE_FAMILY_PRICE_ID: "price_live_family",
+      STRIPE_PREMIUM_YEARLY_PRICE_ID: "price_live_premium_yearly",
+      STRIPE_FAMILY_YEARLY_PRICE_ID: "price_live_family_yearly",
       STRIPE_TEST_PREMIUM_PRICE_ID: "price_test_premium",
       STRIPE_TEST_FAMILY_PRICE_ID: "price_test_family",
       VITE_STRIPE_PREMIUM_PRICE_ID: "price_client_premium",
@@ -126,8 +128,8 @@ describe("Stripe webhook event processing", () => {
     };
 
     expect(getStripeWebhookPlanPrices((name) => env[name])).toEqual({
-      premium: ["price_live_premium", "price_test_premium"],
-      family: ["price_live_family", "price_test_family"],
+      premium: ["price_live_premium", "price_live_premium_yearly", "price_test_premium"],
+      family: ["price_live_family", "price_live_family_yearly", "price_test_family"],
     });
   });
 });

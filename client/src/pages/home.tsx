@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { AuthModal } from "@/components/auth-modal";
 import { CurrencySelector } from "@/components/currency-selector";
 import { CookieSettingsLink } from "@/components/cookie-consent";
+import { BillingCycleToggle, type BillingCycle } from "@/components/billing-cycle-toggle";
 import { usePageMeta } from "@/lib/usePageMeta";
 import { PRODUCT_POSITIONING } from "@/lib/product-positioning";
 import {
@@ -92,6 +93,7 @@ export default function HomePage() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
   const [expandedFAQ, setExpandedFAQ] = useState<number | string | null>(null);
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>("monthly");
 
   const revealUp = {
     hidden: { opacity: 1, y: 16, filter: "blur(0px)" },
@@ -241,7 +243,7 @@ export default function HomePage() {
           </p>
 
           <h1 className="home-hero-title text-6xl md:text-7xl font-bold tracking-tighter mb-8 leading-tight">
-            Subscription tracker for every renewal
+            Stop paying for subscriptions you forgot about.
           </h1>
 
           <p className="home-hero-copy text-2xl text-muted-foreground mb-12 max-w-2xl mx-auto leading-relaxed font-light">
@@ -257,7 +259,6 @@ export default function HomePage() {
 
           <div className="home-hero-media">
             <div className="hero-savings-preview" role="img" aria-label="Illustrative Subveris dashboard preview with sample potential savings, monthly spend, yearly projection, subscription counts, and family cost">
-              <p className="hero-savings-label">Illustrative demo data · not customer results</p>
               <div className="hero-savings-summary">
                 <div>
                   <p className="hero-savings-label">Total potential savings</p>
@@ -634,6 +635,7 @@ export default function HomePage() {
             <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
               Start free. Upgrade anytime. Cancel anytime. Cancellation guides are included for everyone.
             </p>
+            <BillingCycleToggle value={billingCycle} onChange={setBillingCycle} className="mt-8" />
           </div>
 
           <div className="home-pricing-grid grid md:grid-cols-3 gap-8 max-w-6xl mx-auto mb-16">
@@ -643,7 +645,7 @@ export default function HomePage() {
                 <CardTitle className="text-3xl font-bold">Free</CardTitle>
                 <div className="mt-6">
                   <span className="text-5xl font-bold text-foreground">€0</span>
-                  <span className="text-muted-foreground ml-2">/month</span>
+                  <span className="text-muted-foreground ml-2">/forever</span>
                 </div>
                 <CardDescription className="mt-4 text-base">
                   Full power to optimize, up to 5 subscriptions
@@ -710,8 +712,10 @@ export default function HomePage() {
               <CardHeader className="text-center pb-6 pt-8">
                 <CardTitle className="text-3xl font-bold">Premium</CardTitle>
                 <div className="mt-6">
-                  <span className="text-5xl font-bold bg-gradient-to-r from-primary to-blue-500 bg-clip-text text-transparent">€7.99</span>
-                  <span className="text-muted-foreground ml-2">/month</span>
+                  <span className="text-5xl font-bold bg-gradient-to-r from-primary to-blue-500 bg-clip-text text-transparent">
+                    {billingCycle === "yearly" ? "€79.99" : "€9.99"}
+                  </span>
+                  <span className="text-muted-foreground ml-2">{billingCycle === "yearly" ? "/year" : "/month"}</span>
                 </div>
                 <CardDescription className="mt-4 text-base font-medium">
                   Unlimited subscriptions + optimization workflows
@@ -773,8 +777,10 @@ export default function HomePage() {
               <CardHeader className="text-center pb-6 pt-8">
                 <CardTitle className="text-3xl font-bold">Family</CardTitle>
                 <div className="mt-6">
-                  <span className="text-5xl font-bold bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-transparent">€14.99</span>
-                  <span className="text-muted-foreground ml-2">/month</span>
+                  <span className="text-5xl font-bold bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-transparent">
+                    {billingCycle === "yearly" ? "€149.99" : "€14.99"}
+                  </span>
+                  <span className="text-muted-foreground ml-2">{billingCycle === "yearly" ? "/year" : "/month"}</span>
                 </div>
                 <CardDescription className="mt-4 text-base font-medium">
                   Share subscriptions and automate with family
@@ -980,7 +986,7 @@ export default function HomePage() {
                 </button>
                 {expandedFAQ === 'discount' && (
                   <div className="px-6 pb-6 pt-0 text-muted-foreground leading-relaxed border-t border-border/50">
-                    Premium is billed monthly at €7.99. Annual billing is not currently available.
+                    Premium is €9.99 per month or €79.99 per year. Family is €14.99 per month or €149.99 per year.
                   </div>
                 )}
               </Card>

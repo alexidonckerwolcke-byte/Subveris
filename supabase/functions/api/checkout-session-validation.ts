@@ -100,9 +100,9 @@ export function validateCheckoutSession(
   }
 
   const priceId = subscription.items?.data?.[0]?.price?.id;
-  const tier = priceId === input.planPriceIds.premium
+  const tier = [input.planPriceIds.premium, input.planPriceIds.premiumYearly].includes(priceId)
     ? "premium"
-    : priceId === input.planPriceIds.family
+    : [input.planPriceIds.family, input.planPriceIds.familyYearly].includes(priceId)
       ? "family"
       : null;
   if (typeof priceId !== "string" || !tier) {

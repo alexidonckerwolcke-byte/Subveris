@@ -11,10 +11,12 @@ export function getStripeWebhookPlanPrices(
   return {
     premium: [
       getEnv("STRIPE_PREMIUM_PRICE_ID") ?? "",
+      getEnv("STRIPE_PREMIUM_YEARLY_PRICE_ID") ?? "",
       getEnv("STRIPE_TEST_PREMIUM_PRICE_ID") ?? "",
     ].filter(Boolean),
     family: [
       getEnv("STRIPE_FAMILY_PRICE_ID") ?? "",
+      getEnv("STRIPE_FAMILY_YEARLY_PRICE_ID") ?? "",
       getEnv("STRIPE_TEST_FAMILY_PRICE_ID") ?? "",
     ].filter(Boolean),
   };

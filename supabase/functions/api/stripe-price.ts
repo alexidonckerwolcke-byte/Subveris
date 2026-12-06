@@ -1,12 +1,16 @@
 export interface StripePlanPriceIds {
   premium: string;
   family: string;
+  premiumYearly: string;
+  familyYearly: string;
 }
 
 export function getStripePlanPriceIds(getEnv: (name: string) => string | undefined): StripePlanPriceIds {
   return {
     premium: getEnv("STRIPE_PREMIUM_PRICE_ID") || getEnv("VITE_STRIPE_PREMIUM_PRICE_ID") || "",
     family: getEnv("STRIPE_FAMILY_PRICE_ID") || getEnv("VITE_STRIPE_FAMILY_PRICE_ID") || "",
+    premiumYearly: getEnv("STRIPE_PREMIUM_YEARLY_PRICE_ID") || getEnv("VITE_STRIPE_PREMIUM_YEARLY_PRICE_ID") || "",
+    familyYearly: getEnv("STRIPE_FAMILY_YEARLY_PRICE_ID") || getEnv("VITE_STRIPE_FAMILY_YEARLY_PRICE_ID") || "",
   };
 }
 
@@ -26,9 +30,16 @@ export function resolveStripeCheckoutPrice(
       return { error: "Invalid subscription plan.", status: 400 };
     }
 
-    const priceId = configuredPriceIds[requestedPlan];
+    const requestedBillingCycle = request.billingCycle ?? "monthly";
+    if (requestedBillingCycle !== "monthly" && requestedBillingCycle !== "yearly") {
+      return { error: "Invalid billing period.", status: 400 };
+    }
+
+    const priceId = requestedBillingCycle === "yearly"
+      ? configuredPriceIds[requestedPlan === "premium" ? "premiumYearly" : "familyYearly"]
+      : configuredPriceIds[requestedPlan];
     if (!priceId) {
-      return { error: `Stripe price ID for the ${requestedPlan} plan is not configured.`, status: 500 };
+      return { error: `Stripe price ID for the ${requestedPlan} ${requestedBillingCycle} plan is not configured.`, status: 500 };
     }
     return { priceId };
   }

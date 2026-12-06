@@ -22,7 +22,8 @@
 
 ### Step 2: Create Premium Product (5 min)
 - [ ] Create product "Premium Subscription"
-- [ ] Add a recurring monthly price of €7.99
+- [ ] Add a recurring monthly Premium price of €9.99 and Family price of €14.99
+- [ ] Add recurring yearly prices: Premium €79.99 and Family €149.99
 - [ ] Copy Price ID (price_...)
 
 ### Step 3: Update .env File (2 min)
@@ -30,9 +31,14 @@
 # Add to .env
 STRIPE_SECRET_KEY=sk_test_YOUR_KEY
 STRIPE_PUBLISHABLE_KEY=pk_test_YOUR_KEY
+STRIPE_PREMIUM_PRICE_ID=price_YOUR_PREMIUM_MONTHLY_PRICE
+STRIPE_FAMILY_PRICE_ID=price_YOUR_FAMILY_MONTHLY_PRICE
 VITE_STRIPE_PREMIUM_PRICE_ID=price_YOUR_PRICE
+VITE_STRIPE_FAMILY_PRICE_ID=price_YOUR_FAMILY_PRICE
+STRIPE_PREMIUM_YEARLY_PRICE_ID=price_YOUR_PREMIUM_YEARLY_PRICE
+STRIPE_FAMILY_YEARLY_PRICE_ID=price_YOUR_FAMILY_YEARLY_PRICE
 ```
-Set the Premium price ID to the €7.99 monthly price in both your server and deployment environment (`STRIPE_PREMIUM_PRICE_ID` and, where used by the client, `VITE_STRIPE_PREMIUM_PRICE_ID`).
+Set the monthly IDs (`STRIPE_PREMIUM_PRICE_ID`, `STRIPE_FAMILY_PRICE_ID`) and yearly IDs (`STRIPE_PREMIUM_YEARLY_PRICE_ID`, `STRIPE_FAMILY_YEARLY_PRICE_ID`) in the server or Supabase Edge Function environment. If the client environment uses Vite price IDs, set the matching `VITE_STRIPE_*_PRICE_ID` variables too. Yearly checkout stays unavailable until both yearly Stripe Price IDs are configured.
 
 ### Step 4: Set Up Webhook (10 min)
 

@@ -5786,16 +5786,15 @@ runtimeDeno?.serve?.(async (req: Request) => {
     }
 
     if (pathname === "/stripe/config" && req.method === "GET") {
-      const { premium: premiumPriceId, family: familyPriceId } = getStripePlanPriceIds(
-        (name) => Deno?.env?.get(name),
-      );
+      const { premium: premiumPriceId, family: familyPriceId, premiumYearly, familyYearly } =
+        getStripePlanPriceIds((name) => Deno?.env?.get(name));
 
       if (!premiumPriceId || !familyPriceId) {
         console.error("Stripe price IDs are not configured in runtime environment.");
         return sendJson({ error: "Stripe price IDs are not configured." }, { status: 500 });
       }
 
-      return sendJson({ priceIds: { premium: premiumPriceId, family: familyPriceId } });
+      return sendJson({ priceIds: { premium: premiumPriceId, family: familyPriceId, premiumYearly, familyYearly } });
     }
 
     if (pathname === "/stripe/create-checkout-session" && req.method === "POST") {
@@ -5837,6 +5836,14 @@ runtimeDeno?.serve?.(async (req: Request) => {
         if (!stripePrice.active || stripePrice.type !== "recurring" || !stripePrice.currency) {
           console.error("[Stripe] Configured checkout price is not an active recurring price.");
           return sendJson({ error: "The configured plan price is not an active recurring price." }, { status: 500 });
+        }
+        const expectedInterval = body.billingCycle === "yearly" ? "year" : "month";
+        if (
+          stripePrice.recurring?.interval !== expectedInterval ||
+          Number(stripePrice.recurring?.interval_count ?? 1) !== 1
+        ) {
+          console.error("[Stripe] Configured price interval does not match the selected billing period.");
+          return sendJson({ error: "The configured Stripe price does not match the selected billing period." }, { status: 500 });
         }
 
         const { data: subData, error: subError } = await supabase
@@ -6329,19 +6336,42 @@ runtimeDeno?.serve?.(async (req: Request) => {
         return sendJson({ error: "Only family subscriptions can be downgraded to Premium." }, { status: 400 });
       }
 
+      const requestBody = await req.json();
+      const requestedBillingCycle = requestBody?.billingCycle ?? "monthly";
+      if (requestedBillingCycle !== "monthly" && requestedBillingCycle !== "yearly") {
+        return sendJson({ error: "Invalid billing period." }, { status: 400 });
+      }
+
       const stripeSecretKey = Deno?.env?.get("STRIPE_SECRET_KEY") ?? "";
       if (!stripeSecretKey) {
         return sendJson({ error: "Stripe not configured" }, { status: 500 });
       }
 
-      const premiumPriceId = Deno?.env?.get("STRIPE_PREMIUM_PRICE_ID")
-        || Deno?.env?.get("VITE_STRIPE_PREMIUM_PRICE_ID")
-        || "";
+      const configuredPriceIds = getStripePlanPriceIds((name) => Deno?.env?.get(name));
+      const premiumPriceId = requestedBillingCycle === "yearly"
+        ? configuredPriceIds.premiumYearly
+        : configuredPriceIds.premium;
       if (!premiumPriceId) {
-        return sendJson({ error: "Stripe premium price ID is not configured" }, { status: 500 });
+        return sendJson({ error: `Stripe Premium ${requestedBillingCycle} price ID is not configured` }, { status: 500 });
       }
 
       const auth = btoa(stripeSecretKey + ":");
+      const targetPriceResponse = await fetch(`https://api.stripe.com/v1/prices/${encodeURIComponent(premiumPriceId)}`, {
+        headers: { Authorization: `Basic ${auth}` },
+      });
+      const targetPrice = await targetPriceResponse.json();
+      const expectedInterval = requestedBillingCycle === "yearly" ? "year" : "month";
+      if (
+        !targetPriceResponse.ok ||
+        !targetPrice.active ||
+        targetPrice.type !== "recurring" ||
+        targetPrice.recurring?.interval !== expectedInterval ||
+        Number(targetPrice.recurring?.interval_count ?? 1) !== 1
+      ) {
+        console.error("[Stripe] Could not verify configured Premium price for scheduled plan change.");
+        return sendJson({ error: "Could not verify the configured Premium price for the selected billing period." }, { status: 500 });
+      }
+
       const subscriptionRes = await fetch(`https://api.stripe.com/v1/subscriptions/${userData.stripe_subscription_id}`, {
         method: "GET",
         headers: {
@@ -6368,8 +6398,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
       }
 
       const currentQuantity = Number(currentItem.quantity ?? 1);
-      const currentInterval = currentItem.price?.recurring?.interval ?? "month";
-      const currentIntervalCount = Number(currentItem.price?.recurring?.interval_count ?? 1);
+      const targetInterval = requestedBillingCycle === "yearly" ? "year" : "month";
       const scheduleId = subscriptionData.schedule as string | null;
       let activeScheduleId = scheduleId;
 
@@ -6406,8 +6435,8 @@ runtimeDeno?.serve?.(async (req: Request) => {
       updateScheduleParams.set("phases[0][end_date]", String(currentPeriodEnd));
       updateScheduleParams.set("phases[1][items][0][price]", premiumPriceId);
       updateScheduleParams.set("phases[1][items][0][quantity]", String(currentQuantity));
-      updateScheduleParams.set("phases[1][duration][interval]", currentInterval);
-      updateScheduleParams.set("phases[1][duration][interval_count]", String(currentIntervalCount));
+      updateScheduleParams.set("phases[1][duration][interval]", targetInterval);
+      updateScheduleParams.set("phases[1][duration][interval_count]", "1");
       updateScheduleParams.set("proration_behavior", "none");
       updateScheduleParams.set("end_behavior", "release");
 

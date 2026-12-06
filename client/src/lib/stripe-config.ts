@@ -3,6 +3,8 @@ import { apiFetch } from "./api";
 export interface StripePriceIds {
   premium: string;
   family: string;
+  premiumYearly: string;
+  familyYearly: string;
 }
 
 const MAX_CONFIG_ATTEMPTS = 3;
@@ -69,6 +71,8 @@ async function requestStripePriceIds(): Promise<StripePriceIds> {
     return {
       premium: data.priceIds.premium,
       family: data.priceIds.family,
+      premiumYearly: data.priceIds.premiumYearly ?? "",
+      familyYearly: data.priceIds.familyYearly ?? "",
     };
   }
 

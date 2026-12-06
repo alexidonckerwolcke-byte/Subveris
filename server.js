@@ -198,6 +198,8 @@ const REMOTE_API_BASE = process.env.VITE_API_URL
 const remoteApiAnonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
 const STRIPE_PREMIUM_PRICE_ID = process.env.STRIPE_PREMIUM_PRICE_ID || process.env.VITE_STRIPE_PREMIUM_PRICE_ID || '';
 const STRIPE_FAMILY_PRICE_ID = process.env.STRIPE_FAMILY_PRICE_ID || process.env.VITE_STRIPE_FAMILY_PRICE_ID || '';
+const STRIPE_PREMIUM_YEARLY_PRICE_ID = process.env.STRIPE_PREMIUM_YEARLY_PRICE_ID || process.env.VITE_STRIPE_PREMIUM_YEARLY_PRICE_ID || '';
+const STRIPE_FAMILY_YEARLY_PRICE_ID = process.env.STRIPE_FAMILY_YEARLY_PRICE_ID || process.env.VITE_STRIPE_FAMILY_YEARLY_PRICE_ID || '';
 
 console.log('[Startup] Stripe Price IDs loaded:', {
   premium: STRIPE_PREMIUM_PRICE_ID ? '✓ set' : '✗ NOT SET',
@@ -1890,7 +1892,14 @@ const server = http.createServer(async (req, res) => {
           return;
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ priceIds: { premium, family } }));
+        res.end(JSON.stringify({
+          priceIds: {
+            premium,
+            family,
+            premiumYearly: STRIPE_PREMIUM_YEARLY_PRICE_ID,
+            familyYearly: STRIPE_FAMILY_YEARLY_PRICE_ID,
+          },
+        }));
         return;
       }
 

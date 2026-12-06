@@ -36,8 +36,15 @@ Add these to your `.env` file:
 STRIPE_SECRET_KEY=sk_test_xxxxx
 STRIPE_PUBLISHABLE_KEY=pk_test_xxxxx
 STRIPE_WEBHOOK_SECRET=whsec_xxxxx
+STRIPE_PREMIUM_PRICE_ID=price_xxxxx
+STRIPE_FAMILY_PRICE_ID=price_xxxxx
 VITE_STRIPE_PREMIUM_PRICE_ID=price_xxxxx
+VITE_STRIPE_FAMILY_PRICE_ID=price_xxxxx
+STRIPE_PREMIUM_YEARLY_PRICE_ID=price_xxxxx
+STRIPE_FAMILY_YEARLY_PRICE_ID=price_xxxxx
 ```
+
+Use the matching monthly recurring prices (€9.99 Premium, €14.99 Family) and yearly recurring prices (€79.99 Premium, €149.99 Family). Configure the server-side yearly IDs in the Supabase Edge Function environment; the client toggle reads availability from `/api/stripe/config`.
 
 ## Step 4: Set Up Webhooks
 
