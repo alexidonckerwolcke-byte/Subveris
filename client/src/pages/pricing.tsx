@@ -56,7 +56,7 @@ export default function PricingPage() {
       period: "forever",
       description: "Track a few recurring services and review your spending and usage.",
       features: [
-        "Track up to 5 recurring services",
+        "Track up to 3 recurring services",
         "Cost-per-use analytics for up to 2 subscriptions",
         "Basic spending overview",
         "Monthly spending reports",
@@ -474,7 +474,7 @@ export default function PricingPage() {
     "@type": "FAQPage",
     mainEntity: [
       { "@type": "Question", name: "Can I cancel my paid Subveris plan anytime?", acceptedAnswer: { "@type": "Answer", text: "Use your account subscription settings to manage or cancel your paid plan. Cancellation controls and access through the paid period are shown in the account flow." } },
-      { "@type": "Question", name: "What is included in the Free plan?", acceptedAnswer: { "@type": "Answer", text: "The Free plan includes tracking for up to 5 recurring services, cost-per-use analytics for up to 2 subscriptions, basic spending overview, monthly reports, manual entry, cancellation guides, and email support." } },
+      { "@type": "Question", name: "What is included in the Free plan?", acceptedAnswer: { "@type": "Answer", text: "The Free plan includes tracking for up to 3 recurring services, cost-per-use analytics for up to 2 subscriptions, basic spending overview, monthly reports, manual entry, cancellation guides, and email support." } },
       { "@type": "Question", name: "How does Family sharing work?", acceptedAnswer: { "@type": "Answer", text: "Family plans include Premium features and provide household subscription sharing, cost splitting, and a family spending overview. Exact membership controls are shown in your account." } },
     ],
   };
@@ -483,12 +483,12 @@ export default function PricingPage() {
     <div className="min-h-screen bg-gradient-to-b from-background via-background to-muted/10">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(pricingSchema) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }} />
-      <div className="container max-w-6xl py-16 px-6">
+      <div className="container mx-auto w-full max-w-6xl px-4 py-16 sm:px-6">
         <div className="text-center mb-20 relative">
           <div className="absolute top-0 left-1/4 w-96 h-96 bg-primary/5 rounded-full blur-3xl -z-10" />
           <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-blue-500/5 rounded-full blur-3xl -z-10" />
           
-          <h1 className="text-4xl sm:text-5xl md:text-7xl font-bold tracking-tight mb-6 bg-gradient-to-r from-foreground to-primary bg-clip-text text-transparent">
+          <h1 className="relative z-10 mb-6 text-4xl font-bold tracking-tight text-foreground sm:text-5xl md:text-7xl">
             Subveris Pricing: Free, Premium and Family Plans
           </h1>
           <p className="text-xl text-muted-foreground max-w-3xl mx-auto leading-relaxed mb-8">
@@ -524,33 +524,6 @@ export default function PricingPage() {
             </Badge>
           )}
         </div>
-
-        <div className="mb-16 overflow-x-auto rounded-2xl border border-border">
-          <table className="w-full border-collapse bg-card text-left text-sm">
-            <thead><tr className="border-b"><th className="p-4">Plan</th><th className="p-4">{billingCycle === "yearly" ? "Yearly price" : "Monthly price"}</th><th className="p-4">Main features</th></tr></thead>
-            <tbody>
-              {displayedPlans.map((plan) => (
-                <tr key={plan.name} className="border-b last:border-b-0">
-                  <th className="p-4">{plan.name}</th>
-                  <td className="p-4 font-semibold">{plan.price}{plan.tier === "free" ? " forever" : ` / ${billingCycle === "yearly" ? "year" : "month"}`}</td>
-                  <td className="p-4">{plan.features.join("; ")}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <section className="mb-16 rounded-2xl border border-border p-6">
-          <h2 className="text-2xl font-semibold">Pricing FAQ</h2>
-          <h3 className="mt-5 text-lg font-semibold">Can I cancel my paid Subveris plan anytime?</h3>
-          <p className="mt-2 text-muted-foreground">Use your account subscription settings to manage or cancel your paid plan. Cancellation controls and access through the paid period are shown in the account flow.</p>
-          <h3 className="mt-5 text-lg font-semibold">What is included in the Free plan?</h3>
-          <p className="mt-2 text-muted-foreground">The Free plan includes tracking for up to 5 recurring services, cost-per-use analytics for up to 2 subscriptions, basic spending overview, monthly reports, manual entry, cancellation guides, and email support.</p>
-          <h3 className="mt-5 text-lg font-semibold">What are the yearly plan prices?</h3>
-          <p className="mt-2 text-muted-foreground">Premium is €79.99 per year and Family is €149.99 per year. The Free plan remains free.</p>
-          <h3 className="mt-5 text-lg font-semibold">How does Family sharing work?</h3>
-          <p className="mt-2 text-muted-foreground">Family plans include Premium features and provide household subscription sharing, cost splitting, and a family spending overview. Exact membership controls are shown in your account.</p>
-        </section>
 
         <div className="grid gap-10 max-w-7xl mx-auto mb-16 lg:grid-cols-3">
           {displayedPlans.map((plan) => (
@@ -648,6 +621,18 @@ export default function PricingPage() {
             </Card>
           ))}
         </div>
+
+        <section className="mx-auto mb-16 max-w-3xl rounded-2xl border border-border p-6">
+          <h2 className="text-2xl font-semibold">Pricing FAQ</h2>
+          <h3 className="mt-5 text-lg font-semibold">Can I cancel my paid Subveris plan anytime?</h3>
+          <p className="mt-2 text-muted-foreground">Use your account subscription settings to manage or cancel your paid plan. Cancellation controls and access through the paid period are shown in the account flow.</p>
+          <h3 className="mt-5 text-lg font-semibold">What is included in the Free plan?</h3>
+          <p className="mt-2 text-muted-foreground">The Free plan includes tracking for up to 3 recurring services, cost-per-use analytics for up to 2 subscriptions, basic spending overview, monthly reports, manual entry, cancellation guides, and email support.</p>
+          <h3 className="mt-5 text-lg font-semibold">What are the yearly plan prices?</h3>
+          <p className="mt-2 text-muted-foreground">Premium is €79.99 per year and Family is €149.99 per year. The Free plan remains free.</p>
+          <h3 className="mt-5 text-lg font-semibold">How does Family sharing work?</h3>
+          <p className="mt-2 text-muted-foreground">Family plans include Premium features and provide household subscription sharing, cost splitting, and a family spending overview. Exact membership controls are shown in your account.</p>
+        </section>
 
         <div className="max-w-2xl mx-auto text-center bg-card/50 border border-border/50 rounded-lg p-8 backdrop-blur">
           <p className="text-lg font-semibold mb-2">100% Satisfaction Guaranteed</p>

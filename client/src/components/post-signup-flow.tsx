@@ -31,7 +31,7 @@ export function PostSignupFlow({ open, onClose }: PostSignupFlowProps) {
       price: "0,00 €",
       description: 'Perfect for getting started',
       features: [
-        'Optimize up to 5 recurring services',
+        'Optimize up to 3 recurring services',
         'Basic spending overview',
         'Monthly savings reports',
       ],

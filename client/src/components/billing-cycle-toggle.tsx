@@ -27,7 +27,13 @@ export function BillingCycleToggle({
           onClick={() => onChange(billingCycle)}
           className="rounded-full px-5 capitalize"
         >
-          {billingCycle}
+          {billingCycle === "yearly" ? (
+            <>
+              Yearly <span className="ml-1 text-blue-600 dark:text-blue-400">Save 17%</span>
+            </>
+          ) : (
+            billingCycle
+          )}
         </Button>
       ))}
     </div>

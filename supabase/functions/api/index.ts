@@ -2735,6 +2735,53 @@ runtimeDeno?.serve?.(async (req: Request) => {
         return sendJson({ error: validationErrors.join('; ') }, { status: 400 });
       }
 
+      if (body.status === "active") {
+        const { data: existingSubscription, error: existingSubscriptionError } = await supabase
+          .from("subscriptions")
+          .select("id, status")
+          .eq("id", subscriptionId)
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (existingSubscriptionError) {
+          console.error("[Subscriptions] Failed to verify subscription status:", existingSubscriptionError);
+          return sendJson({ error: "Failed to verify subscription status" }, { status: 500 });
+        }
+        if (!existingSubscription) {
+          return sendJson({ error: "Subscription not found" }, { status: 404 });
+        }
+
+        const { data: userPlan, error: userPlanError } = await supabase
+          .from("user_subscriptions")
+          .select("plan_type, status")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (userPlanError) {
+          console.error("[Subscriptions] Failed to verify user plan:", userPlanError);
+          return sendJson({ error: "Failed to verify subscription plan" }, { status: 500 });
+        }
+        const planType = String(userPlan?.plan_type || "free").toLowerCase();
+        const planStatus = String(userPlan?.status || "active").toLowerCase();
+        const isPaidPlan = ["premium", "family"].includes(planType) &&
+          ["active", "trialing"].includes(planStatus);
+        if (!isPaidPlan && existingSubscription.status !== "active") {
+          const { count, error: countError } = await supabase
+            .from("subscriptions")
+            .select("id", { count: "exact", head: true })
+            .eq("user_id", userId)
+            .eq("status", "active");
+          if (countError) {
+            console.error("[Subscriptions] Failed to enforce Free plan limit:", countError);
+            return sendJson({ error: "Failed to validate subscription limit" }, { status: 500 });
+          }
+          if ((count || 0) >= 3) {
+            return sendJson(
+              { error: "Free plan is limited to 3 active subscriptions. Upgrade to add more." },
+              { status: 403 }
+            );
+          }
+        }
+      }
+
       const updates: any = {};
       if (body.nextBillingDate) {
         // Normalize incoming date to a local date-only string (YYYY-MM-DD)
@@ -2854,6 +2901,53 @@ runtimeDeno?.serve?.(async (req: Request) => {
       const allowedStatuses = new Set(["active", "unused", "to-cancel", "canceled", "deleted", "cancelling"]);
       if (typeof body.status !== "string" || !allowedStatuses.has(body.status)) {
         return sendJson({ error: "Invalid subscription status" }, { status: 400 });
+      }
+
+      if (body.status === "active") {
+        const { data: existingSubscription, error: existingSubscriptionError } = await supabase
+          .from("subscriptions")
+          .select("id, status")
+          .eq("id", subscriptionId)
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (existingSubscriptionError) {
+          console.error("[Subscriptions] Failed to verify subscription status:", existingSubscriptionError);
+          return sendJson({ error: "Failed to verify subscription status" }, { status: 500 });
+        }
+        if (!existingSubscription) {
+          return sendJson({ error: "Subscription not found or not owned by the current user" }, { status: 404 });
+        }
+
+        const { data: userPlan, error: userPlanError } = await supabase
+          .from("user_subscriptions")
+          .select("plan_type, status")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (userPlanError) {
+          console.error("[Subscriptions] Failed to verify user plan:", userPlanError);
+          return sendJson({ error: "Failed to verify subscription plan" }, { status: 500 });
+        }
+        const planType = String(userPlan?.plan_type || "free").toLowerCase();
+        const planStatus = String(userPlan?.status || "active").toLowerCase();
+        const isPaidPlan = ["premium", "family"].includes(planType) &&
+          ["active", "trialing"].includes(planStatus);
+        if (!isPaidPlan && existingSubscription.status !== "active") {
+          const { count, error: countError } = await supabase
+            .from("subscriptions")
+            .select("id", { count: "exact", head: true })
+            .eq("user_id", userId)
+            .eq("status", "active");
+          if (countError) {
+            console.error("[Subscriptions] Failed to enforce Free plan limit:", countError);
+            return sendJson({ error: "Failed to validate subscription limit" }, { status: 500 });
+          }
+          if ((count || 0) >= 3) {
+            return sendJson(
+              { error: "Free plan is limited to 3 active subscriptions. Upgrade to add more." },
+              { status: 403 }
+            );
+          }
+        }
       }
 
       console.log(`[API] PATCH /subscriptions/${subscriptionId}/status requested by user ${userId} with status=${body.status}`);
@@ -3698,7 +3792,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
         if (planType === "free") {
           const count = Number(subscriptionCount || 0);
-          if (count >= 5) {
+          if (count >= 3) {
             return sendJson(
               { error: "Subscription limit reached for Free Tier. Upgrade to Premium." },
               { status: 403 }
@@ -4206,6 +4300,38 @@ runtimeDeno?.serve?.(async (req: Request) => {
           { error: "Missing required fields: name, amount" },
           { status: 400 }
         );
+      }
+
+      const { data: userPlan, error: userPlanError } = await supabase
+        .from("user_subscriptions")
+        .select("plan_type, status")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (userPlanError) {
+        console.error("[Subscriptions] Failed to verify user plan:", userPlanError);
+        return sendJson({ error: "Failed to verify subscription plan" }, { status: 500 });
+      }
+
+      const planType = String(userPlan?.plan_type || "free").toLowerCase();
+      const planStatus = String(userPlan?.status || "active").toLowerCase();
+      const isPaidPlan = ["premium", "family"].includes(planType) &&
+        ["active", "trialing"].includes(planStatus);
+      if (!isPaidPlan) {
+        const { count, error: countError } = await supabase
+          .from("subscriptions")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", userId)
+          .eq("status", "active");
+        if (countError) {
+          console.error("[Subscriptions] Failed to enforce Free plan limit:", countError);
+          return sendJson({ error: "Failed to validate subscription limit" }, { status: 500 });
+        }
+        if ((count || 0) >= 3) {
+          return sendJson(
+            { error: "Free plan is limited to 3 active subscriptions. Upgrade to add more." },
+            { status: 403 }
+          );
+        }
       }
 
       const subscriptionId = generateId();

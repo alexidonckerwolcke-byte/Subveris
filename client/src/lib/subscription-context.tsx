@@ -33,7 +33,7 @@ const SubscriptionContext = createContext<SubscriptionContextType | undefined>(u
 
 const TIER_LIMITS = {
   free: {
-    maxSubscriptions: 5,
+    maxSubscriptions: 3,
     maxCostPerUseSubscriptions: 2,
     hasAIRecommendations: true,
     hasCostPerUse: true,

@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useAuth } from "@/lib/auth-context";
 import { useSubscription } from "@/lib/subscription-context";
 import { useFamilyDataMode } from "@/hooks/use-family-data";
@@ -31,7 +31,7 @@ import { SubscriptionCard } from "@/components/subscription-card";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { PER_PAGE } from "@/lib/constants";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Search, Filter } from "lucide-react";
+import { Lock, Plus, Search, Filter } from "lucide-react";
 import type { Subscription, SubscriptionStatus, SubscriptionCategory, BillingFrequency } from "@shared/schema";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -409,7 +409,7 @@ export default function Subscriptions() {
 
     // Check subscription limit
     const activeCount = subscriptions?.filter((s: Subscription) => s.status === "active").length || 0;
-    if (activeCount >= limits.maxSubscriptions) {
+    if (!editingSubscription && activeCount >= limits.maxSubscriptions) {
       toast({
         title: "Subscription limit reached",
         description: `You can only have ${limits.maxSubscriptions} active ${limits.maxSubscriptions === 1 ? "subscription" : "subscriptions"} on the free plan. Upgrade to Premium for unlimited subscriptions.`,
@@ -470,12 +470,24 @@ export default function Subscriptions() {
               setFirstRunAdd(false);
             }
           }}>
-            <DialogTrigger asChild>
-              <Button data-testid="button-add-subscription">
-                <Plus className="h-4 w-4 mr-2" />
-                Add Subscription
-              </Button>
-            </DialogTrigger>
+            {tier === "free" && activeSubscriptionCount >= limits.maxSubscriptions ? (
+              <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2">
+                <Lock className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                <span className="text-sm text-muted-foreground">
+                  Free plan limit reached ({limits.maxSubscriptions})
+                </span>
+                <Link href="/pricing">
+                  <Button size="sm" variant="outline">Upgrade</Button>
+                </Link>
+              </div>
+            ) : (
+              <DialogTrigger asChild>
+                <Button data-testid="button-add-subscription">
+                  <Plus className="h-4 w-4 mr-2" />
+                  Add Subscription
+                </Button>
+              </DialogTrigger>
+            )}
             <DialogContent aria-describedby="add-subscription-desc">
               <DialogHeader>
                 <DialogTitle>{editingSubscription ? "Edit Subscription" : "Add New Subscription"}</DialogTitle>

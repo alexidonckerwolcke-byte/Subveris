@@ -182,7 +182,7 @@ export default function HomePage() {
     },
     {
       question: "Is there a free subscription tracking app?",
-      answer: "Yes. Subveris has a free plan with manual subscription entry, a basic spending overview, monthly spending reports, free cancellation guides, and support for up to five recurring services. Cost-per-use analytics on the free plan is available for up to two subscriptions; unlimited tracking and additional optimization features are part of paid plans.",
+      answer: "Yes. Subveris has a free plan with manual subscription entry, a basic spending overview, monthly spending reports, free cancellation guides, and support for up to three recurring services. Cost-per-use analytics on the free plan is available for up to two subscriptions; unlimited tracking and additional optimization features are part of paid plans.",
     },
     {
       question: "How are the recommendations made?",
@@ -648,14 +648,14 @@ export default function HomePage() {
                   <span className="text-muted-foreground ml-2">/forever</span>
                 </div>
                 <CardDescription className="mt-4 text-base">
-                  Full power to optimize, up to 5 subscriptions
+                  Full power to optimize, up to 3 subscriptions
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex-1 pb-6">
                 <ul className="space-y-4">
                   <li className="flex items-start gap-3">
                     <Check className="h-5 w-5 text-primary mr-2 flex-shrink-0 mt-0.5" />
-                    <span className="text-sm font-medium">Manage up to 5 subscriptions</span>
+                    <span className="text-sm font-medium">Manage up to 3 subscriptions</span>
                   </li>
                   <li className="flex items-start gap-3">
                     <Check className="h-5 w-5 text-primary mr-2 flex-shrink-0 mt-0.5" />
