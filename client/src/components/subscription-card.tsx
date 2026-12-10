@@ -21,7 +21,10 @@ import {
   Clock,
   Mail,
   CheckCircle2,
+  History,
 } from "lucide-react";
+import { SubscriptionHistoryDialog } from "@/components/intelligence/subscription-history-dialog";
+import { matchCatalogService } from "@shared/intelligence/catalog";
 import { UsageLoggerModal } from "@/components/usage-logger-modal";
 import { ScheduleCancellationReminderModal } from "@/components/schedule-cancellation-modal";
 import { queryClient, apiRequest } from "@/lib/queryClient";
@@ -110,11 +113,15 @@ export function SubscriptionCard({
 
   const isDeletedSubscription = isSubscriptionDeleted(subscription);
   const effectiveStatus = isDeletedSubscription ? 'deleted' : subscription.status;
-  const cancellationGuideSlug = cancellationGuideSlugs[subscription.name];
+  // Recognise the service (e.g. "Spotify Family" → Spotify) for its guide and direct cancel link.
+  const catalogService = matchCatalogService(subscription.name, subscription.websiteDomain || (subscription as any).website_domain || null);
+  const cancellationGuideSlug = cancellationGuideSlugs[subscription.name] || catalogService?.guidePath?.replace(/^\//, "");
   const providerWebsiteUrl = subscription.websiteUrl || (subscription as any).website_url;
+  const providerCancelUrl = catalogService?.cancellationUrl || null;
   const guideUrl = cancellationGuideSlug
     ? `/${cancellationGuideSlug}`
     : `/cancel-custom?name=${encodeURIComponent(subscription.name)}${providerWebsiteUrl ? `&url=${encodeURIComponent(providerWebsiteUrl)}` : ""}`;
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const handleUsageUpdated = () => {
     invalidateAfterUsage(Boolean(showFamilyData), familyGroupId);
@@ -287,6 +294,24 @@ export function SubscriptionCard({
                   View Cancellation Guide
                 </DropdownMenuItem>
               )}
+              {providerCancelUrl && !isDeletedSubscription && canManageSubscription && (
+                <DropdownMenuItem
+                  onClick={() => window.open(providerCancelUrl, "_blank", "noopener,noreferrer")}
+                  data-testid={`action-provider-cancel-${subscription.id}`}
+                >
+                  <ExternalLink className="mr-2 h-4 w-4" />
+                  Cancel on {catalogService?.name}&apos;s site
+                </DropdownMenuItem>
+              )}
+              {isOwnedByCurrentUser && (
+                <DropdownMenuItem
+                  onClick={() => setHistoryOpen(true)}
+                  data-testid={`action-history-${subscription.id}`}
+                >
+                  <History className="mr-2 h-4 w-4" />
+                  Price & status history
+                </DropdownMenuItem>
+              )}
               {canManageSubscription ? (
                 <>
                   {!isDeletedSubscription && (
@@ -436,11 +461,11 @@ export function SubscriptionCard({
         <div className="mt-4 pt-4 border-t border-border">
           <div className="flex items-center justify-between text-sm">
             <div className="flex items-center gap-2">
-              <span className="text-muted-foreground">Usage:</span>
-              <span className="font-medium">{monthlyUsageCount}x this month</span>
+              <span className="text-muted-foreground">Active days:</span>
+              <span className="font-medium">{monthlyUsageCount} this month</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-muted-foreground">Cost/use:</span>
+              <span className="text-muted-foreground">Cost/active day:</span>
               <span className={`font-medium ${
                 valueRating === "excellent" || valueRating === "good" 
                   ? "text-chart-2" 
@@ -461,6 +486,9 @@ export function SubscriptionCard({
         </div>
       </CardContent>
     </Card>
+    {historyOpen ? (
+      <SubscriptionHistoryDialog subscriptionId={subscription.id} name={subscription.name} open={historyOpen} onOpenChange={setHistoryOpen} />
+    ) : null}
     <UsageLoggerModal
       subscription={subscription}
       isOpen={usageModalOpen}

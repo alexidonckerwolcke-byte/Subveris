@@ -8,6 +8,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { AccountSettingsModals } from "@/components/account-settings-modals";
 import { SubscriptionManager } from "@/components/subscription-manager";
 import { NotificationPreferences } from "@/components/notification-preferences";
+import { SmartAlertsSettings } from "@/components/intelligence/smart-alerts-settings";
 import {
   Settings as SettingsIcon,
   Bell,
@@ -509,6 +510,8 @@ export default function Settings() {
             <NotificationPreferences />
           </CardContent>
         </Card>
+
+        <SmartAlertsSettings />
 
         <Card>
           <CardHeader>

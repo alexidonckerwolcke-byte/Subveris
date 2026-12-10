@@ -1,6 +1,20 @@
 import { formatMoney, fromUSD, round2, toUSD } from "./money.ts";
 import type { PortfolioIntelligence, SubscriptionIntelligence } from "./portfolio.ts";
 
+/** "A", "A and B", "A, B and C". */
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** "2026-12-13" -> "Dec 13" (date-only keys are read as calendar dates, not shifted by time zone). */
+function readableDate(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return value;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(date);
+}
+
 /**
  * Subscription assistant. Every answer is computed from the user's own data
  * (usage, prices, savings engine) so it is specific, explainable and free.
@@ -139,7 +153,7 @@ export function answerQuestion(
       return {
         ...base,
         answer: unused.length > 0
-          ? `You didn't use ${unused.map((item) => item.subscription.name).join(", ")} at all in the last 30 days. Together they cost ${usd(unused.reduce((sum, item) => sum + item.subscription.monthlyCostUSD, 0))} a month.`
+          ? `You didn't use ${joinNames(unused.map((item) => item.subscription.name))} at all in the last 30 days. ${unused.length === 1 ? "It costs" : "Together they cost"} ${usd(unused.reduce((sum, item) => sum + item.subscription.monthlyCostUSD, 0))} a month.`
           : `Your least-used subscription is ${least[0].subscription.name}, with ${least[0].usage.activeDays30} active days in the last 30 days.`,
         table: {
           columns: ["Subscription", "Active days (30d)", "Last used", "Monthly cost"],
@@ -214,7 +228,7 @@ export function answerQuestion(
       }, 0);
       return {
         ...base,
-        answer: `${increased.length} subscription${increased.length === 1 ? " has" : "s have"} increased in price: ${increased.map((item) => item.subscription.name).join(", ")}. Together that adds about ${usd(yearly)} a year.`,
+        answer: `${increased.length} subscription${increased.length === 1 ? " has" : "s have"} increased in price: ${joinNames(increased.map((item) => item.subscription.name))}. ${increased.length === 1 ? "That adds" : "Together that adds"} about ${usd(yearly)} a year.`,
         table: {
           columns: ["Subscription", "Old price", "New price", "Change", "Date"],
           rows: increased.map((item) => {
@@ -268,7 +282,7 @@ export function answerQuestion(
       }
       return {
         ...base,
-        answer: `I'd reconsider ${flagged.map((entry) => entry.item.subscription.name).slice(0, 3).join(", ")}${flagged.length > 3 ? ` and ${flagged.length - 3} more` : ""}. ${flagged[0].opportunity?.reason ?? flagged[0].item.score.summary}`,
+        answer: `I'd reconsider ${flagged.length > 3 ? `${flagged.slice(0, 3).map((entry) => entry.item.subscription.name).join(", ")} and ${flagged.length - 3} more` : joinNames(flagged.map((entry) => entry.item.subscription.name))}. ${flagged[0].opportunity?.reason ?? flagged[0].item.score.summary}`,
         table: {
           columns: ["Subscription", "Why", "Usage (30d)", "Monthly cost"],
           rows: flagged.map(({ item, reasons }) => [item.subscription.name, reasons.join(" · "), usageText(item), own(item, item.subscription.monthlyCost)]),
@@ -293,7 +307,7 @@ export function answerQuestion(
       const net = changes.netMonthlyChangeUSD;
       return {
         ...base,
-        answer: `In the last ${changes.windowDays} days your monthly subscription cost ${net > 0 ? `went up by ${usd(net)}` : net < 0 ? `went down by ${usd(Math.abs(net))}` : "stayed the same"}. ${changes.added.length ? `${changes.added.length} new subscription${changes.added.length === 1 ? "" : "s"}. ` : ""}${changes.priceChanges.filter((item) => item.deltaMonthlyUSD > 0).length ? `${changes.priceChanges.filter((item) => item.deltaMonthlyUSD > 0).length} price increase(s).` : ""}`.trim(),
+        answer: `In the last ${changes.windowDays} days your monthly subscription cost ${net > 0 ? `went up by ${usd(net)}` : net < 0 ? `went down by ${usd(Math.abs(net))}` : "stayed the same"}. ${changes.added.length ? `${changes.added.length} new subscription${changes.added.length === 1 ? "" : "s"}. ` : ""}${changes.priceChanges.filter((item) => item.deltaMonthlyUSD > 0).length ? `${changes.priceChanges.filter((item) => item.deltaMonthlyUSD > 0).length} price increase${changes.priceChanges.filter((item) => item.deltaMonthlyUSD > 0).length === 1 ? "" : "s"}.` : ""}`.trim(),
         highlights: [{ label: "Net monthly change", value: `${net >= 0 ? "+" : "−"}${usd(Math.abs(net))}` }],
         table: { columns: ["Change", "Subscription", "Impact", "Date"], rows },
         followUps: ["Which subscriptions have increased in price?"],
@@ -330,7 +344,7 @@ export function answerQuestion(
       const totalUSD = renewals.reduce((sum, renewal) => sum + toUSD(renewal.amount, renewal.currency), 0);
       return {
         ...base,
-        answer: `${renewals.length} subscription${renewals.length === 1 ? " renews" : "s renew"} in the next 30 days, about ${usd(totalUSD)} in total. First up: ${renewals[0].name} on ${renewals[0].date}.`,
+        answer: `${renewals.length} subscription${renewals.length === 1 ? " renews" : "s renew"} in the next 30 days, about ${usd(totalUSD)} in total. First up: ${renewals[0].name} on ${readableDate(renewals[0].date)}.`,
         table: {
           columns: ["Subscription", "Date", "In", "Amount"],
           rows: renewals.map((renewal) => [renewal.name, renewal.date, renewal.daysUntil === 0 ? "today" : `${renewal.daysUntil} d`, formatMoney(renewal.amount, renewal.currency)]),

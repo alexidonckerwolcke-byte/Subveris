@@ -192,7 +192,7 @@ export const SERVICE_CATALOG: CatalogService[] = [
   },
   {
     id: "chatgpt", name: "ChatGPT Plus", category: "productivity", domains: ["chatgpt.com", "chat.openai.com"], keywords: ["chatgpt", "openai"],
-    overlapGroup: "ai-assistant", webTrackable: true, cancellationUrl: "https://chatgpt.com/#settings/Subscription", checkedAt: "2025-06",
+    overlapGroup: "ai-assistant", webTrackable: true, cancellationUrl: "https://chatgpt.com/#settings/Subscription", guidePath: "/cancel-chatgpt-plus", checkedAt: "2025-06",
     plans: [{ id: "chatgpt-plus", name: "Plus", kind: "individual", seats: 1, prices: [m(20)] }],
   },
   {
@@ -229,7 +229,7 @@ export const SERVICE_CATALOG: CatalogService[] = [
     id: "duolingo", name: "Duolingo Super", category: "education", domains: ["duolingo.com"], keywords: ["duolingo"],
     webTrackable: false, guidePath: "/cancel-duolingo", checkedAt: "2025-06",
     plans: [
-      { id: "duo-super", name: "Super", kind: "individual", seats: 1, prices: [m(12.99), y(59.99)] },
+      { id: "duo-super", name: "Super", kind: "individual", seats: 1, prices: [m(12.99), y(84.99)] },
       { id: "duo-family", name: "Super Family", kind: "family", seats: 6, prices: [y(119.99)] },
     ],
   },

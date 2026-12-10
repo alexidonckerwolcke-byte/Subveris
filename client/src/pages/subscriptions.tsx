@@ -34,6 +34,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Lock, Plus, Search, Filter } from "lucide-react";
 import type { Subscription, SubscriptionStatus, SubscriptionCategory, BillingFrequency } from "@shared/schema";
 import { useForm } from "react-hook-form";
+import { SubscriptionNameAssist } from "@/components/intelligence/subscription-name-assist";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
@@ -530,6 +531,17 @@ export default function Subscriptions() {
                         </FormControl>
                         {firstRunAdd && <p className="text-xs text-muted-foreground">Enter the provider or plan name you will recognize in your list.</p>}
                         <FormMessage />
+                        <SubscriptionNameAssist
+                          name={field.value || ""}
+                          category={form.watch("category") || ""}
+                          websiteDomain={form.watch("websiteDomain") || ""}
+                          existing={subscriptions as any[]}
+                          editingId={editingSubscription?.id ?? null}
+                          onApply={(values) => {
+                            if (values.category) form.setValue("category", values.category as any, { shouldDirty: true, shouldValidate: true });
+                            if (values.websiteDomain) form.setValue("websiteDomain", values.websiteDomain, { shouldDirty: true });
+                          }}
+                        />
                       </FormItem>
                     )}
                   />

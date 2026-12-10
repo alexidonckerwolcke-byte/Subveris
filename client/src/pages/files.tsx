@@ -50,13 +50,15 @@ export default function Files() {
   return (
     <div className="container mx-auto max-w-5xl space-y-6 p-6">
       <div>
-        <h1 className="text-3xl font-bold">Autopilot</h1>
+        <h1 className="text-3xl font-bold">Browser extension</h1>
         <p className="mt-2 text-muted-foreground">
-          Install the Subveris browser extension from your browser&apos;s official add-ons store.
+          Install the Subveris browser extension from your browser&apos;s official add-ons store. It measures how often you
+          really use your subscriptions — only real, active use on sites of subscriptions you track, never a tab left open
+          in the background — and finds subscriptions in your email.
         </p>
       </div>
 
-      <PremiumGate feature="Autopilot" showBlurred={false}>
+      <PremiumGate feature="The browser extension" showBlurred={false}>
         <Alert>
           <ShieldCheck className="h-4 w-4" />
           <AlertDescription>

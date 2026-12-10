@@ -12,10 +12,8 @@ import type { Subscription } from "@shared/schema";
 import {
   LayoutDashboard,
   CreditCard,
-  TrendingUp,
   Lightbulb,
   Settings,
-  Wallet,
   PiggyBank,
   Search,
   HelpCircle,
@@ -23,7 +21,12 @@ import {
   Zap,
   Calendar,
   Users,
+  Puzzle,
+  Target,
+  HeartHandshake,
+  type LucideIcon,
 } from "lucide-react";
+import { FEATURES, type FeatureId } from "@/lib/features";
 import {
   Sidebar,
   SidebarContent,
@@ -37,46 +40,54 @@ import {
   SidebarFooter,
 } from "@/components/ui/sidebar";
 
-const mainNavItems = [
+type NavItem = {
+  title: string;
+  url: string;
+  icon: LucideIcon;
+  /** Feature identity colour, so the same feature looks the same everywhere. */
+  featureId?: FeatureId;
+  hint?: string;
+  newTab?: boolean;
+};
+
+const navGroups: Array<{ label: string; items: NavItem[] }> = [
   {
-    title: "Dashboard",
-    url: "/",
-    icon: LayoutDashboard,
+    label: "Overview",
+    items: [{ title: "Dashboard", url: "/", icon: LayoutDashboard }],
   },
   {
-    title: "Subscriptions",
-    url: "/subscriptions",
-    icon: CreditCard,
+    label: "Intelligence",
+    items: [
+      { title: FEATURES.usage.name, url: FEATURES.usage.url, icon: FEATURES.usage.icon, featureId: "usage", hint: FEATURES.usage.question },
+      { title: FEATURES.savings.name, url: FEATURES.savings.url, icon: FEATURES.savings.icon, featureId: "savings", hint: FEATURES.savings.question },
+      { title: FEATURES.scores.name, url: FEATURES.scores.url, icon: FEATURES.scores.icon, featureId: "scores", hint: FEATURES.scores.question },
+      { title: FEATURES.prices.name, url: FEATURES.prices.url, icon: FEATURES.prices.icon, featureId: "prices", hint: FEATURES.prices.question },
+      { title: FEATURES.assistant.name, url: FEATURES.assistant.url, icon: FEATURES.assistant.icon, featureId: "assistant", hint: FEATURES.assistant.question },
+    ],
   },
   {
-    title: "Detected",
-    url: "/detected-subscriptions",
-    icon: Search,
+    label: "Manage",
+    items: [
+      { title: "Subscriptions", url: "/subscriptions", icon: CreditCard, hint: "Add, edit and cancel subscriptions" },
+      { title: "Detected", url: "/detected-subscriptions", icon: Search, hint: "Subscriptions found in your email and browser" },
+      { title: "Calendar", url: "/calendar", icon: Calendar, hint: "When each subscription renews" },
+      { title: "Browser extension", url: "/files", icon: Puzzle, hint: "Measures usage automatically" },
+    ],
   },
   {
-    title: "Insights",
-    url: "/insights",
-    icon: Lightbulb,
+    label: "Reports",
+    items: [
+      { title: "Spending insights", url: "/insights", icon: Lightbulb, hint: "Where your money goes" },
+      { title: "AI Optimization", url: "/cost-optimizer", icon: Zap, hint: "AI-written review of your subscriptions" },
+      { title: "Savings goals", url: "/savings", icon: Target, hint: "Your savings target and progress" },
+    ],
   },
   {
-    title: "AI Optimization",
-    url: "/cost-optimizer",
-    icon: Zap,
-  },
-  {
-    title: "Savings",
-    url: "/savings",
-    icon: PiggyBank,
-  },
-  {
-    title: "Calendar",
-    url: "/calendar",
-    icon: Calendar,
-  },
-  {
-    title: "Family Sharing",
-    url: "/family-sharing",
-    icon: Users,
+    label: "Household",
+    items: [
+      { title: "Family Sharing", url: "/family-sharing", icon: Users, hint: "Members and shared subscriptions" },
+      { title: FEATURES.family.name, url: FEATURES.family.url, icon: HeartHandshake, featureId: "family", hint: FEATURES.family.question },
+    ],
   },
 ];
 
@@ -85,12 +96,7 @@ interface SubscriptionsPage {
   total: number;
 }
 
-const settingsItems = [
-  {
-    title: "Autopilot",
-    url: "/files",
-    icon: FileText,
-  },
+const settingsItems: NavItem[] = [
   {
     title: "Docs",
     url: "/docs",
@@ -283,30 +289,42 @@ export function AppSidebar({ disabled = false }: { disabled?: boolean }) {
         </Link>
       </SidebarHeader>
       <SidebarContent>
+        {navGroups.map((group) => (
+          <SidebarGroup key={group.label} className="py-1">
+            <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {group.items.map((item) => {
+                  const tone = item.featureId ? FEATURES[item.featureId].tone : null;
+                  return (
+                    <SidebarMenuItem key={item.url}>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={location === item.url}
+                        data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, "-")}`}
+                        disabled={disabled}
+                        tooltip={item.hint}
+                      >
+                        <Link href={disabled ? "#" : item.url} className={disabled ? "pointer-events-none opacity-50" : ""} title={item.hint}>
+                          {tone ? (
+                            <span className={`flex h-5 w-5 items-center justify-center rounded-md ${tone.iconBg}`}>
+                              <item.icon className="h-3 w-3" />
+                            </span>
+                          ) : (
+                            <item.icon className="h-4 w-4" />
+                          )}
+                          <span>{item.title}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ))}
         <SidebarGroup>
-          <SidebarGroupLabel>Main</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {mainNavItems.map((item) => (
-                <SidebarMenuItem key={item.title}>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={location === item.url}
-                    data-testid={`nav-${item.title.toLowerCase()}`}
-                    disabled={disabled}
-                  >
-                    <Link href={disabled ? "#" : item.url} className={disabled ? 'pointer-events-none opacity-50' : ''}>
-                      <item.icon className="h-4 w-4" />
-                      <span>{item.title}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-        <SidebarGroup>
-          <SidebarGroupLabel>Settings</SidebarGroupLabel>
+          <SidebarGroupLabel>Account</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               {settingsItems.map((item) => (

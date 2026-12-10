@@ -181,6 +181,21 @@ export const queryClient = new QueryClient({
   },
 });
 
+// Keep subscription intelligence (usage, savings, scores, prices) in step with
+// any change to subscriptions or usage, wherever in the app it happens.
+const INTELLIGENCE_SOURCE_KEYS = new Set(["/api/subscriptions", "/api/metrics", "/api/family-groups"]);
+let intelligenceRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+queryClient.getQueryCache().subscribe((event) => {
+  if (event.type !== "updated" || event.action.type !== "invalidate") return;
+  const root = event.query.queryKey[0];
+  if (typeof root !== "string" || !INTELLIGENCE_SOURCE_KEYS.has(root) || intelligenceRefreshTimer) return;
+  intelligenceRefreshTimer = setTimeout(() => {
+    intelligenceRefreshTimer = null;
+    void queryClient.invalidateQueries({ queryKey: ["/api/intelligence/overview"] });
+    void queryClient.invalidateQueries({ queryKey: ["/api/intelligence/family"] });
+  }, 250);
+});
+
 const QUERY_CACHE_PREFIX = "subveris.query-cache.v1:";
 let activeQueryCacheUserId: string | null = null;
 let restoringQueryCache = false;

@@ -131,11 +131,21 @@ export function buildCoverage(
   const extensionStale = !tracking.extensionLastSeen || daysBetweenKeys(tracking.extensionLastSeen, todayKey) > STALE_EXTENSION_DAYS;
 
   if (!webTrackable) {
-    if (hasManual || hasExtensionRows) {
+    if (hasManual) {
       return {
         status: "manual",
         label: "Self-reported",
         message: `${service?.name ?? sub.name} is mostly used outside the browser, so Subveris relies on the uses you log yourself${hasExtensionRows ? " plus any web activity it saw" : ""}.`,
+        daysObserved,
+      };
+    }
+    if (hasExtensionRows) {
+      // Web use was seen, but the app (where most use happens) is invisible:
+      // the numbers are a minimum, never proof that it is not used.
+      return {
+        status: "partial",
+        label: "Web use only",
+        message: `Only use on the ${service?.name ?? sub.name} website was measured; use in its apps is not visible, so real use may be higher. Log app uses to complete the picture.`,
         daysObserved,
       };
     }
@@ -269,7 +279,8 @@ export function summarizeUsage(
 
   let monthOverMonthPct: number | null = null;
   const previous = monthly[monthly.length - 2];
-  if (current && previous && previous.activeDays > 0 && current.elapsedRatio >= 0.25) {
+  // Small bases (e.g. 2 -> 4 days) give meaningless percentages, so require a few days of use.
+  if (current && previous && previous.activeDays >= 4 && current.elapsedRatio >= 0.25) {
     const projected = current.activeDays / current.elapsedRatio;
     monthOverMonthPct = Math.round(((projected - previous.activeDays) / previous.activeDays) * 100);
   }

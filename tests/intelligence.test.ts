@@ -110,6 +110,17 @@ describe("usage intelligence", () => {
     expect(summary.coverage.status).toBe("not-measurable");
   });
 
+  it("treats web-only activity of an app-first service as a minimum, not as proof of non-use", () => {
+    const adobe = toIntelSubscription(sub({ id: "adobe", name: "Adobe Creative Cloud", amount: 59.99, website_domain: "adobe.com", category: "software" }));
+    const summary = summarizeUsage(adobe, rows("adobe", [3], 10), trackingSince(90), NOW);
+    expect(summary.coverage.status).toBe("partial");
+    expect(summary.coverage.label).toBe("Web use only");
+    expect(summary.activeDays30).toBe(1);
+    // Once the user logs app use, it is self-reported evidence.
+    const logged = summarizeUsage(adobe, [...rows("adobe", [3], 10), { ...rows("adobe", [1], 0)[0], manualSessions: 1 }], trackingSince(90), NOW);
+    expect(logged.coverage.status).toBe("manual");
+  });
+
   it("detects a stale extension", () => {
     const summary = summarizeUsage(toIntelSubscription(sub()), [], { extensionFirstSeen: "2026-09-01", extensionLastSeen: "2026-11-20" }, NOW);
     expect(summary.coverage.status).toBe("partial");
@@ -379,5 +390,29 @@ describe("family intelligence", () => {
     const netflix = family.subscriptions.find((item) => item.id === "d");
     expect(netflix?.sharedWith).toEqual(["Sam"]);
     expect(netflix?.usage.find((entry) => entry.label === "Sam")?.activeDays30).toBe(2);
+  });
+
+  it("without a family plan, counts only the cheaper duplicate as a saving", () => {
+    const family = buildFamilyIntelligence({
+      members: [
+        { userId: "owner", label: "Alex", role: "owner" },
+        { userId: "kid", label: "Sam", role: "member" },
+      ],
+      subscriptions: [
+        sub({ id: "n1", user_id: "owner", name: "Netflix Standard", website_domain: "netflix.com", amount: 17.99 }),
+        sub({ id: "n2", user_id: "kid", name: "Netflix Basic", website_domain: "netflix.com", amount: 11.99 }),
+      ],
+      shared: [],
+      usageRows: [],
+      privacy: new Map(),
+      viewerUserId: "owner",
+      now: NOW,
+    });
+
+    const netflix = family.duplicates.find((item) => item.serviceName === "Netflix");
+    expect(netflix?.familyPlan).toBeNull();
+    // Keep the bigger plan, drop the cheaper one.
+    expect(netflix?.monthlySavingsUSD).toBeCloseTo(11.99, 2);
+    expect(family.familyPlanSuggestions).toHaveLength(0);
   });
 });

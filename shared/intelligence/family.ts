@@ -176,8 +176,10 @@ export function buildFamilyIntelligence(input: {
       }
     } else {
       // Without a family plan, the household could at least share one account where allowed.
-      const cheapest = Math.min(...group.map((sub) => toUSD(subscriptionMonthlyCost(sub), sub.currency)));
-      monthlySavingsUSD = round2(combinedMonthlyUSD - cheapest);
+      // Conservative: keep the most expensive (most complete) plan and drop the others,
+      // so nobody loses screens or features they pay for today.
+      const mostExpensive = Math.max(...group.map((sub) => toUSD(subscriptionMonthlyCost(sub), sub.currency)));
+      monthlySavingsUSD = round2(combinedMonthlyUSD - mostExpensive);
       recommendation = `${names.join(" and ")} each pay for ${service?.name ?? group[0].name}. Check whether the provider allows sharing one account or offers a household plan.`;
     }
 

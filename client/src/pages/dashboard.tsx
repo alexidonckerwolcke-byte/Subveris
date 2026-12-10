@@ -1,18 +1,22 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useLocation } from "wouter";
-import { BarChart3, Calendar, Clock, DollarSign, Radio, Search, TrendingDown } from "lucide-react";
+import { Link } from "wouter";
+import { ArrowRight, BarChart3, Bell, CalendarClock, Plus, Radio, TrendingDown } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest } from "@/lib/queryClient";
 import { useCurrency, type Currency } from "@/lib/currency-context";
 import { useAuth } from "@/lib/auth-context";
 import { shouldUseFamilyAwareSpending, useFamilyDataMode } from "@/hooks/use-family-data";
 import { getVisibleFamilySubscriptions } from "@/lib/family-data";
-import { calculatePotentialSavings } from "@/lib/health-score";
 import { getCurrentMonthFamilySpend } from "@/lib/family-metrics";
-import { isPendingDetectedSubscription } from "@/lib/recommendations";
-import { calculateMonthlySpendingSeries, normalizeMonthlySpendingSeries } from "@/lib/utils";
+import { normalizeMonthlySpendingSeries } from "@/lib/utils";
+import { FEATURES, type FeatureId } from "@/lib/features";
+import { findSubscription, formatDateLabel, useIntelligence } from "@/lib/intelligence";
+import { FeatureIcon, FeatureLink, ScoreRing, TrackingBanner, TrendBadge } from "@/components/intelligence/feature-ui";
+import { OpportunityCard } from "@/components/intelligence/opportunity-card";
+import { UsageHistoryChart } from "@/components/intelligence/usage-history-chart";
 import type { Subscription, MonthlySpending, SpendingByCategory } from "@shared/schema";
 
 const LazySpendingChart = lazy(() =>
@@ -73,56 +77,10 @@ function DeferredSpendingChart({
   );
 }
 
-function parseBillingDate(date?: string | Date | null) {
-  if (!date) return null;
-  const parsed = date instanceof Date ? date : new Date(String(date));
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-}
-
-function formatShortDate(date?: string | Date | null) {
-  const parsed = parseBillingDate(date);
-  if (!parsed) return "Unknown";
-  return parsed.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-  });
-}
-
-function getUpcomingRenewals(subscriptions: Subscription[] = []) {
-  const now = new Date();
-  const currentMonth = now.getMonth();
-  const currentYear = now.getFullYear();
-
-  return subscriptions
-    .map((subscription) => {
-      const rawDate =
-        (subscription as any).nextBillingDate ||
-        (subscription as any).next_billing_at ||
-        (subscription as any).next_billing_date ||
-        (subscription as any).next_billing ||
-        null;
-      const date = parseBillingDate(rawDate);
-      if (!date) return null;
-      return { subscription, date };
-    })
-    .filter((item): item is { subscription: Subscription; date: Date } => item !== null)
-    .filter((item) => item.date.getFullYear() === currentYear && item.date.getMonth() === currentMonth)
-    .sort((a, b) => a.date.getTime() - b.date.getTime())
-    .slice(0, 3)
-    .map((item) => ({
-      id: item.subscription.id,
-      title: item.subscription.name || "Subscription",
-      amount: Number(item.subscription.amount || 0),
-      date: item.date,
-      frequency: item.subscription.frequency || "monthly",
-    }));
-}
-
 export default function Dashboard() {
   const { formatAmount, convertAmount, currency: displayCurrency } = useCurrency();
   const { user } = useAuth();
   const { familyGroupId, showFamilyData, isFamilyGroupOwner } = useFamilyDataMode();
-  const [, navigate] = useLocation();
   const shouldUseFamilyAwareSpendingData = shouldUseFamilyAwareSpending(familyGroupId, showFamilyData, isFamilyGroupOwner);
 
   const { data: metrics, isLoading: metricsLoading } = useQuery({
@@ -253,146 +211,168 @@ export default function Dashboard() {
   const assignedFamilyCost = familyAwareMode
     ? (Number(familyData?.metrics?.assignedFamilyCost) || calculatedAssignedFamilyCost || 0)
     : 0;
-  const annualProjection = Math.round(totalMonthlySpend * 12 * 100) / 100;
-  const activeSubscriptions = (familyAwareMode
-    ? familySubscriptions
-    : (subscriptions || [])).filter(
-      (sub) => sub?.status === "active" && !isPendingDetectedSubscription(sub)
-    ).length;
+  const intelligence = useIntelligence();
+  const overview = intelligence.data;
+  // Personal view: the intelligence engine is the single source of truth, so
+  // spend, usage and savings on this page always add up. Family view keeps the
+  // family-aware spend (your share of shared subscriptions).
+  const monthlySpend = familyAwareMode ? totalMonthlySpend : (overview?.totals.monthlyUSD ?? totalMonthlySpend);
+  const annualSpend = Math.round(monthlySpend * 12 * 100) / 100;
   const detectedSubscriptions = (detectedSubscriptionRows || []).filter(
     (sub) => sub?.isDetected === true || (sub as any)?.is_detected === true
   ).length;
-  const potentialSavings = useMemo(
-    () => calculatePotentialSavings(subscriptions || [], (amount, fromCurrency, toCurrency) =>
-      convertAmount(amount, (fromCurrency || "USD") as Currency, (toCurrency || "USD") as Currency)
-    ),
-    [subscriptions, convertAmount]
-  );
-  const unusedSubscriptionCount = metrics?.unusedSubscriptions ?? 0;
-  const averageSubscriptionCost = activeSubscriptions > 0 ? Math.round((totalMonthlySpend / activeSubscriptions) * 100) / 100 : 0;
   const chartLoading = monthlySpendingLoading || categorySpendingLoading || (showFamilyData === true && !familyData);
-  const heroTitle = potentialSavings > 0 ? `${formatAmount(potentialSavings)}/mo` : "No immediate savings";
-  const heroSubtitle = potentialSavings > 0 ? `Subveris has identified ${formatAmount(potentialSavings)} in recoverable monthly spend.` : "Your subscriptions are currently balanced. Check back for new opportunities.";
-  const metricCards = [
-    {
-      label: "Monthly spend",
-      value: formatAmount(totalMonthlySpend),
-      helper: "/mo",
-      Icon: DollarSign,
-      iconClass: "text-sky-500",
-    },
-    {
-      label: "Yearly projection",
-      value: formatAmount(annualProjection),
-      helper: "/yr",
-      Icon: BarChart3,
-      iconClass: "text-emerald-500",
-    },
-    {
-      label: "Active subscriptions",
-      value: `${activeSubscriptions}`,
-      helper: "active",
-      Icon: Clock,
-      iconClass: "text-violet-500",
-    },
-    {
-      label: "Detected subscriptions",
-      value: `${detectedSubscriptions}`,
-      helper: "extension",
-      Icon: Search,
-      iconClass: "text-amber-500",
-    },
-    ...(familyAwareMode ? [{
-      label: "Your family cost",
-      value: formatAmount(assignedFamilyCost),
-      helper: "assigned share",
-      Icon: DollarSign,
-      iconClass: "text-rose-500",
-    }] : []),
-  ];
 
-  const upcomingRenewals = useMemo(() => getUpcomingRenewals(subscriptions), [subscriptions]);
+  const savings = overview?.savings;
+  const topOpportunities = savings?.opportunities.slice(0, 3) ?? [];
+  const declining = (overview?.declining ?? [])
+    .map((id) => findSubscription(overview, id))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    .slice(0, 4);
+  const renewals = overview?.renewals.slice(0, 5) ?? [];
+  const alerts = overview?.alerts.filter((alert) => alert.category !== "renewal").slice(0, 3) ?? [];
+  const totals = overview?.totals;
+  const usageKnownCount = totals ? totals.measuredCount + totals.selfReportedCount + totals.partialCount : 0;
+
+  const kpis: Array<{ id: FeatureId; label: string; value: string; detail: string; href: string }> = [
+    {
+      id: "overview",
+      label: familyAwareMode ? "Family spend" : "You pay",
+      value: `${formatAmount(monthlySpend)}/mo`,
+      detail: `${formatAmount(annualSpend)} per year${familyAwareMode ? ` · your share ${formatAmount(assignedFamilyCost)}` : ""}`,
+      href: "/subscriptions",
+    },
+    {
+      id: "usage",
+      label: "You use",
+      value: totals ? `${totals.usedLast30Count} of ${totals.activeCount}` : "—",
+      detail: totals
+        ? usageKnownCount > 0
+          ? `used in the last 30 days · ${usageKnownCount} with usage data`
+          : "no usage data yet — set up tracking"
+        : "loading usage",
+      href: FEATURES.usage.url,
+    },
+    {
+      id: "savings",
+      label: "You could save",
+      value: savings ? `${formatAmount(savings.totals.potentialMonthlyUSD)}/mo` : "—",
+      detail: savings
+        ? savings.totals.achievedMonthlyUSD > 0
+          ? `${formatAmount(savings.totals.potentialAnnualUSD)}/yr · already saved ${formatAmount(savings.totals.achievedMonthlyUSD)}/mo`
+          : `${formatAmount(savings.totals.potentialAnnualUSD)} per year · ${savings.totals.openCount} suggestions`
+        : "loading savings",
+      href: FEATURES.savings.url,
+    },
+    {
+      id: "scores",
+      label: "Average value",
+      value: totals?.averageScore !== null && totals?.averageScore !== undefined ? `${totals.averageScore}/100` : "—",
+      detail: totals
+        ? totals.scoredCount > 0
+          ? `${totals.scoredCount} of ${totals.activeCount} subscriptions scored`
+          : "scores appear once usage is known"
+        : "loading scores",
+      href: FEATURES.scores.url,
+    },
+  ];
 
   return (
     <div className="flex-1 overflow-auto">
-      <div className="p-6 md:p-8 space-y-6 max-w-7xl mx-auto">
-        <div className="mb-8">
-          <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500 dark:text-slate-400">
-            Command Center
-          </p>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
-            Dashboard
-          </h1>
-          <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-400">
-            A clean overview of your subscription spend, top alerts, next renewals, and quick actions.
-          </p>
-        </div>
+      <div className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6 md:p-8">
+        <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
+              Know what you pay · Know what you use · Know what to change
+            </p>
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground md:text-3xl">Dashboard</h1>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild size="sm">
+              <Link href="/subscriptions"><Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />Add subscription</Link>
+            </Button>
+            {detectedSubscriptions > 0 && (
+              <Button asChild size="sm" variant="outline" className="border-amber-300 text-amber-900 dark:border-amber-800 dark:text-amber-100">
+                <Link href="/detected-subscriptions"><Radio className="mr-1.5 h-4 w-4" aria-hidden="true" />Review {detectedSubscriptions} detected</Link>
+              </Button>
+            )}
+            <Button asChild size="sm" variant="outline">
+              <Link href={FEATURES.assistant.url}><FeatureIcon id="assistant" size="sm" className="mr-1.5 h-5 w-5" />Ask the assistant</Link>
+            </Button>
+          </div>
+        </header>
 
-        <div className="grid gap-6 xl:grid-cols-[1.6fr_1fr]">
+        {overview ? <TrackingBanner overview={overview} compact /> : null}
+
+        <section aria-label="Key numbers" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {kpis.map((kpi) => {
+            const feature = FEATURES[kpi.id];
+            return (
+              <Link
+                key={kpi.label}
+                href={kpi.href}
+                className={`group rounded-2xl border bg-card p-4 shadow-sm transition hover:shadow-md ${feature.tone.border}`}
+                data-testid={`kpi-${kpi.id}`}
+              >
+                <div className="flex items-center justify-between">
+                  <p className={`text-xs font-semibold uppercase tracking-[0.14em] ${feature.tone.text}`}>{kpi.label}</p>
+                  <FeatureIcon id={kpi.id} size="sm" />
+                </div>
+                {intelligence.isLoading && kpi.id !== "overview" ? (
+                  <Skeleton className="mt-3 h-8 w-28" />
+                ) : (
+                  <p className="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-foreground">{kpi.value}</p>
+                )}
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">{kpi.detail}</p>
+              </Link>
+            );
+          })}
+        </section>
+
+        <div className="grid gap-6 xl:grid-cols-[1.55fr_1fr]">
           <div className="space-y-6">
-            <Card className="rounded-3xl border-transparent bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 p-6 text-slate-900 shadow-sm dark:border-transparent dark:from-slate-950 dark:via-slate-900 dark:to-slate-800 dark:text-white">
-              <CardHeader className="p-0">
-                <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+            <Card className={`rounded-2xl border ${FEATURES.savings.tone.border}`}>
+              <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0 pb-3">
+                <div className="flex items-start gap-3">
+                  <FeatureIcon id="savings" />
                   <div>
-                    <p className="text-sm font-semibold uppercase tracking-[0.32em] text-slate-500 dark:text-slate-400">
-                      Total potential savings
-                    </p>
-                    <h2 className="mt-3 text-4xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                      {heroTitle}
-                    </h2>
-                    <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-300">
-                      {heroSubtitle}
-                    </p>
-                  </div>
-                  <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-slate-900/10 text-slate-900 shadow-lg shadow-slate-900/10 dark:bg-white/10 dark:text-white">
-                    <TrendingDown className="h-7 w-7" />
+                    <CardTitle className="text-lg">What to change</CardTitle>
+                    <p className="text-sm text-muted-foreground">Your biggest savings, with the reason behind each one.</p>
                   </div>
                 </div>
+                <FeatureLink id="savings" label="All savings" className="hidden sm:inline-flex" />
               </CardHeader>
+              <CardContent className="space-y-3">
+                {intelligence.isLoading ? (
+                  <>
+                    <Skeleton className="h-28 rounded-2xl" />
+                    <Skeleton className="h-28 rounded-2xl" />
+                  </>
+                ) : intelligence.isError ? (
+                  <p className="text-sm text-muted-foreground">Savings could not be loaded right now. <button type="button" className="font-semibold underline" onClick={() => intelligence.refetch()}>Try again</button></p>
+                ) : topOpportunities.length > 0 ? (
+                  topOpportunities.map((opportunity) => <OpportunityCard key={opportunity.key} opportunity={opportunity} compact />)
+                ) : (
+                  <p className="rounded-2xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
+                    No savings to act on right now. Subveris keeps checking usage and prices and will tell you when something changes.
+                  </p>
+                )}
+                <FeatureLink id="savings" label="All savings" className="sm:hidden" />
+              </CardContent>
             </Card>
 
-            <div className="grid gap-4 md:grid-cols-3">
-              {metricCards.map((metric) => {
-                const Icon = metric.Icon;
-                return (
-                  <Card key={metric.label} className="rounded-3xl shadow-sm">
-                    <div className="flex items-start gap-4">
-                      <div className={`flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 ${metric.iconClass} bg-opacity-20`}>
-                        <Icon className={`h-5 w-5 ${metric.iconClass}`} />
-                      </div>
-                      <div>
-                        <p className="text-sm font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
-                          {metric.label}
-                        </p>
-                        <p className="mt-3 text-2xl font-semibold text-slate-900 dark:text-white">
-                          {metric.value}
-                        </p>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">{metric.helper}</p>
-                      </div>
-                    </div>
-                  </Card>
-                );
-              })}
-            </div>
-
-            <Card className="rounded-3xl border-slate-200/80 bg-card p-6 shadow-sm">
-              <CardHeader className="p-0">
-                <div className="flex items-center justify-between gap-4">
+            <Card className="rounded-2xl">
+              <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0 pb-3">
+                <div className="flex items-start gap-3">
+                  <FeatureIcon id="overview" />
                   <div>
-                    <CardTitle className="text-xl font-semibold text-slate-900 dark:text-white">
-                      Spending overview
-                    </CardTitle>
-                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                      Monthly trend and category breakdown.
-                    </p>
-                  </div>
-                  <div className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-[0.24em] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                    <BarChart3 className="h-4 w-4" />
-                    Chart
+                    <CardTitle className="text-lg">Spending history</CardTitle>
+                    <p className="text-sm text-muted-foreground">What you paid per month and by category.</p>
                   </div>
                 </div>
+                <BarChart3 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
               </CardHeader>
-              <CardContent className="mt-6 p-0">
+              <CardContent>
                 <DeferredSpendingChart
                   monthlyData={normalizedMonthlySpending}
                   categoryData={categorySpendingData}
@@ -401,98 +381,163 @@ export default function Dashboard() {
                 />
               </CardContent>
             </Card>
-          </div>
 
-          <div className="space-y-6">
-            <Card className="rounded-3xl border-slate-200/80 bg-card p-6 shadow-sm">
-              <CardHeader className="p-0">
-                <div className="flex items-center justify-between gap-4">
+            <Card className={`rounded-2xl border ${FEATURES.usage.tone.border}`}>
+              <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0 pb-3">
+                <div className="flex items-start gap-3">
+                  <FeatureIcon id="usage" />
                   <div>
-                    <CardTitle className="text-xl font-semibold text-slate-900 dark:text-white">Quick actions</CardTitle>
-                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Manage subscriptions faster.</p>
+                    <CardTitle className="text-lg">Usage history</CardTitle>
+                    <p className="text-sm text-muted-foreground">How often you actually used your subscriptions.</p>
                   </div>
                 </div>
+                <FeatureLink id="usage" label="Usage details" className="hidden sm:inline-flex" />
               </CardHeader>
-              <CardContent className="mt-6 p-0">
-                <div className="grid gap-3">
-                  <Button
-                    type="button"
-                    className="w-full rounded-full bg-slate-900 px-4 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-slate-200"
-                    onClick={() => window.location.assign("/subscriptions")}
-                  >
-                    + Add Subscription
-                  </Button>
-
-                  <Button
-                    type="button"
-                    className="w-full rounded-full border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:bg-slate-900"
-                    onClick={() => navigate("/cost-optimizer")}
-                  >
-                    Review AI recommendations
-                  </Button>
-
-                  {detectedSubscriptions > 0 && (
-                    <Button
-                      type="button"
-                      className="w-full rounded-full border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100 dark:hover:bg-amber-950/50"
-                      onClick={() => navigate("/detected-subscriptions")}
-                    >
-                      <Radio className="mr-2 inline h-4 w-4" aria-hidden="true" />
-                      View {detectedSubscriptions} detected
-                    </Button>
-                  )}
-
-                  <Button
-                    type="button"
-                    className="w-full rounded-full border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:bg-slate-900"
-                    onClick={() => navigate("/calendar")}
-                  >
-                    View upcoming renewals
-                  </Button>
-                </div>
+              <CardContent>
+                {overview ? <UsageHistoryChart history={overview.usageHistory} /> : <Skeleton className="h-44 rounded-2xl" />}
               </CardContent>
             </Card>
+          </div>
 
-            <Card className="rounded-3xl border-slate-200/80 bg-card p-6 shadow-sm">
-              <CardHeader className="p-0">
-                <div className="flex items-center justify-between gap-4">
+          <aside className="space-y-6">
+            <Card className="rounded-2xl">
+              <CardHeader className="pb-3">
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white dark:bg-white dark:text-slate-900"><CalendarClock className="h-4 w-4" aria-hidden="true" /></span>
                   <div>
-                    <CardTitle className="text-xl font-semibold text-slate-900 dark:text-white">Upcoming renewals</CardTitle>
-                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Next 3 bills due this month.</p>
+                    <CardTitle className="text-lg">Renews in the next 30 days</CardTitle>
+                    <p className="text-sm text-muted-foreground">So no charge surprises you.</p>
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="mt-6 p-0">
-                <div className="space-y-4">
-                  {upcomingRenewals.length > 0 ? (
-                    upcomingRenewals.map((renewal) => (
-                      <div key={renewal.id} className="flex gap-4 rounded-3xl border border-slate-200/70 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-950/60">
-                        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950">
-                          <Calendar className="h-5 w-5" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-3">
-                            <p className="font-semibold text-slate-900 dark:text-white">{renewal.title}</p>
-                            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                              {renewal.frequency}
-                            </span>
-                          </div>
-                          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">Due {formatShortDate(renewal.date)}</p>
-                          <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-white">
-                            {formatAmount(renewal.amount)}
+              <CardContent>
+                {!overview ? (
+                  <Skeleton className="h-32 rounded-2xl" />
+                ) : renewals.length > 0 ? (
+                  <ul className="divide-y">
+                    {renewals.map((renewal) => (
+                      <li key={`${renewal.subscriptionId}-${renewal.date}`} className="flex items-center justify-between gap-3 py-2.5">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-foreground">{renewal.name}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatDateLabel(renewal.date, { weekday: "short", month: "short", day: "numeric" })} · {renewal.daysUntil === 0 ? "today" : renewal.daysUntil === 1 ? "tomorrow" : `in ${renewal.daysUntil} days`}
                           </p>
                         </div>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="rounded-3xl border border-dashed border-slate-300/70 bg-slate-50 px-4 py-10 text-center text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-950/50 dark:text-slate-400">
-                      No renewals due this month. Your next charges will appear here once they are scheduled.
-                    </div>
-                  )}
-                </div>
+                        <span className="shrink-0 font-semibold tabular-nums">{formatAmount(renewal.amount, renewal.currency as Currency)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Nothing renews in the next 30 days.</p>
+                )}
+                <Link href="/calendar" className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-foreground hover:underline">
+                  Open calendar <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
               </CardContent>
             </Card>
-          </div>
+
+            <Card className={`rounded-2xl border ${FEATURES.usage.tone.border}`}>
+              <CardHeader className="pb-3">
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500 text-white"><TrendingDown className="h-4 w-4" aria-hidden="true" /></span>
+                  <div>
+                    <CardTitle className="text-lg">Usage dropping</CardTitle>
+                    <p className="text-sm text-muted-foreground">Used much less than before.</p>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent>
+                {!overview ? (
+                  <Skeleton className="h-24 rounded-2xl" />
+                ) : declining.length > 0 ? (
+                  <ul className="space-y-3">
+                    {declining.map((item) => (
+                      <li key={item.subscription.id} className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">{item.subscription.name}</p>
+                          <p className="text-xs text-muted-foreground">{item.usage.activeDays30} active days vs {item.usage.activeDaysPrev30} the 30 days before</p>
+                        </div>
+                        <TrendBadge trend={item.usage.trend} />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    {usageKnownCount > 0 ? "No subscription is losing use." : "Needs usage data from the extension or your own logs."}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className={`rounded-2xl border ${FEATURES.scores.tone.border}`}>
+              <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0 pb-3">
+                <div className="flex items-center gap-3">
+                  <FeatureIcon id="scores" />
+                  <div>
+                    <CardTitle className="text-lg">Lowest value</CardTitle>
+                    <p className="text-sm text-muted-foreground">What you get for what you pay.</p>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent>
+                {!overview ? (
+                  <Skeleton className="h-24 rounded-2xl" />
+                ) : (
+                  (() => {
+                    const lowest = overview.subscriptions
+                      .filter((item) => item.score.status === "scored")
+                      .sort((a, b) => (a.score.score ?? 0) - (b.score.score ?? 0))
+                      .slice(0, 3);
+                    return lowest.length > 0 ? (
+                      <ul className="space-y-3">
+                        {lowest.map((item) => (
+                          <li key={item.subscription.id} className="flex items-center gap-3">
+                            <ScoreRing score={item.score.score} grade={item.score.grade} size={40} />
+                            <div className="min-w-0">
+                              <p className="truncate font-medium">{item.subscription.name}</p>
+                              <p className="line-clamp-2 text-xs text-muted-foreground">{item.score.summary}</p>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">Scores appear once Subveris knows how much you use your subscriptions.</p>
+                    );
+                  })()
+                )}
+                <FeatureLink id="scores" label="All scores" className="mt-4" />
+              </CardContent>
+            </Card>
+
+            {alerts.length > 0 ? (
+              <Card className={`rounded-2xl border ${FEATURES.alerts.tone.border}`}>
+                <CardHeader className="pb-3">
+                  <div className="flex items-center gap-3">
+                    <FeatureIcon id="alerts" />
+                    <div>
+                      <CardTitle className="text-lg">Needs attention</CardTitle>
+                      <p className="text-sm text-muted-foreground">Ranked by money at stake.</p>
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <ul className="space-y-3">
+                    {alerts.map((alert) => (
+                      <li key={alert.dedupeKey}>
+                        <Link href={alert.link} className="flex items-start gap-3 rounded-xl p-2 -m-2 hover:bg-muted/60">
+                          <Bell className={`mt-0.5 h-4 w-4 shrink-0 ${alert.severity === "high" ? "text-rose-500" : "text-orange-500"}`} aria-hidden="true" />
+                          <span>
+                            <span className="block text-sm font-medium">{alert.title}</span>
+                            <span className="block text-xs text-muted-foreground">{alert.body}</span>
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </CardContent>
+              </Card>
+            ) : null}
+          </aside>
         </div>
       </div>
     </div>

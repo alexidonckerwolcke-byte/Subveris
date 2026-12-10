@@ -10,6 +10,7 @@ import { CookieSettingsLink } from "@/components/cookie-consent";
 import { BillingCycleToggle, type BillingCycle } from "@/components/billing-cycle-toggle";
 import { usePageMeta } from "@/lib/usePageMeta";
 import { PRODUCT_POSITIONING } from "@/lib/product-positioning";
+import { FEATURES } from "@/lib/features";
 import {
   TrendingUp,
   Shield,
@@ -239,15 +240,15 @@ export default function HomePage() {
 
         <div className="home-hero-content mx-auto relative z-10">
           <p className="home-hero-kicker mb-6">
-            Subscription Tracking and Usage Insights
+            Subscription intelligence for individuals and families
           </p>
 
           <h1 className="home-hero-title text-6xl md:text-7xl font-bold tracking-tighter mb-8 leading-tight">
-            Stop paying for subscriptions you forgot about.
+            Know what you pay. Know what you use. Know what to change.
           </h1>
 
           <p className="home-hero-copy text-2xl text-muted-foreground mb-12 max-w-2xl mx-auto leading-relaxed font-light">
-            For individuals and families: track subscriptions, record usage, estimate cost per use, review renewals, and share family plans without a bank connection.
+            Subveris measures how often you really use each subscription, spots price increases and cheaper plans, and shows the savings you would miss — with the reason behind every number. No bank connection needed.
           </p>
 
           <div className="home-hero-actions flex flex-col sm:flex-row gap-4 justify-center mb-16">
@@ -372,6 +373,55 @@ export default function HomePage() {
           </div>
         </div>
       </DirectionalReveal>
+
+      {/* 2b FEATURE MAP: one question per feature */}
+      <section id="what-subveris-answers" className="home-section bg-slate-50 py-24">
+        <div className="container mx-auto px-4">
+          <div className="mx-auto mb-14 max-w-3xl text-center">
+            <h2 className="text-4xl font-bold tracking-tight md:text-5xl">Every feature answers one question</h2>
+            <p className="mt-5 text-lg text-muted-foreground">
+              No vague “insights”. Each part of Subveris does one job, and shows the data behind it.
+            </p>
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {(["usage", "savings", "scores", "prices", "assistant", "family"] as const).map((id) => {
+              const feature = FEATURES[id];
+              const Icon = feature.icon;
+              return (
+                <div key={id} className={`rounded-3xl border bg-white p-6 shadow-sm ${feature.tone.border}`}>
+                  <div className="flex items-center gap-3">
+                    <span className={`flex h-10 w-10 items-center justify-center rounded-2xl ${feature.tone.iconBg}`}>
+                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <p className={`text-xs font-semibold uppercase tracking-[0.16em] ${feature.tone.text}`}>{feature.name}</p>
+                      <p className="text-xs text-muted-foreground">{feature.plan === "free" ? "Free and up" : feature.plan === "premium" ? "Premium and Family" : "Family plan"}</p>
+                    </div>
+                  </div>
+                  <h3 className="mt-4 text-xl font-semibold leading-snug text-slate-900">{feature.question}</h3>
+                  <p className="mt-2 text-sm leading-6 text-muted-foreground">{feature.description}</p>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mx-auto mt-14 grid max-w-5xl gap-4 md:grid-cols-2">
+            {[
+              ["Real use, not open tabs", "The extension counts a day only after a minute of real activity. A tab left open in the background never counts."],
+              ["Honest about missing data", "Apps on your phone or TV can’t be measured from a browser. Subveris says “unknown” instead of calling them unused."],
+              ["Savings you can actually keep", "Each subscription counts once in your savings total, and every suggestion shows its evidence and confidence."],
+              ["Your price is verified, list prices are estimates", "Price comparisons only use the same currency and show when the reference price was checked."],
+            ].map(([title, text]) => (
+              <div key={title} className="flex gap-3 rounded-2xl bg-white p-5 shadow-sm">
+                <Check className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold text-slate-900">{title}</p>
+                  <p className="mt-1 text-sm leading-6 text-muted-foreground">{text}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
 
       {/* 3️⃣ FEATURES SECTION */}
       <DirectionalReveal id="features" className="home-section home-features container mx-auto px-4 py-28" delay={0}>
