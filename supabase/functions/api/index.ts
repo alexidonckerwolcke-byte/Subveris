@@ -28,7 +28,8 @@ import {
   shouldSendRenewalReminder,
 } from "./notification-preferences.ts";
 import { createEmailUnsubscribeDetails } from "../../../shared/unsubscribe-token.js";
-import { generateGeminiRecommendations } from "../../../server/gemini-recommendations.js";
+import { generateGeminiRecommendations, GEMINI_RECOMMENDATION_MODEL } from "../../../server/gemini-recommendations.js";
+import { handleIntelligenceRequest } from "./intelligence.ts";
 import { extractVerifiedBearerUserId } from "./auth.ts";
 
 declare const Deno: {
@@ -1214,6 +1215,56 @@ async function sendRenewalReminderEmail(
   return { success: false, error: "No email provider configured (RESEND_API_KEY or SENDGRID_API_KEY required)." };
 }
 
+async function sendIntelligenceEmail(input: {
+  userId: string;
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const RESEND_API_KEY = Deno?.env?.get("RESEND_API_KEY")?.trim();
+  const SENDGRID_API_KEY = Deno?.env?.get("SENDGRID_API_KEY")?.trim();
+  const from = Deno?.env?.get("EMAIL_FROM")?.trim() || "noreply@subveris.com";
+  let unsubscribe: Awaited<ReturnType<typeof createEmailUnsubscribeDetails>> | null = null;
+  try {
+    unsubscribe = await createEmailUnsubscribeDetails({
+      userId: input.userId,
+      preference: "email_notifications",
+      supabaseUrl: SUPABASE_URL,
+      secret: Deno?.env?.get("UNSUBSCRIBE_TOKEN_SECRET") ?? "",
+    });
+  } catch (error) {
+    console.error("[Intelligence] Could not create unsubscribe link.", error);
+    return { success: false, error: "Could not create email unsubscribe link." };
+  }
+  const html = `${input.html}<p style="font-size:12px"><a href="${unsubscribe.url}">Unsubscribe from Subveris emails</a></p>`;
+
+  try {
+    if (RESEND_API_KEY) {
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from, to: input.to, subject: input.subject, html, headers: unsubscribe.headers }),
+      });
+      return response.ok ? { success: true } : { success: false, error: `Resend error ${response.status}` };
+    }
+    if (SENDGRID_API_KEY) {
+      const response = await fetch("https://api.sendgrid.com/v3/mail/send", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${SENDGRID_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          personalizations: [{ to: [{ email: input.to }], subject: input.subject, headers: unsubscribe.headers }],
+          from: { email: from },
+          content: [{ type: "text/html", value: html }],
+        }),
+      });
+      return response.ok ? { success: true } : { success: false, error: `SendGrid error ${response.status}` };
+    }
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  return { success: false, error: "No email provider configured (RESEND_API_KEY or SENDGRID_API_KEY required)." };
+}
+
 async function sendSubscriptionOverlapEmail(
   userId: string,
   to: string,
@@ -2035,7 +2086,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
       const userId = await extractUserId(req);
       const isPublicSecurityRoute = pathname === "/security/session";
       const isExtensionSessionRoute = pathname === "/security/extension-session";
-      const isAdminRenewalRoute = pathname === "/admin/renewal-checks";
+      const isAdminRenewalRoute = pathname === "/admin/renewal-checks" || pathname === "/admin/intelligence-alerts";
       if (!userId && !isPublicSecurityRoute && !isExtensionSessionRoute && !isAdminRenewalRoute) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -2043,6 +2094,29 @@ runtimeDeno?.serve?.(async (req: Request) => {
         return sendJson({ error: "Invalid or missing CSRF session" }, { status: 403 });
       }
     }
+
+    const intelligenceResponse = await handleIntelligenceRequest(req, pathname, url, {
+      db: supabase,
+      userId: requestUserId,
+      timeZone: getRequestTimeZone(url) || "UTC",
+      json: (body, init) => sendJson(body, init),
+      isAdmin: isAdminRequest(req, getAdminApiKey()),
+      geminiApiKey: GEMINI_API_KEY,
+      getUserEmail,
+      sendEmail: sendIntelligenceEmail,
+      askGemini: GEMINI_API_KEY
+        ? async (prompt: string) => {
+            const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+            const interaction = await (client as any).interactions.create({
+              model: GEMINI_RECOMMENDATION_MODEL,
+              input: prompt,
+              store: false,
+            });
+            return typeof interaction?.output_text === "string" ? interaction.output_text : null;
+          }
+        : undefined,
+    });
+    if (intelligenceResponse) return intelligenceResponse;
 
     // Test route
     if (pathname === "/test" && req.method === "GET") {
@@ -3065,7 +3139,23 @@ runtimeDeno?.serve?.(async (req: Request) => {
       }
 
       try {
-        const updated = await incrementSubscriptionUsageCount(userId, subscriptionId, getRequestTimeZone(url) || "UTC");
+        const timeZone = getRequestTimeZone(url) || "UTC";
+        const updated = await incrementSubscriptionUsageCount(userId, subscriptionId, timeZone);
+        if (updated) {
+          // Manual logs feed the same daily usage history as automatic tracking.
+          const { error: manualError } = await supabase.rpc("record_subscription_usage", {
+            p_event_id: null,
+            p_user_id: userId,
+            p_subscription_id: subscriptionId,
+            p_usage_date: getZonedDateString(new Date(), timeZone),
+            p_active_seconds: 0,
+            p_idle_seconds: 0,
+            p_background_seconds: 0,
+            p_sessions: 0,
+            p_manual_sessions: 1,
+          });
+          if (manualError) console.warn("[Usage] Manual log not added to daily history:", manualError.code || manualError.message);
+        }
         return sendJson(updated || { success: true });
       } catch (err) {
         console.error("Exception logging subscription usage:", err);
@@ -3494,8 +3584,28 @@ runtimeDeno?.serve?.(async (req: Request) => {
           throw failedResult.error;
         }
 
+        // Intelligence data (tables exist once the 20261210 migration is applied; missing tables export as []).
+        const optionalRows = async (query: PromiseLike<{ data: any; error: any }>) => {
+          const { data, error } = await query;
+          return error ? [] : (Array.isArray(data) ? data : data ? [data] : []);
+        };
+        const [usageDaily, subscriptionHistory, recommendationActions, notificationLog, trackingStatus, familyPrivacy] = await Promise.all([
+          optionalRows(supabase.from("subscription_usage_daily").select("subscription_id,usage_date,active_seconds,idle_seconds,background_seconds,sessions,manual_sessions").eq("user_id", userId)),
+          optionalRows(supabase.from("subscription_history").select("*").eq("user_id", userId)),
+          optionalRows(supabase.from("savings_recommendation_actions").select("*").eq("user_id", userId)),
+          optionalRows(supabase.from("notification_log").select("dedupe_key,category,channel,sent_at").eq("user_id", userId)),
+          optionalRows(supabase.from("usage_tracking_status").select("*").eq("user_id", userId)),
+          optionalRows(supabase.from("family_member_privacy").select("*").eq("user_id", userId)),
+        ]);
+
         const exportData = {
           exportDate: new Date().toISOString(),
+          usageDaily,
+          subscriptionHistory,
+          savingsRecommendationActions: recommendationActions,
+          notificationLog,
+          usageTrackingStatus: trackingStatus[0] ?? null,
+          familyPrivacy: familyPrivacy[0] ?? null,
           user: userResult.data,
           subscriptions,
           transactions: transactionsResult.data || [],
@@ -3805,6 +3915,16 @@ runtimeDeno?.serve?.(async (req: Request) => {
           );
         }
 
+        // Periodic "extension is alive" ping: lets Subveris tell "not used" apart from "not measured".
+        if (body.heartbeatOnly === true) {
+          const { error: heartbeatError } = await supabase.rpc("touch_usage_tracking", {
+            p_user_id: userId,
+            p_date: getZonedDateString(new Date(), getRequestTimeZone(url) || "UTC"),
+            p_version: typeof body.extensionVersion === "string" ? body.extensionVersion : null,
+          });
+          return sendJson({ success: !heartbeatError, heartbeat: true });
+        }
+
         const discoveredDomains = Array.isArray(body.discoveredDomains)
           ? body.discoveredDomains.filter((value: unknown): value is string => typeof value === "string" && value.trim() !== "")
           : [];
@@ -3975,13 +4095,22 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
           if (!matchingError && matchingSubscriptions?.length) {
             const normalizedServiceName = String(body.serviceName || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-            matchingSubscription = matchingSubscriptions.find((subscription: any) => {
+            const sameSite = (candidate: string | null) => Boolean(candidate && normalizedDomain && (
+              candidate === normalizedDomain ||
+              candidate.endsWith(`.${normalizedDomain}`) ||
+              normalizedDomain.endsWith(`.${candidate}`)
+            ));
+            // Extension >= 1.5 sends the id of the subscription it matched locally; prefer it.
+            const requestedSubscriptionId = typeof body.subscriptionId === "string" ? body.subscriptionId : null;
+            matchingSubscription = (requestedSubscriptionId
+              ? matchingSubscriptions.find((subscription: any) => String(subscription.id) === requestedSubscriptionId)
+              : null) || matchingSubscriptions.find((subscription: any) => {
               const subscriptionDomain = normalizeDomain(subscription.website_domain);
               const subscriptionUrlDomain = normalizeDomain(subscription.website_url);
               const subscriptionName = String(subscription.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-              return subscriptionDomain === normalizedDomain ||
-                subscriptionUrlDomain === normalizedDomain ||
-                (normalizedServiceName && (
+              return sameSite(subscriptionDomain) ||
+                sameSite(subscriptionUrlDomain) ||
+                (normalizedServiceName && subscriptionName && (
                   subscriptionName === normalizedServiceName ||
                   subscriptionName.includes(normalizedServiceName) ||
                   normalizedServiceName.includes(subscriptionName)
@@ -4004,7 +4133,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
               const sharedMatch = (sharedSubscriptions || []).find((subscription: any) => {
                 const subscriptionDomain = normalizeDomain(subscription.website_domain);
                 const subscriptionName = String(subscription.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-                return subscriptionDomain === normalizedDomain || (normalizedServiceName && (subscriptionName === normalizedServiceName || subscriptionName.includes(normalizedServiceName) || normalizedServiceName.includes(subscriptionName)));
+                return subscriptionDomain === normalizedDomain || (normalizedServiceName && subscriptionName && (subscriptionName === normalizedServiceName || subscriptionName.includes(normalizedServiceName) || normalizedServiceName.includes(subscriptionName)));
               });
               if (sharedMatch) {
                 matchingSubscription = sharedMatch;
@@ -4023,43 +4152,107 @@ runtimeDeno?.serve?.(async (req: Request) => {
             serviceUrl,
           }, { status: 404 });
         }
+        let duplicateEvent = false;
+        let countedActiveDay = false;
+        let usageDateKey: string | null = null;
         if (matchingSubscription) {
-          const activeTimeSeconds = typeof body.activeTimeSeconds === "number"
-            ? body.activeTimeSeconds
-            : (typeof body.timeSpent === "number" ? body.timeSpent : 0);
-          const detectedPrice = typeof body.detectedPrice === "number" ? body.detectedPrice : null;
+          const timeZone = getRequestTimeZone(url) || "UTC";
+          const toSeconds = (value: unknown, max: number) => {
+            const number = Number(value);
+            return Number.isFinite(number) ? Math.max(0, Math.min(max, Math.round(number))) : 0;
+          };
+          // Extension >= 1.5 reports real foreground time split into active / idle / background.
+          // Older versions only send `timeSpent` (time the tab was open), which we keep accepting.
+          const isLegacyPayload = typeof body.activeSeconds !== "number";
+          const activeSeconds = toSeconds(isLegacyPayload ? (body.activeTimeSeconds ?? body.timeSpent) : body.activeSeconds, 4 * 3600);
+          const idleSeconds = isLegacyPayload ? 0 : toSeconds(body.idleSeconds, 4 * 3600);
+          const backgroundSeconds = isLegacyPayload ? 0 : toSeconds(body.backgroundSeconds, 24 * 3600);
+          const eventId = typeof body.eventId === "string" && /^[A-Za-z0-9:_-]{8,128}$/.test(body.eventId) ? body.eventId : null;
+          const todayKey = getZonedDateString(new Date(), timeZone);
+          const requestedDate = typeof body.usageDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.usageDate) ? body.usageDate : null;
+          // Queued heartbeats may arrive late, but never from the future or more than 7 days back.
+          usageDateKey = requestedDate && requestedDate <= todayKey && (Date.parse(todayKey) - Date.parse(requestedDate)) <= 7 * 86_400_000
+            ? requestedDate
+            : todayKey;
+          const newSession = isLegacyPayload || body.newSession === true;
+
+          let dayActiveTotal: number | null = null;
+          // Price/plan discovery messages carry no usage; they must not create a session.
+          const hasUsage = activeSeconds + idleSeconds + backgroundSeconds > 0;
+          const { data: recordedTotal, error: recordError } = !hasUsage
+            ? { data: 0, error: null }
+            : await supabase.rpc("record_subscription_usage", {
+            p_event_id: eventId,
+            p_user_id: userId,
+            p_subscription_id: matchingSubscription.id,
+            p_usage_date: usageDateKey,
+            p_active_seconds: activeSeconds,
+            p_idle_seconds: idleSeconds,
+            p_background_seconds: backgroundSeconds,
+            p_sessions: newSession ? 1 : 0,
+            p_manual_sessions: 0,
+          });
+          if (recordError) {
+            console.warn("[Extension Sync] Daily usage could not be recorded (is the intelligence migration applied?):", recordError.code || recordError.message);
+          } else if (Number(recordedTotal) === -1) {
+            duplicateEvent = true;
+          } else {
+            dayActiveTotal = Number(recordedTotal);
+          }
+          await supabase.rpc("touch_usage_tracking", {
+            p_user_id: userId,
+            p_date: todayKey,
+            p_version: typeof body.extensionVersion === "string" ? body.extensionVersion : null,
+          }).then(() => undefined, () => undefined);
+
+          if (duplicateEvent) {
+            return sendJson({ success: true, duplicate: true, updatedSubscriptionId: matchingSubscription.id });
+          }
+
+          // An "active day" starts once a day reaches 60 seconds of real foreground use.
+          const ACTIVE_DAY_SECONDS = 60;
+          if (dayActiveTotal !== null) {
+            const previousTotal = dayActiveTotal - Math.min(activeSeconds, 86400);
+            countedActiveDay = previousTotal < ACTIVE_DAY_SECONDS && dayActiveTotal >= ACTIVE_DAY_SECONDS;
+          } else {
+            countedActiveDay = newSession && activeSeconds >= ACTIVE_DAY_SECONDS;
+          }
+
+          const detectedPrice = typeof body.detectedPrice === "number" && Number.isFinite(body.detectedPrice) && body.detectedPrice > 0 ? body.detectedPrice : null;
           const detectedPlanName = typeof body.detectedPlanName === "string" && body.detectedPlanName.trim()
-            ? body.detectedPlanName.trim()
+            ? body.detectedPlanName.trim().slice(0, 80)
             : null;
           const detectedBillingCycle = normalizeBillingCycle(body.detectedBillingCycle ?? body.billingCycle ?? null);
           const detectedRenewalDate = normalizeRenewalDate(body.detectedRenewalDate ?? body.nextRenewalDate ?? null);
 
-          const timeZone = getRequestTimeZone(url) || "UTC";
           const currentMonth = getBillingMonth(new Date(), timeZone);
           const currentMonthlyUsage = matchingSubscription.usage_month === currentMonth
             ? Number(matchingSubscription.monthly_usage_count || 0)
             : 0;
-          const nextMonthlyUsage = currentMonthlyUsage + 1;
           const updatePayload: Record<string, any> = {
-            usage_count: Number(matchingSubscription.usage_count || 0) + 1,
-            monthly_usage_count: nextMonthlyUsage,
-            usage_month: currentMonth,
-            last_used_at: new Date().toISOString(),
-            total_active_seconds: Number(matchingSubscription.total_active_seconds || 0) + Math.max(0, activeTimeSeconds),
+            total_active_seconds: Number(matchingSubscription.total_active_seconds || 0) + activeSeconds,
           };
+          if (countedActiveDay) {
+            updatePayload.usage_count = Number(matchingSubscription.usage_count || 0) + 1;
+            updatePayload.monthly_usage_count = currentMonthlyUsage + 1;
+            updatePayload.usage_month = currentMonth;
+            updatePayload.is_zero_usage_flag = false;
+          }
+          if (countedActiveDay || (dayActiveTotal !== null && dayActiveTotal >= ACTIVE_DAY_SECONDS && activeSeconds > 0)) {
+            updatePayload.last_used_at = new Date().toISOString();
+          }
 
           updatePayload.website_domain = normalizedDomain || matchingSubscription.website_domain;
-          if (serviceUrl) updatePayload.website_url = serviceUrl;
+          if (serviceUrl && !matchingSubscription.website_url) updatePayload.website_url = serviceUrl;
 
-          if (detectedPrice !== null && Number.isFinite(detectedPrice)) {
+          // A price seen on a web page may belong to another plan, so it never overwrites a
+          // price the user already has. It only fills in a missing one.
+          if (detectedPrice !== null && !(Number(matchingSubscription.amount) > 0)) {
             updatePayload.amount = detectedPrice;
           }
 
-          if (detectedPlanName) {
-            const nextDescription = [matchingSubscription.description, detectedPlanName]
-              .filter(Boolean)
-              .join(" | ");
-            updatePayload.description = nextDescription;
+          if (detectedPlanName && !String(matchingSubscription.description || "").toLowerCase().includes(detectedPlanName.toLowerCase())) {
+            updatePayload.description = [matchingSubscription.description, detectedPlanName].filter(Boolean).join(" | ").slice(0, 500);
           }
 
           if (detectedBillingCycle) {
@@ -4074,7 +4267,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
             .from("subscriptions")
             .update(updatePayload)
             .eq("id", matchingSubscription.id)
-            .select("id, amount, monthly_usage_count, usage_count, last_used_at, description, total_active_seconds");
+            .select("id, amount, frequency, billing_cycle, monthly_usage_count, usage_count, last_used_at, description, total_active_seconds");
 
           if (updateError) {
             console.error("[Extension Sync] Failed to update subscription usage:", updateError);
@@ -4083,28 +4276,9 @@ runtimeDeno?.serve?.(async (req: Request) => {
           }
         }
 
-        const shouldTriggerZeroUsage = Boolean(body.isZeroUsage);
-        const lastUsedAt = matchingSubscription?.last_used_at ? new Date(matchingSubscription.last_used_at) : null;
-        const staleUsage = Boolean(lastUsedAt && (Date.now() - lastUsedAt.getTime()) > 45 * 24 * 60 * 60 * 1000);
-        const zeroUsageTriggered = Boolean(shouldTriggerZeroUsage || staleUsage);
-
-        if (matchingSubscription && zeroUsageTriggered) {
-          const zeroUsageUpdatePayload: Record<string, any> = { is_zero_usage_flag: true };
-          const { error: zeroUsageFlagError } = await supabase
-            .from("subscriptions")
-            .update(zeroUsageUpdatePayload)
-            .eq("id", matchingSubscription.id);
-
-          if (zeroUsageFlagError) {
-            console.warn("[Extension Sync] Zero-usage flag update failed, using description fallback:", zeroUsageFlagError);
-            await supabase
-              .from("subscriptions")
-              .update({ description: `${matchingSubscription.description || ""} | zero-usage-alert`.trim() })
-              .eq("id", matchingSubscription.id);
-          }
-
-          await sendZeroUsageAlertEmail(userId, normalizedDomain || matchingSubscription.name || "your subscription");
-        }
+        // Unused-subscription alerts are sent by the daily smart-alert job (with dedupe), not
+        // here: this request means the subscription is being used right now.
+        const zeroUsageTriggered = false;
 
         const subscriptionForCost = updatedSubscription || matchingSubscription;
         const monthlyPrice = subscriptionForCost
@@ -4127,6 +4301,8 @@ runtimeDeno?.serve?.(async (req: Request) => {
           createdDomains,
           updatedSubscriptionId: updatedSubscription?.id || null,
           zeroUsageTriggered,
+          countedActiveDay,
+          usageDate: usageDateKey,
           costPerUse: Number(costPerUse.toFixed(2)),
         });
       } catch (error) {

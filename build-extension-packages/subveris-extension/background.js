@@ -20,6 +20,7 @@ globalThis.browser = browser;
 globalThis.chrome = browser;
 const DEFAULT_API_URL = 'https://xuilgccacufwinvkocfl.supabase.co/functions/v1';
 let gmailOAuthFlowInProgress = false;
+let lastKnownSubscriptionsRefresh = 0;
 
 function rehydrateAuthFromSubverisTabs() {
   if (!browser.tabs || typeof browser.tabs.query !== 'function') {
@@ -123,10 +124,14 @@ browser.tabs?.onActivated?.addListener(() => {
 browser.tabs?.onUpdated?.addListener((tabId, changeInfo, tab) => {
   if (tab && typeof tab.url === 'string' && /https:\/\/(?:www\.)?subveris\.com\//.test(tab.url) && changeInfo.status === 'complete') {
     rehydrateAuthFromSubverisTabs();
+    // Pick up subscriptions the user just added, so their usage is measured
+    // right away instead of after the next hourly refresh.
+    if (Date.now() - lastKnownSubscriptionsRefresh > 60 * 1000) {
+      lastKnownSubscriptionsRefresh = Date.now();
+      loadKnownSubscriptions();
+    }
   }
 });
-
-const ZERO_USAGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 // Subscription domain mapping
 const SUBSCRIPTION_MAPPING = {
@@ -371,14 +376,15 @@ function loadKnownSubscriptions() {
           return;
         }
 
-        const domain = (sub.website_domain || sub.website || sub.domain || '').replace(/^https?:\/\//i, '').replace(/^www\./i, '').toLowerCase();
+        const domain = normalizeHost(sub.website_domain || sub.websiteDomain || sub.website_url || sub.websiteUrl || sub.website || sub.domain || '');
         const key = serviceName;
 
         merged[key] = {
           ...existingSubs[key],
           serviceName: key,
           subscriptionId: sub.id || existingSubs[key]?.subscriptionId || null,
-          domain: domain || existingSubs[key]?.domain || null,
+          status: sub.status || null,
+          domain: domain || null,
           detectedAt: existingSubs[key]?.detectedAt || Date.now(),
           lastSeen: existingSubs[key]?.lastSeen || Date.now(),
           source: 'api-subscriptions',
@@ -775,27 +781,6 @@ function ensureTierAccess(callback) {
   });
 }
 
-function updateZeroUsageSignal(domain, timeSpent, callback) {
-  browser.storage.local.get(['usageSignalHistory'], (result) => {
-    const history = result.usageSignalHistory || {};
-    const domainHistory = Array.isArray(history[domain]) ? history[domain] : [];
-    const now = Date.now();
-    const cutoff = now - ZERO_USAGE_WINDOW_MS;
-    const nextEntry = { timestamp: now, timeSpent };
-    const recentEntries = [...domainHistory, nextEntry].filter((entry) => entry.timestamp >= cutoff);
-    const hasPositiveUsage = recentEntries.some((entry) => entry.timeSpent > 0);
-    const isZeroUsage = timeSpent === 0 && !hasPositiveUsage;
-
-    history[domain] = recentEntries;
-    browser.storage.local.set({ usageSignalHistory: history }, () => {
-      if (browser.runtime.lastError) {
-        console.error('[Background] Failed to persist zero-usage signal history:', browser.runtime.lastError);
-      }
-      callback(Boolean(isZeroUsage));
-    });
-  });
-}
-
 function runCookieSessionScan() {
   browser.storage.local.get(['authToken', 'subverisApiUrl', 'subscription_status', 'cookieScanCompleted'], (result) => {
     const status = (result.subscription_status || 'free').toLowerCase();
@@ -880,134 +865,402 @@ function runCookieSessionScan() {
   });
 }
 
-function sendUsageTracking(domain, timeSpent, serviceName, serviceUrl, callback = () => {}) {
-  ensureTierAccess((allowed) => {
-    if (!allowed) {
-      console.log('[Background] Usage tracking skipped because the extension is not included in the current plan.');
-      callback({ success: false, error: 'An active Premium or Family plan is required.' });
+// ---------------------------------------------------------------------------
+// Usage tracking (extension 1.5+)
+//
+// Content scripts measure foreground time per page and report it here once a
+// minute as small heartbeats: activeSeconds (visible + focused + recent input,
+// or audible media), idleSeconds (visible but untouched) and backgroundSeconds
+// (open in a hidden tab, which never counts as use). Each heartbeat gets a
+// unique eventId and is persisted in a queue before it is sent, so a sleeping
+// service worker, a network error or a retry can never lose or double-count
+// usage: the API ignores an eventId it has already recorded.
+// ---------------------------------------------------------------------------
+const USAGE_QUEUE_KEY = 'usageQueue';
+const USAGE_QUEUE_LIMIT = 600;
+const USAGE_EVENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const USAGE_EVENT_MAX_ATTEMPTS = 20;
+const USAGE_FLUSH_ALARM = 'usage-flush';
+const TRACKING_HEARTBEAT_ALARM = 'usage-tracking-heartbeat';
+const EXTENSION_VERSION = (() => {
+  try { return browser.runtime.getManifest?.().version || 'unknown'; } catch { return 'unknown'; }
+})();
+let usageFlushInFlight = false;
+let usageFlushTimer = null;
+let usageQueueLock = Promise.resolve();
+
+// Service hints for well-known domains. The match against the user's own
+// subscriptions happens below; usage is only ever sent for a subscription the
+// user already tracks in Subveris.
+const USAGE_SERVICE_HINTS = {
+  'netflix.com': ['netflix'],
+  'spotify.com': ['spotify'],
+  'primevideo.com': ['prime video', 'amazon prime', 'prime'],
+  'amazon.com': ['amazon prime', 'prime'],
+  'disneyplus.com': ['disney'],
+  'music.youtube.com': ['youtube music', 'youtube premium', 'youtube'],
+  'youtube.com': ['youtube'],
+  'max.com': ['max', 'hbo'],
+  'hbomax.com': ['max', 'hbo'],
+  'hulu.com': ['hulu'],
+  'paramountplus.com': ['paramount'],
+  'peacocktv.com': ['peacock'],
+  'tv.apple.com': ['apple tv'],
+  'music.apple.com': ['apple music'],
+  'icloud.com': ['icloud'],
+  'viaplay.com': ['viaplay'],
+  'videoland.com': ['videoland'],
+  'crunchyroll.com': ['crunchyroll'],
+  'dazn.com': ['dazn'],
+  'twitch.tv': ['twitch'],
+  'deezer.com': ['deezer'],
+  'tidal.com': ['tidal'],
+  'audible.com': ['audible'],
+  'canva.com': ['canva'],
+  'chatgpt.com': ['chatgpt', 'openai'],
+  'chat.openai.com': ['chatgpt', 'openai'],
+  'claude.ai': ['claude'],
+  'gemini.google.com': ['gemini', 'google ai'],
+  'perplexity.ai': ['perplexity'],
+  'notion.so': ['notion'],
+  'notion.com': ['notion'],
+  'github.com': ['github'],
+  'figma.com': ['figma'],
+  'linkedin.com': ['linkedin'],
+  'grammarly.com': ['grammarly'],
+  'dropbox.com': ['dropbox'],
+  'office.com': ['microsoft 365', 'office 365'],
+  'microsoft365.com': ['microsoft 365', 'office 365'],
+  'adobe.com': ['adobe'],
+  'everand.com': ['everand', 'scribd'],
+  'scribd.com': ['scribd', 'everand'],
+  'readly.com': ['readly'],
+  'nytimes.com': ['new york times', 'nytimes', 'nyt'],
+  'wsj.com': ['wall street journal', 'wsj'],
+  'medium.com': ['medium'],
+  'duolingo.com': ['duolingo'],
+  'tinder.com': ['tinder'],
+  'hellofresh.com': ['hellofresh', 'hello fresh'],
+  'playstation.com': ['playstation'],
+  'xbox.com': ['xbox', 'game pass'],
+  'strava.com': ['strava'],
+  'onepeloton.com': ['peloton'],
+  'headspace.com': ['headspace'],
+  'calm.com': ['calm'],
+  'masterclass.com': ['masterclass'],
+  'skillshare.com': ['skillshare'],
+  'coursera.org': ['coursera'],
+  'patreon.com': ['patreon'],
+  'nordvpn.com': ['nordvpn'],
+};
+const GENERIC_DOMAIN_LABELS = new Set(['google', 'apple', 'microsoft', 'live', 'outlook', 'office', 'yahoo', 'mail', 'login', 'account', 'accounts', 'app', 'web']);
+const SECOND_LEVEL_SUFFIXES = new Set(['co', 'com', 'org', 'net', 'ac', 'gov', 'edu']);
+
+// Heartbeats carry the browser's local calendar date, so the API must use the
+// same time zone to accept them for that day.
+function browserTimeZone(fallback) {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || fallback || 'UTC';
+  } catch {
+    return fallback || 'UTC';
+  }
+}
+
+function normalizeHost(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .split('/')[0]
+    .replace(/:\d+$/, '');
+}
+
+function registrableDomain(hostname) {
+  const parts = normalizeHost(hostname).split('.').filter(Boolean);
+  if (parts.length <= 2) return parts.join('.');
+  const last = parts[parts.length - 1];
+  const secondLast = parts[parts.length - 2];
+  if (last.length === 2 && SECOND_LEVEL_SUFFIXES.has(secondLast)) {
+    return parts.slice(-3).join('.');
+  }
+  return parts.slice(-2).join('.');
+}
+
+function hostMatches(hostname, domain) {
+  return Boolean(domain) && (hostname === domain || hostname.endsWith(`.${domain}`));
+}
+
+function normalizeServiceText(value) {
+  return ` ${String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+}
+
+function nameHasKeyword(name, keyword) {
+  return normalizeServiceText(name).includes(normalizeServiceText(keyword));
+}
+
+// Pure function (exported for tests): which of the user's subscriptions does
+// this hostname belong to? Most specific evidence wins: the subscription's own
+// website domain, then a known service hint, then the site's name.
+function matchSubscriptionForHost(hostnameInput, subscriptions) {
+  const hostname = normalizeHost(hostnameInput);
+  if (!hostname || !Array.isArray(subscriptions)) return null;
+  const candidates = subscriptions.filter((sub) => sub && sub.subscriptionId && sub.serviceName);
+  if (!candidates.length) return null;
+
+  let best = null;
+  for (const sub of candidates) {
+    const domain = normalizeHost(sub.domain);
+    if (hostMatches(hostname, domain) && (!best || domain.length > best.domain.length)) {
+      best = { sub, domain };
+    }
+  }
+  if (best) return { ...best.sub, matchedDomain: best.domain, matchedBy: 'domain' };
+
+  const hintDomain = Object.keys(USAGE_SERVICE_HINTS)
+    .filter((domain) => hostMatches(hostname, domain))
+    .sort((a, b) => b.length - a.length)[0];
+  if (hintDomain) {
+    for (const keyword of USAGE_SERVICE_HINTS[hintDomain]) {
+      const sub = candidates.find((candidate) => !candidate.domain && nameHasKeyword(candidate.serviceName, keyword))
+        || candidates.find((candidate) => nameHasKeyword(candidate.serviceName, keyword));
+      if (sub) return { ...sub, matchedDomain: hintDomain, matchedBy: 'service' };
+    }
+    return null;
+  }
+
+  const root = registrableDomain(hostname);
+  const label = root.split('.')[0];
+  if (label.length >= 4 && !GENERIC_DOMAIN_LABELS.has(label)) {
+    const compact = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const sub = candidates.find((candidate) => !candidate.domain && (
+      nameHasKeyword(candidate.serviceName, label) || compact(candidate.serviceName) === label
+    ));
+    if (sub) return { ...sub, matchedDomain: root, matchedBy: 'name' };
+  }
+  return null;
+}
+
+function getKnownTrackableSubscriptions(callback) {
+  browser.storage.local.get(['detectedSubscriptions'], (result) => {
+    const subs = Object.values(result.detectedSubscriptions || {})
+      .filter((sub) => sub && sub.subscriptionId && sub.requiresReview !== true && sub.isDetectedCandidate !== true)
+      .filter((sub) => !['deleted', 'canceled', 'cancelled'].includes(String(sub.status || '').toLowerCase()));
+    callback(subs);
+  });
+}
+
+function resolveUsageTarget(hostname, callback) {
+  getSubscriptionStatus((status) => {
+    if (!isTierAllowed(status)) {
+      callback({ track: false, reason: 'plan' });
       return;
     }
-
-    updateZeroUsageSignal(domain, timeSpent, (isZeroUsage) => {
-      browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl', 'accountTimeZone'], (result) => {
-        const token = result.supabaseAuthToken || result.authToken;
-        const apiUrl = result.subverisApiUrl || DEFAULT_API_URL;
-        const accountTimeZone = result.accountTimeZone || 'UTC';
-        const timeZoneQuery = `timeZone=${encodeURIComponent(accountTimeZone)}`;
-
-        if (!token) {
-          console.error('[Background] No auth token found for TRACK_USAGE');
-          callback({ success: false, error: 'No authenticated session token found.' });
-          return;
-        }
-
-        const payload = JSON.stringify({
-          domain,
-          serviceUrl,
-          serviceName,
-          timeSpent,
-          isZeroUsage,
-          rollingWindowDays: 30
-        });
-
-        const usageTrackingEndpoints = [
-          { key: 'EXTENSION_USAGE_SYNC', url: `${apiUrl}/api/extension/usage-sync?${timeZoneQuery}` },
-          { key: 'LEGACY_TRACK_USAGE', url: `${apiUrl}/api/track-usage-for-all-members?${timeZoneQuery}` },
-          { key: 'TRACK_USAGE_FALLBACK', url: `${apiUrl}/api/track-usage-by-domain?${timeZoneQuery}` }
-        ];
-
-        const tryUsageTrackingEndpoint = (index) => {
-          const endpoint = usageTrackingEndpoints[index];
-          if (!endpoint) {
-            console.warn('[Background] All usage tracking endpoints returned a failure. Skipping tracking silently.');
-            callback({ success: false, error: 'Usage tracking unavailable on all configured endpoints.' });
-            return;
-          }
-
-          fetch(endpoint.url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}`
-            },
-            body: payload,
-            keepalive: true
-          }).then((response) => {
-            console.log(`[Background] ${endpoint.key} response status:`, response.status);
-            if (!response.ok) {
-              const isExpectedMissingRoute = response.status === 404;
-              const hasMoreEndpoints = index < usageTrackingEndpoints.length - 1;
-
-              if (isExpectedMissingRoute && hasMoreEndpoints) {
-                console.warn(`[Background] ${endpoint.key} returned 404; trying the next usage tracking endpoint.`);
-                return tryUsageTrackingEndpoint(index + 1);
-              }
-
-              if (isExpectedMissingRoute) {
-                console.info('[Background] No matching subscription for usage tracking domain; tracking skipped until it is added.');
-                callback({ success: true, skipped: true, reason: 'subscription_not_found' });
-                return;
-              }
-
-              console.warn(`[Background] ${endpoint.key} request failed:`, response.status, response.statusText);
-              if (hasMoreEndpoints) {
-                return tryUsageTrackingEndpoint(index + 1);
-              }
-              return callback({ success: false, error: `HTTP ${response.status}` });
-            }
-
-            console.log(`[Background] ${endpoint.key} successful for:`, domain);
-            return response.json().then((body) => callback({ success: true, body })).catch(() => callback({ success: true }));
-          }).catch((error) => {
-            console.warn(`[Background] ${endpoint.key} fetch failed:`, error?.message || error);
-            const hasMoreEndpoints = index < usageTrackingEndpoints.length - 1;
-            if (hasMoreEndpoints) {
-              return tryUsageTrackingEndpoint(index + 1);
-            }
-            console.error('[Background] Failed all usage tracking fetch attempts:', error);
-            callback({ success: false, error: error?.message || 'Usage tracking request failed.' });
-          });
-        };
-
-        tryUsageTrackingEndpoint(0);
+    getKnownTrackableSubscriptions((subs) => {
+      const match = matchSubscriptionForHost(hostname, subs);
+      if (!match) {
+        callback({ track: false, reason: subs.length ? 'not-a-subscription' : 'no-subscriptions-loaded' });
+        return;
+      }
+      callback({
+        track: true,
+        subscriptionId: match.subscriptionId,
+        serviceName: match.serviceName,
+        domain: match.matchedDomain,
       });
     });
   });
 }
 
-function sendUsageTrackingFallback(domain, timeSpent, token, apiUrl, serviceName, serviceUrl, callback = () => {}) {
-  const payload = JSON.stringify({
-    domain,
-    serviceUrl,
-    serviceName,
-    timeSpent,
-    isZeroUsage: false,
-    rollingWindowDays: 30
+function withUsageQueue(mutator) {
+  const run = () => new Promise((resolve) => {
+    browser.storage.local.get([USAGE_QUEUE_KEY], (result) => {
+      const queue = Array.isArray(result[USAGE_QUEUE_KEY]) ? result[USAGE_QUEUE_KEY] : [];
+      const next = mutator(queue);
+      if (!next) { resolve(queue); return; }
+      browser.storage.local.set({ [USAGE_QUEUE_KEY]: next }, () => resolve(next));
+    });
   });
-  const url = `${apiUrl}/api/track-usage-by-domain`;
+  usageQueueLock = usageQueueLock.then(run, run);
+  return usageQueueLock;
+}
 
-  fetch(url, {
+function isValidUsageEvent(event) {
+  return Boolean(event)
+    && typeof event.eventId === 'string' && /^[A-Za-z0-9:_-]{8,128}$/.test(event.eventId)
+    && typeof event.usageDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(event.usageDate)
+    && typeof event.subscriptionId === 'string'
+    && [event.activeSeconds, event.idleSeconds, event.backgroundSeconds].every((value) => Number.isFinite(value) && value >= 0)
+    && (event.activeSeconds + event.idleSeconds + event.backgroundSeconds) > 0;
+}
+
+function enqueueUsageEvent(event) {
+  const clamp = (value, max) => Math.max(0, Math.min(max, Math.round(Number(value) || 0)));
+  const normalized = {
+    eventId: String(event.eventId || ''),
+    subscriptionId: String(event.subscriptionId || ''),
+    serviceName: String(event.serviceName || '').slice(0, 120),
+    domain: normalizeHost(event.domain),
+    serviceUrl: typeof event.serviceUrl === 'string' ? event.serviceUrl.slice(0, 300) : null,
+    usageDate: String(event.usageDate || ''),
+    activeSeconds: clamp(event.activeSeconds, 3600),
+    idleSeconds: clamp(event.idleSeconds, 3600),
+    backgroundSeconds: clamp(event.backgroundSeconds, 6 * 3600),
+    newSession: event.newSession === true,
+    createdAt: Date.now(),
+    attempts: 0,
+  };
+  if (!isValidUsageEvent(normalized)) return Promise.resolve(false);
+  return withUsageQueue((queue) => {
+    if (queue.some((item) => item.eventId === normalized.eventId)) return null;
+    const fresh = queue.filter((item) => Date.now() - Number(item.createdAt || 0) < USAGE_EVENT_MAX_AGE_MS);
+    fresh.push(normalized);
+    return fresh.slice(-USAGE_QUEUE_LIMIT);
+  }).then(() => true);
+}
+
+function scheduleUsageFlush(delayMs = 2000) {
+  if (usageFlushTimer) clearTimeout(usageFlushTimer);
+  usageFlushTimer = setTimeout(() => {
+    usageFlushTimer = null;
+    flushUsageQueue();
+  }, delayMs);
+}
+
+function postUsageEvent(apiUrl, token, timeZone, event) {
+  return fetch(`${apiUrl}/api/extension/usage-sync?timeZone=${encodeURIComponent(timeZone)}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`
+      'Authorization': `Bearer ${token}`,
     },
-    body: payload,
-    keepalive: true
-  }).then((response) => {
-    console.log('[Background] TRACK_USAGE fallback response status:', response.status);
-    if (!response.ok) {
-      console.error('[Background] TRACK_USAGE fallback request failed:', response.status, response.statusText);
-      response.text().then((error) => callback({ success: false, error: error || `HTTP ${response.status}` }));
-    } else {
-      console.log('[Background] TRACK_USAGE fallback successful for:', domain);
-      response.json().then((body) => callback({ success: true, body })).catch(() => callback({ success: true }));
-    }
-  }).catch((error) => {
-    console.error('[Background] Failed TRACK_USAGE fallback fetch:', error);
-    callback({ success: false, error: error.message || 'Usage tracking request failed.' });
+    body: JSON.stringify({
+      eventId: event.eventId,
+      subscriptionId: event.subscriptionId,
+      serviceName: event.serviceName,
+      domain: event.domain,
+      serviceUrl: event.serviceUrl,
+      usageDate: event.usageDate,
+      activeSeconds: event.activeSeconds,
+      idleSeconds: event.idleSeconds,
+      backgroundSeconds: event.backgroundSeconds,
+      newSession: event.newSession,
+      extensionVersion: EXTENSION_VERSION,
+    }),
   });
 }
+
+// Sends queued heartbeats one by one. Delivered, duplicate or permanently
+// rejected events leave the queue; network and server errors keep them for
+// the next alarm (at most USAGE_EVENT_MAX_ATTEMPTS tries within 7 days).
+async function flushUsageQueue() {
+  if (usageFlushInFlight) return;
+  usageFlushInFlight = true;
+  try {
+    const stored = await new Promise((resolve) => browser.storage.local.get(
+      ['authToken', 'supabaseAuthToken', 'subverisApiUrl', 'accountTimeZone', 'subscription_status', USAGE_QUEUE_KEY],
+      resolve,
+    ));
+    const queue = Array.isArray(stored[USAGE_QUEUE_KEY]) ? stored[USAGE_QUEUE_KEY] : [];
+    if (!queue.length) return;
+
+    if (!isTierAllowed(String(stored.subscription_status || 'free').toLowerCase())) {
+      // Usage is not stored for the Free plan; do not keep it around either.
+      await withUsageQueue(() => []);
+      return;
+    }
+
+    let token = stored.supabaseAuthToken || stored.authToken;
+    if (!token) return;
+    const apiUrl = normalizeApiUrl(stored.subverisApiUrl || DEFAULT_API_URL);
+    const timeZone = browserTimeZone(stored.accountTimeZone);
+    const done = new Set();
+    const failed = new Set();
+    let refreshedSession = false;
+
+    for (const event of queue.slice(0, 50)) {
+      let response = null;
+      try {
+        response = await postUsageEvent(apiUrl, token, timeZone, event);
+        if (response.status === 401 && !refreshedSession) {
+          refreshedSession = true;
+          const refreshed = await new Promise((resolve) => refreshOpaqueSessionFromStoredRawToken(resolve));
+          if (!refreshed) break;
+          const updated = await new Promise((resolve) => browser.storage.local.get(['authToken', 'supabaseAuthToken'], resolve));
+          token = updated.supabaseAuthToken || updated.authToken;
+          response = await postUsageEvent(apiUrl, token, timeZone, event);
+        }
+      } catch (error) {
+        console.info('[Background] Usage heartbeat will be retried (network):', error?.message || error);
+        failed.add(event.eventId);
+        break;
+      }
+
+      if (response.ok || response.status === 404 || response.status === 403 || response.status === 400) {
+        // 404: the site is no longer one of the user's subscriptions.
+        // 403: the plan no longer includes tracking. 400: malformed (never retried).
+        done.add(event.eventId);
+        continue;
+      }
+      if (response.status === 401) break;
+      failed.add(event.eventId);
+      break;
+    }
+
+    await withUsageQueue((current) => current
+      .filter((item) => !done.has(item.eventId))
+      .map((item) => (failed.has(item.eventId) ? { ...item, attempts: Number(item.attempts || 0) + 1 } : item))
+      .filter((item) => Number(item.attempts || 0) < USAGE_EVENT_MAX_ATTEMPTS)
+      .filter((item) => Date.now() - Number(item.createdAt || 0) < USAGE_EVENT_MAX_AGE_MS));
+
+    if (done.size > 0 && queue.length > done.size && failed.size === 0) {
+      scheduleUsageFlush(500);
+    }
+  } catch (error) {
+    console.warn('[Background] Usage queue flush failed:', error);
+  } finally {
+    usageFlushInFlight = false;
+  }
+}
+
+// Hourly "the extension is running" ping. It lets Subveris tell "you did not
+// use this" apart from "we could not measure it" (browser closed, extension off).
+function sendTrackingHeartbeat() {
+  browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl', 'accountTimeZone', 'subscription_status'], (stored) => {
+    const token = stored.supabaseAuthToken || stored.authToken;
+    if (!token || !isTierAllowed(String(stored.subscription_status || 'free').toLowerCase())) return;
+    const apiUrl = normalizeApiUrl(stored.subverisApiUrl || DEFAULT_API_URL);
+    const timeZone = browserTimeZone(stored.accountTimeZone);
+    fetch(`${apiUrl}/api/extension/usage-sync?timeZone=${encodeURIComponent(timeZone)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ heartbeatOnly: true, extensionVersion: EXTENSION_VERSION }),
+    }).catch(() => {});
+  });
+}
+
+function ensureUsageAlarms() {
+  if (!browser.alarms || typeof browser.alarms.get !== 'function') return;
+  // alarms.create() resets an existing alarm, so only create missing ones;
+  // otherwise every service-worker wake-up would postpone the hourly ping.
+  browser.alarms.get(USAGE_FLUSH_ALARM, (alarm) => {
+    if (!alarm) browser.alarms.create(USAGE_FLUSH_ALARM, { periodInMinutes: 1 });
+  });
+  browser.alarms.get(TRACKING_HEARTBEAT_ALARM, (alarm) => {
+    if (!alarm) browser.alarms.create(TRACKING_HEARTBEAT_ALARM, { delayInMinutes: 1, periodInMinutes: 60 });
+  });
+}
+
+globalThis.matchSubscriptionForHost = matchSubscriptionForHost;
+globalThis.isValidUsageEvent = isValidUsageEvent;
+globalThis.registrableDomain = registrableDomain;
+
+ensureUsageAlarms();
+browser.alarms?.onAlarm.addListener((alarm) => {
+  if (alarm.name === USAGE_FLUSH_ALARM) flushUsageQueue();
+  if (alarm.name === TRACKING_HEARTBEAT_ALARM) sendTrackingHeartbeat();
+});
+
 
 // Listen for messages from content script
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -1120,10 +1373,35 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 
-  if (request.type === 'TRACK_USAGE') {
-    console.log('[Background] TRACK_USAGE request for domain:', request.domain, 'timeSpent:', request.timeSpent);
-    sendUsageTracking(request.domain, request.timeSpent, request.serviceName, request.serviceUrl, sendResponse);
+  if (request.type === 'SHOULD_TRACK_USAGE') {
+    const hostname = normalizeHost(request.hostname || sender?.tab?.url || '');
+    resolveUsageTarget(hostname, sendResponse);
     return true;
+  }
+
+  if (request.type === 'USAGE_HEARTBEAT') {
+    const event = request.event || {};
+    const hostname = normalizeHost(sender?.tab?.url || event.domain || '');
+    // Re-check the match here: a content script cannot report usage for a
+    // subscription that does not belong to the page it runs on.
+    resolveUsageTarget(hostname, (target) => {
+      if (!target.track || target.subscriptionId !== event.subscriptionId) {
+        sendResponse({ queued: false, reason: target.reason || 'mismatch' });
+        return;
+      }
+      enqueueUsageEvent({ ...event, serviceName: target.serviceName, domain: target.domain }).then((queued) => {
+        if (queued) scheduleUsageFlush(event.final ? 200 : 2000);
+        sendResponse({ queued });
+      });
+    });
+    return true;
+  }
+
+  if (request.type === 'TRACK_USAGE') {
+    // Pre-1.5 content scripts (still open in old tabs after an update) reported
+    // "time the tab was open", which is not real usage. Ignore it.
+    sendResponse({ success: true, skipped: true, reason: 'legacy-usage-ignored' });
+    return false;
   }
 
   if (request.type === 'CHECKOUT_OVERLAP') {

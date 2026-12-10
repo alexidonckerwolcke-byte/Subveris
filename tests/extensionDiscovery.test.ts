@@ -510,3 +510,52 @@ describe('buildDiscoverySyncPayload', () => {
     });
   });
 });
+
+describe('extension usage tracking (1.5)', () => {
+  const subscriptions = [
+    { subscriptionId: 'netflix', serviceName: 'Netflix', domain: null },
+    { subscriptionId: 'spotify', serviceName: 'Spotify Family', domain: null },
+    { subscriptionId: 'google-one', serviceName: 'Google One', domain: 'one.google.com' },
+    { subscriptionId: 'max', serviceName: 'HBO Max', domain: null },
+    { subscriptionId: 'guardian', serviceName: 'The Guardian', domain: null },
+    { subscriptionId: 'strato', serviceName: 'Strato hosting', domain: 'strato.de' },
+  ];
+
+  it('matches pages only to subscriptions the user already tracks', async () => {
+    await import('../extension/background.js');
+    const match = (host: string) => (globalThis as any).matchSubscriptionForHost(host, subscriptions)?.subscriptionId ?? null;
+
+    expect(match('www.netflix.com')).toBe('netflix');
+    expect(match('open.spotify.com')).toBe('spotify');
+    expect(match('play.max.com')).toBe('max');
+    expect(match('one.google.com')).toBe('google-one');
+    expect(match('strato.de')).toBe('strato');
+    expect(match('theguardian.com')).toBe('guardian');
+    // Not a subscription of this user, or only a look-alike domain.
+    expect(match('mail.google.com')).toBeNull();
+    expect(match('gemini.google.com')).toBeNull();
+    expect(match('youtube.com')).toBeNull();
+    expect(match('netflix.com.evil.example')).toBeNull();
+    expect(match('example.com')).toBeNull();
+  });
+
+  it('prefers the subscription website domain over name hints', async () => {
+    await import('../extension/background.js');
+    const result = (globalThis as any).matchSubscriptionForHost('www.netflix.com', [
+      { subscriptionId: 'a', serviceName: 'Netflix (old account)', domain: null },
+      { subscriptionId: 'b', serviceName: 'Streaming', domain: 'netflix.com' },
+    ]);
+    expect(result).toMatchObject({ subscriptionId: 'b', matchedBy: 'domain' });
+  });
+
+  it('rejects heartbeats without time or with an invalid id/date', async () => {
+    await import('../extension/background.js');
+    const valid = (globalThis as any).isValidUsageEvent;
+    const base = { eventId: 'evt-12345678', usageDate: '2026-12-10', subscriptionId: 'netflix', activeSeconds: 42, idleSeconds: 0, backgroundSeconds: 0 };
+    expect(valid(base)).toBe(true);
+    expect(valid({ ...base, activeSeconds: 0 })).toBe(false);
+    expect(valid({ ...base, eventId: 'bad id!' })).toBe(false);
+    expect(valid({ ...base, usageDate: '10/12/2026' })).toBe(false);
+    expect((globalThis as any).registrableDomain('news.bbc.co.uk')).toBe('bbc.co.uk');
+  });
+});

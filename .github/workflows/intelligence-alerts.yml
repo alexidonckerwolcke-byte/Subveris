@@ -1,0 +1,71 @@
+name: Smart Alerts
+
+on:
+  schedule:
+    - cron: '41 7 * * *' # Daily: price increases, unused/declining subscriptions, renewals, savings; monthly report on the 1st
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Compute alerts without sending email or writing the notification log'
+        required: false
+        type: boolean
+        default: false
+      monthly_report:
+        description: 'Also send the monthly report today (normally only on the 1st)'
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Run smart alert job
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          ADMIN_API_KEY: ${{ secrets.ADMIN_API_KEY }}
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
+          MONTHLY_REPORT: ${{ github.event.inputs.monthly_report }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_ANON_KEY}" ] || [ -z "${ADMIN_API_KEY}" ]; then
+            echo "SUPABASE_URL, SUPABASE_ANON_KEY, and ADMIN_API_KEY must be configured in the production environment."
+            exit 1
+          fi
+
+          query=""
+          if [ "${DRY_RUN:-false}" = "true" ]; then query="${query}&dryRun=true"; fi
+          if [ "${MONTHLY_REPORT:-false}" = "true" ]; then query="${query}&report=monthly"; fi
+          endpoint="${SUPABASE_URL}/functions/v1/api/admin/intelligence-alerts"
+          if [ -n "${query}" ]; then endpoint="${endpoint}?${query#&}"; fi
+
+          response_file="$(mktemp)"
+          status_code="$(curl --silent --show-error --max-time 300 --output "${response_file}" --write-out '%{http_code}' \
+            --request POST \
+            --header "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+            --header "apikey: ${SUPABASE_ANON_KEY}" \
+            --header "x-api-key: ${ADMIN_API_KEY}" \
+            "${endpoint}")"
+
+          cat "${response_file}"
+          echo
+
+          if [ "${status_code}" -lt 200 ] || [ "${status_code}" -ge 300 ]; then
+            echo "Smart alert job failed with HTTP ${status_code}."
+            exit 1
+          fi
+
+          python3 - "${response_file}" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as response_file:
+              payload = json.load(response_file)
+
+          if payload.get("success") is not True:
+              print("Some smart alerts could not be sent. Check the function logs and the email provider secrets.")
+              raise SystemExit(1)
+          PY

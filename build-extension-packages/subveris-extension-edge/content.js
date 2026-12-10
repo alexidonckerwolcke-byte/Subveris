@@ -2,35 +2,14 @@
 // Safari 15+, Firefox, and Edge use 'browser' global
 // Chrome uses 'chrome' global, so provide it as 'browser' for compatibility
 const browser = globalThis.browser || globalThis.chrome;
-const EXTENSION_BUILD = '1.4.0';
+const EXTENSION_BUILD = '1.5.0';
 
-let startTime = Date.now();
 let cachedAuthToken = null;
 let lastForwardedAuthKey = null;
 let authForwardInFlightKey = null;
 let pricingScanTimer = null;
 let pricingObserver = null;
-let usageSessionActive = null;
 let checkoutOverlapFingerprint = null;
-
-const USAGE_SESSION_INACTIVITY_MS = 30 * 60 * 1000;
-
-function initializeUsageSession() {
-  if (isSubverisPage()) return;
-  const domain = getRootDomain(window.location.hostname);
-  const key = `subveris-usage-activity:${domain}`;
-  const now = Date.now();
-
-  try {
-    browser.storage.local.get([key], (result) => {
-      const lastActivity = Number(result?.[key] || 0);
-      usageSessionActive = !lastActivity || now - lastActivity >= USAGE_SESSION_INACTIVITY_MS;
-      browser.storage.local.set({ [key]: now });
-    });
-  } catch {
-    usageSessionActive = true;
-  }
-}
 
 function isExtensionContextInvalidated(error) {
   return String(error?.message || error || '').toLowerCase().includes('extension context invalidated');
@@ -354,36 +333,197 @@ function getAuthToken() {
   });
 }
 
-function sendUsageTracking(domain, timeSpent) {
-  const serviceName = getServiceNameFromDomain(domain);
-  const serviceUrl = window.location.href;
-  const success = sendMessageToBackground({ type: 'TRACK_USAGE', domain, serviceName, serviceUrl, timeSpent }, (response, err) => {
-    if (err) {
-      if (isExtensionContextInvalidated(err)) {
-        console.info('[Extension] Usage tracking was skipped because the extension context was reloaded.');
-      } else {
-        console.error('[Extension] TRACK_USAGE message failed:', err.message || err);
-        console.log('[Extension] If this error persists, reload the page after reloading the extension.');
-      }
-      return;
-    }
-    if (response?.skipped) {
-      console.info('[Extension] Usage tracking skipped because this domain is not in Subveris yet:', domain);
-    } else if (!response?.success) {
-      console.warn('[Extension] TRACK_USAGE was not accepted by the API:', response?.error || response);
-    } else {
-      console.log('[Extension] Usage tracking successful for:', domain);
-    }
-  });
+// ---------------------------------------------------------------------------
+// Activity tracking (extension 1.5+)
+//
+// Only runs on sites that belong to a subscription the user tracks in
+// Subveris. Every 5 seconds the current state is classified:
+//   active     - tab visible + window focused + mouse/keyboard/scroll/touch input
+//                in the last 60 s, or audible media playing (music in a
+//                background tab is real use of a music service)
+//   idle       - tab visible but nobody touched it for over 60 s and nothing plays
+//   background - tab hidden and silent (never counted as use)
+// Time is reported once a minute and when the tab is hidden or closed.
+// ---------------------------------------------------------------------------
+const USAGE_TICK_MS = 5000;
+const USAGE_FLUSH_MS = 60 * 1000;
+const USAGE_INPUT_WINDOW_MS = 60 * 1000;
+const USAGE_MAX_TICK_GAP_MS = 15 * 1000;
+const USAGE_SESSION_GAP_MS = 30 * 60 * 1000;
+const USAGE_BACKGROUND_FLUSH_SECONDS = 10 * 60;
 
-  if (!success) {
-    if (isExtensionContextInvalidated(new Error('Background message failed to send.'))) {
-      console.info('[Extension] Usage tracking was deferred because the extension context was invalidated.');
-    } else {
-      console.error('[Extension] TRACK_USAGE message could not be sent to background.');
-      console.log('[Extension] Reload the page after reloading the extension in chrome://extensions/');
-    }
+const usageTracker = {
+  target: null,
+  lastInputAt: Date.now(),
+  lastTickAt: Date.now(),
+  lastFlushAt: Date.now(),
+  dayKey: null,
+  activeMs: 0,
+  idleMs: 0,
+  backgroundMs: 0,
+  sessionReported: false,
+  tickTimer: null,
+  stopped: false,
+};
+
+function localDateKey(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function createUsageEventId() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function isAudibleMediaPlaying() {
+  try {
+    return Array.from(document.querySelectorAll('video, audio')).some((media) =>
+      !media.paused && !media.ended && !media.muted && media.volume > 0 && media.readyState > 2);
+  } catch {
+    return false;
   }
+}
+
+function classifyUsageState(now) {
+  if (isAudibleMediaPlaying()) return 'active';
+  if (document.visibilityState !== 'visible') return 'background';
+  const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+  if (focused && now - usageTracker.lastInputAt <= USAGE_INPUT_WINDOW_MS) return 'active';
+  return 'idle';
+}
+
+function accumulateUsage(now = Date.now()) {
+  if (!usageTracker.target || usageTracker.stopped) return;
+  // A long gap means the computer slept or the tab was frozen: that time is
+  // unknown, so only a short slice of it is attributed to the current state.
+  const elapsed = Math.max(0, Math.min(now - usageTracker.lastTickAt, USAGE_MAX_TICK_GAP_MS));
+  usageTracker.lastTickAt = now;
+  const today = localDateKey(new Date(now));
+  if (usageTracker.dayKey && usageTracker.dayKey !== today) {
+    // Midnight: close yesterday's numbers before counting today's.
+    flushUsage(false);
+  }
+  usageTracker.dayKey = today;
+  const state = classifyUsageState(now);
+  if (state === 'active') usageTracker.activeMs += elapsed;
+  else if (state === 'idle') usageTracker.idleMs += elapsed;
+  else usageTracker.backgroundMs += elapsed;
+}
+
+function stopUsageTracking() {
+  usageTracker.stopped = true;
+  if (usageTracker.tickTimer) clearInterval(usageTracker.tickTimer);
+  usageTracker.tickTimer = null;
+}
+
+function takeSessionFlag(callback) {
+  // A "session" is a visit after at least 30 minutes without activity on this service.
+  const key = `subveris-usage-last-active:${usageTracker.target.subscriptionId}`;
+  try {
+    browser.storage.local.get([key], (result) => {
+      if (browser.runtime.lastError) { callback(false); return; }
+      const lastActive = Number(result?.[key] || 0);
+      const now = Date.now();
+      browser.storage.local.set({ [key]: now });
+      callback(!lastActive || now - lastActive >= USAGE_SESSION_GAP_MS);
+    });
+  } catch (error) {
+    if (isExtensionContextInvalidated(error)) stopUsageTracking();
+    callback(false);
+  }
+}
+
+function flushUsage(final) {
+  if (!usageTracker.target || usageTracker.stopped) return;
+  const activeSeconds = Math.round(usageTracker.activeMs / 1000);
+  const idleSeconds = Math.round(usageTracker.idleMs / 1000);
+  const backgroundSeconds = Math.round(usageTracker.backgroundMs / 1000);
+  const hasForegroundTime = activeSeconds > 0 || idleSeconds > 0;
+  if (!hasForegroundTime && !(final && backgroundSeconds > 0) && backgroundSeconds < USAGE_BACKGROUND_FLUSH_SECONDS) {
+    return;
+  }
+
+  const usageDate = usageTracker.dayKey || localDateKey();
+  usageTracker.activeMs = 0;
+  usageTracker.idleMs = 0;
+  usageTracker.backgroundMs = 0;
+  usageTracker.lastFlushAt = Date.now();
+
+  const send = (newSession) => {
+    const event = {
+      eventId: createUsageEventId(),
+      subscriptionId: usageTracker.target.subscriptionId,
+      domain: usageTracker.target.domain,
+      serviceUrl: window.location.origin,
+      usageDate,
+      activeSeconds,
+      idleSeconds,
+      backgroundSeconds,
+      newSession,
+      final: Boolean(final),
+    };
+    sendMessageToBackground({ type: 'USAGE_HEARTBEAT', event }, (response, error) => {
+      if (error && isExtensionContextInvalidated(error)) stopUsageTracking();
+    });
+  };
+
+  if (activeSeconds > 0 && !usageTracker.sessionReported) {
+    usageTracker.sessionReported = true;
+    takeSessionFlag(send);
+  } else {
+    if (activeSeconds > 0) {
+      try {
+        browser.storage.local.set({ [`subveris-usage-last-active:${usageTracker.target.subscriptionId}`]: Date.now() });
+      } catch {}
+    }
+    send(false);
+  }
+}
+
+function markUserInput() {
+  usageTracker.lastInputAt = Date.now();
+}
+
+function startUsageTracking() {
+  if (isSubverisPage() || window.top !== window) return;
+  sendMessageToBackground({ type: 'SHOULD_TRACK_USAGE', hostname: window.location.hostname }, (response) => {
+    if (!response?.track || !response.subscriptionId) return;
+    usageTracker.target = {
+      subscriptionId: response.subscriptionId,
+      serviceName: response.serviceName,
+      domain: response.domain,
+    };
+    const now = Date.now();
+    usageTracker.lastTickAt = now;
+    usageTracker.lastFlushAt = now;
+    usageTracker.lastInputAt = now;
+    usageTracker.dayKey = localDateKey();
+    console.log(`[Extension] Measuring active use of ${response.serviceName} on this page.`);
+
+    ['pointerdown', 'pointermove', 'keydown', 'wheel', 'scroll', 'touchstart'].forEach((eventName) => {
+      window.addEventListener(eventName, markUserInput, { passive: true, capture: true });
+    });
+    window.addEventListener('focus', markUserInput);
+
+    usageTracker.tickTimer = setInterval(() => {
+      const tickNow = Date.now();
+      accumulateUsage(tickNow);
+      if (tickNow - usageTracker.lastFlushAt >= USAGE_FLUSH_MS) flushUsage(false);
+    }, USAGE_TICK_MS);
+
+    document.addEventListener('visibilitychange', () => {
+      accumulateUsage();
+      if (document.visibilityState === 'hidden') flushUsage(true);
+      else markUserInput();
+    });
+    window.addEventListener('pagehide', () => {
+      accumulateUsage();
+      flushUsage(true);
+    });
+  });
 }
 
 function showSubscriptionOverlapWarning(merchantName, matches, emailStatus) {
@@ -562,8 +702,6 @@ function saveDiscoveredPrice(priceData) {
     frequency: priceData.frequency || null,
     source: priceData.source || 'content-dom-scan',
     hostname: window.location.hostname,
-    activeTimeSeconds: Math.max(0, Math.round((Date.now() - startTime) / 1000)),
-    isZeroUsage: false,
   };
 
   try {
@@ -753,7 +891,6 @@ function observePricingChanges() {
 console.log(`[Extension] Content script loaded on: ${window.location.hostname} (build ${EXTENSION_BUILD})`);
 
 // Initialize auth token immediately
-initializeUsageSession();
 getAuthToken().then((token) => {
   if (token) {
     console.log('[Extension] Auth token loaded on page load');
@@ -761,33 +898,6 @@ getAuthToken().then((token) => {
     console.log('[Extension] No auth token available yet - will check at unload');
   }
 });
-
-function trackUsageIfNeeded() {
-  if (window.__subverisUsageSent || isSubverisPage()) return;
-  if (usageSessionActive !== true) {
-    console.log('[Extension] Skipping repeat usage while the domain session is still active.');
-    return;
-  }
-
-  const endTime = Date.now();
-  const timeSpent = Math.round((endTime - startTime) / 1000);
-  const domain = getRootDomain(window.location.hostname);
-
-  console.log(`[Extension] Page unload detected. Time spent: ${timeSpent}s on ${window.location.hostname}`);
-
-  if (timeSpent < 10) {
-    console.log('[Extension] Skipping - less than 10 seconds');
-    return;
-  }
-
-  window.__subverisUsageSent = true;
-  console.log(`[Extension] Tracking usage for domain: ${domain}`);
-  // The background worker performs the authoritative plan check and can refresh stale status.
-  sendUsageTracking(domain, timeSpent);
-}
-
-// Record an active visit even when a single-page app keeps the tab alive.
-window.setTimeout(trackUsageIfNeeded, 10000);
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {
@@ -803,10 +913,4 @@ if (document.readyState === 'loading') {
   observePricingChanges();
 }
 
-window.addEventListener('pagehide', trackUsageIfNeeded);
-window.addEventListener('beforeunload', trackUsageIfNeeded);
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') {
-    trackUsageIfNeeded();
-  }
-});
+startUsageTracking();
