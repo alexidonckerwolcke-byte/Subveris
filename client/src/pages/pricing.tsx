@@ -69,7 +69,7 @@ export default function PricingPage() {
     {
       name: "Premium",
       tier: "premium",
-      price: "9,99 €",
+      price: "7,99 €",
       period: "month",
       description: "Know what you use and what to change — measured automatically.",
       features: [
@@ -451,11 +451,11 @@ export default function PricingPage() {
       offers: {
         "@type": "Offer",
         priceCurrency: "EUR",
-        price: plan.tier === "free" ? "0" : billingCycle === "yearly" ? plan.tier === "premium" ? "79.99" : "149.99" : plan.tier === "premium" ? "9.99" : "14.99",
+        price: plan.tier === "free" ? "0" : billingCycle === "yearly" ? plan.tier === "premium" ? "79.99" : "149.99" : plan.tier === "premium" ? "7.99" : "14.99",
         priceSpecification: {
           "@type": "UnitPriceSpecification",
           priceCurrency: "EUR",
-          price: plan.tier === "free" ? "0" : billingCycle === "yearly" ? plan.tier === "premium" ? "79.99" : "149.99" : plan.tier === "premium" ? "9.99" : "14.99",
+          price: plan.tier === "free" ? "0" : billingCycle === "yearly" ? plan.tier === "premium" ? "79.99" : "149.99" : plan.tier === "premium" ? "7.99" : "14.99",
           billingDuration: plan.tier === "free" || billingCycle === "monthly" ? "P1M" : "P1Y",
         },
       },

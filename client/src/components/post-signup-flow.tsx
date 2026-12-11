@@ -39,7 +39,7 @@ export function PostSignupFlow({ open, onClose }: PostSignupFlowProps) {
     {
       name: 'Premium',
       tier: 'premium' as const,
-      monthlyPrice: "9,99 €",
+      monthlyPrice: "7,99 €",
       yearlyPrice: "79,99 €",
       description: 'Unlock powerful insights',
       features: [

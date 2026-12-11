@@ -763,7 +763,7 @@ export default function HomePage() {
                 <CardTitle className="text-3xl font-bold">Premium</CardTitle>
                 <div className="mt-6">
                   <span className="text-5xl font-bold bg-gradient-to-r from-primary to-blue-500 bg-clip-text text-transparent">
-                    {billingCycle === "yearly" ? "€79.99" : "€9.99"}
+                    {billingCycle === "yearly" ? "€79.99" : "€7.99"}
                   </span>
                   <span className="text-muted-foreground ml-2">{billingCycle === "yearly" ? "/year" : "/month"}</span>
                 </div>
@@ -1036,7 +1036,7 @@ export default function HomePage() {
                 </button>
                 {expandedFAQ === 'discount' && (
                   <div className="px-6 pb-6 pt-0 text-muted-foreground leading-relaxed border-t border-border/50">
-                    Premium is €9.99 per month or €79.99 per year. Family is €14.99 per month or €149.99 per year.
+                    Premium is €7.99 per month or €79.99 per year. Family is €14.99 per month or €149.99 per year.
                   </div>
                 )}
               </Card>

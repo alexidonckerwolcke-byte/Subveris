@@ -22,7 +22,7 @@
 
 ### Step 2: Create Premium Product (5 min)
 - [ ] Create product "Premium Subscription"
-- [ ] Add a recurring monthly Premium price of €9.99 and Family price of €14.99
+- [ ] Add a recurring monthly Premium price of €7.99 and Family price of €14.99
 - [ ] Add recurring yearly prices: Premium €79.99 and Family €149.99
 - [ ] Copy Price ID (price_...)
 
