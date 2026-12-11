@@ -234,7 +234,7 @@ export function SavingsProjection({
               variant="default" 
               size="sm" 
               data-testid="action-view-all-savings"
-              onClick={() => navigate("/insights")}
+              onClick={() => navigate("/usage")}
             >
               <TrendingUp className="h-4 w-4 mr-2" />
               View All Savings

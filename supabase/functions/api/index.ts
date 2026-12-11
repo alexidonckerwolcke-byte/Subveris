@@ -29,7 +29,7 @@ import {
 } from "./notification-preferences.ts";
 import { createEmailUnsubscribeDetails } from "../../../shared/unsubscribe-token.js";
 import { generateGeminiRecommendations, GEMINI_RECOMMENDATION_MODEL } from "../../../server/gemini-recommendations.js";
-import { handleIntelligenceRequest } from "./intelligence.ts";
+import { getPlanType, handleIntelligenceRequest } from "./intelligence.ts";
 import { extractVerifiedBearerUserId } from "./auth.ts";
 
 declare const Deno: {
@@ -4640,6 +4640,13 @@ runtimeDeno?.serve?.(async (req: Request) => {
     if (pathname === "/recommendations" && req.method === "GET") {
       const userId = await extractUserId(req);
       if (!userId) return sendJson([]);
+      // Gemini advice is a paid feature (and every call costs money): check the plan server-side.
+      if ((await getPlanType(supabase, userId)) === "free") {
+        return sendJson(
+          { error: "AI advice is included in Premium and Family.", upgradeRequired: true },
+          { status: 402 }
+        );
+      }
       if (!GEMINI_API_KEY) {
         return sendJson(
           { error: "Gemini recommendations are not configured on this server" },

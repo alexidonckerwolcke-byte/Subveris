@@ -179,7 +179,7 @@ export function SubscriptionHealthScore() {
         {/* CTA Button */}
         {healthScore.score < 80 && (
           <div className="pt-2">
-            <Button variant="outline" className="w-full" onClick={() => window.location.href = '/insights'}>
+            <Button variant="outline" className="w-full" onClick={() => window.location.href = '/usage'}>
               View Recommendations
             </Button>
           </div>

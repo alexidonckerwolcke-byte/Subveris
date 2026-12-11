@@ -13,13 +13,13 @@ describe("plan-aware onboarding tutorial", () => {
     const routes = steps.map((step) => step.route);
 
     expect(routes).toContain("/subscriptions");
-    expect(routes).toContain("/insights");
+    expect(routes).toContain("/usage");
     expect(routes).not.toContain("/detected-subscriptions");
-    expect(routes).not.toContain("/cost-optimizer");
+    expect(routes).not.toContain("/savings-engine");
     expect(routes).not.toContain("/family-sharing");
     expect(steps.at(-1)?.action).toBe("Add my first subscription");
     expect(renderToStaticMarkup(steps[1].content)).toContain("Free plan: add up to 3 subscriptions");
-    expect(renderToStaticMarkup(steps[2].content)).toContain("cost-per-use analysis for up to 2 subscriptions");
+    expect(renderToStaticMarkup(steps[2].content)).toContain("log uses yourself");
   });
 
   it("includes Premium features without Family Sharing", () => {
@@ -27,7 +27,7 @@ describe("plan-aware onboarding tutorial", () => {
     const routes = steps.map((step) => step.route);
 
     expect(routes).toContain("/detected-subscriptions");
-    expect(routes).toContain("/cost-optimizer");
+    expect(routes).toContain("/savings-engine");
     expect(routes).not.toContain("/family-sharing");
     expect(renderToStaticMarkup(steps[1].content)).toContain("unlimited subscriptions");
   });
@@ -36,7 +36,7 @@ describe("plan-aware onboarding tutorial", () => {
     const routes = createTutorialSteps("family", freePlanLimits).map((step) => step.route);
 
     expect(routes).toContain("/detected-subscriptions");
-    expect(routes).toContain("/cost-optimizer");
+    expect(routes).toContain("/savings-engine");
     expect(routes).toContain("/family-sharing");
   });
 });

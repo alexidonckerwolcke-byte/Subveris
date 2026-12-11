@@ -113,28 +113,28 @@ const tutorialSteps: TutorialStep[] = [
     features: ["Name", "Price and frequency", "Next billing date"],
   },
   {
-    title: "Insights",
-    description: "Review patterns in the information you have recorded",
-    route: "/insights",
-    action: "Open Insights",
+    title: "Usage",
+    description: "See which subscriptions you actually use",
+    route: "/usage",
+    action: "Open Usage",
     icon: Lightbulb,
     content: (
       <div className="space-y-4">
-        <p>Insights presents patterns based on your subscription and usage records. Use these views to decide which services deserve a closer look.</p>
+        <p>Usage shows, per subscription, on how many days you really used it and what each day of use costs you.</p>
         <div className="space-y-3">
-          <TutorialFeature icon={BarChart3}>Look for recorded spend, category patterns, and cost-per-use context</TutorialFeature>
-          <TutorialFeature icon={TrendingUp}>Compare recorded activity across your subscriptions</TutorialFeature>
+          <TutorialFeature icon={BarChart3}>Active days, time used and cost per active day</TutorialFeature>
+          <TutorialFeature icon={TrendingUp}>Spot subscriptions you use less than before</TutorialFeature>
         </div>
         <p className="rounded-lg border border-border bg-muted/40 p-3 text-sm leading-relaxed">
           {tier === "free"
-            ? `Your Free plan includes cost-per-use analysis for up to ${limits.maxCostPerUseSubscriptions} subscriptions. Behavioral insights and AI Optimization are available with Premium or Family.`
-            : "Your plan includes cost-per-use analysis and behavioral insights. AI Optimization is available from its own page."}
+            ? "On the Free plan you log uses yourself with “Log a use”. Premium and Family measure usage automatically with the browser extension."
+            : "Your plan measures usage automatically with the browser extension. For apps on your phone or TV, use “Log a use”."}
         </p>
       </div>
     ),
     features: tier === "free"
-      ? [`Cost-per-use for ${limits.maxCostPerUseSubscriptions} services`, "Spending context", "Premium unlocks more"]
-      : ["Cost per use", "Behavioral insights", "Spending context"],
+      ? ["Log uses yourself", "Cost per active day", "Premium tracks automatically"]
+      : ["Automatic tracking", "Cost per active day", "Usage trends"],
   },
   {
     title: "Savings",
@@ -238,22 +238,22 @@ if (tier !== "free") {
   });
 
   tutorialSteps.splice(4, 0, {
-    title: "AI Optimization",
-    description: "Review possible actions based on your account data",
-    route: "/cost-optimizer",
-    action: "Open AI Optimization",
+    title: "Savings Engine",
+    description: "Concrete savings, with the reason behind each one",
+    route: "/savings-engine",
+    action: "Open Savings Engine",
     icon: Lightbulb,
     content: (
       <div className="space-y-4">
-        <p>AI Optimization reviews subscription status and available usage records to suggest services you may want to look at.</p>
+        <p>The Savings Engine lists what you could change, how much each change saves and why, based on your prices and usage. Ask for AI advice there for a written review by Gemini.</p>
         <div className="space-y-3">
-          <TutorialFeature icon={PiggyBank}>Potential savings are estimates, not guaranteed results</TutorialFeature>
+          <TutorialFeature icon={PiggyBank}>Each subscription counts once in the savings total</TutorialFeature>
           <TutorialFeature icon={Shield}>Check the service and your provider account before acting on a suggestion</TutorialFeature>
           <TutorialFeature icon={CheckCircle2}>Subveris does not cancel subscriptions or change provider billing</TutorialFeature>
         </div>
       </div>
     ),
-    features: ["Review recommendations", "Verify details", "You decide"],
+    features: ["Calculated savings", "AI advice", "You decide"],
   });
 }
 

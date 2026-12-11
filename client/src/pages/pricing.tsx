@@ -75,7 +75,7 @@ export default function PricingPage() {
       features: [
         "Unlimited subscriptions",
         "Automatic usage tracking with the browser extension (active time only)",
-        "Savings Engine: every saving, with the reason and amount",
+        "Savings Engine: every saving, with the reason and amount, plus AI advice from Gemini",
         "Value Scores: is each subscription worth it?",
         "Price Watch: price increases, cheaper plans, yearly billing",
         "Assistant: ask questions about your own subscriptions",

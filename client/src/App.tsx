@@ -1,4 +1,4 @@
-import { Switch, Route, Link } from "wouter";
+import { Switch, Route, Link, Redirect } from "wouter";
 import { useState, useEffect, lazy, Suspense } from "react";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -32,8 +32,6 @@ const NotFound = lazy(() => import("./pages/not-found.js"));
 const Dashboard = lazy(() => import("./pages/dashboard.js"));
 const Subscriptions = lazy(() => import("./pages/subscriptions.js"));
 const DetectedSubscriptions = lazy(() => import("./pages/detected-subscriptions.js"));
-const Insights = lazy(() => import("./pages/insights.js"));
-const CostOptimizer = lazy(() => import("./pages/cost-optimizer.js"));
 const Savings = lazy(() => import("./pages/savings.js"));
 const UsagePage = lazy(() => import("./pages/usage.js"));
 const SavingsEnginePage = lazy(() => import("./pages/savings-engine.js"));
@@ -107,8 +105,9 @@ function Router({ user }: { user: any }) {
     <Route key="dashboard-alt" path="/dashboard" component={Dashboard} />,
     <Route key="subscriptions" path="/subscriptions" component={Subscriptions} />,
     <Route key="detected-subscriptions" path="/detected-subscriptions" component={DetectedSubscriptions} />,
-    <Route key="insights" path="/insights" component={Insights} />,
-    <Route key="cost-optimizer" path="/cost-optimizer" component={CostOptimizer} />,
+    // Merged into the intelligence pages: old links and bookmarks keep working.
+    <Route key="insights" path="/insights"><Redirect to="/usage" replace /></Route>,
+    <Route key="cost-optimizer" path="/cost-optimizer"><Redirect to="/savings-engine" replace /></Route>,
     <Route key="savings" path="/savings" component={Savings} />,
     <Route key="usage" path="/usage" component={UsagePage} />,
     <Route key="savings-engine" path="/savings-engine" component={SavingsEnginePage} />,

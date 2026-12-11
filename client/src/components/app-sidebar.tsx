@@ -12,13 +12,11 @@ import type { Subscription } from "@shared/schema";
 import {
   LayoutDashboard,
   CreditCard,
-  Lightbulb,
   Settings,
   PiggyBank,
   Search,
   HelpCircle,
   FileText,
-  Zap,
   Calendar,
   Users,
   Puzzle,
@@ -60,6 +58,7 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { title: FEATURES.usage.name, url: FEATURES.usage.url, icon: FEATURES.usage.icon, featureId: "usage", hint: FEATURES.usage.question },
       { title: FEATURES.savings.name, url: FEATURES.savings.url, icon: FEATURES.savings.icon, featureId: "savings", hint: FEATURES.savings.question },
+      { title: "Savings goals", url: "/savings", icon: Target, hint: "Your savings target and progress" },
       { title: FEATURES.scores.name, url: FEATURES.scores.url, icon: FEATURES.scores.icon, featureId: "scores", hint: FEATURES.scores.question },
       { title: FEATURES.prices.name, url: FEATURES.prices.url, icon: FEATURES.prices.icon, featureId: "prices", hint: FEATURES.prices.question },
       { title: FEATURES.assistant.name, url: FEATURES.assistant.url, icon: FEATURES.assistant.icon, featureId: "assistant", hint: FEATURES.assistant.question },
@@ -72,14 +71,6 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
       { title: "Detected", url: "/detected-subscriptions", icon: Search, hint: "Subscriptions found in your email and browser" },
       { title: "Calendar", url: "/calendar", icon: Calendar, hint: "When each subscription renews" },
       { title: "Browser extension", url: "/files", icon: Puzzle, hint: "Measures usage automatically" },
-    ],
-  },
-  {
-    label: "Reports",
-    items: [
-      { title: "Spending insights", url: "/insights", icon: Lightbulb, hint: "Where your money goes" },
-      { title: "AI Optimization", url: "/cost-optimizer", icon: Zap, hint: "AI-written review of your subscriptions" },
-      { title: "Savings goals", url: "/savings", icon: Target, hint: "Your savings target and progress" },
     ],
   },
   {

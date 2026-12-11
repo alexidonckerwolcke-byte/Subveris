@@ -10,6 +10,7 @@ import { useSubscription } from "@/lib/subscription-context";
 import { formatDateLabel, useIntelligence, useRecommendationAction, type SavingsOpportunity } from "@/lib/intelligence";
 import { EmptyState, FeatureHeader, FeatureLink, LoadError, PageSkeleton } from "@/components/intelligence/feature-ui";
 import { OpportunityCard } from "@/components/intelligence/opportunity-card";
+import { GeminiAdvice } from "@/components/intelligence/gemini-advice";
 
 /** Free plan sees the most valuable suggestions; Premium sees all of them. */
 const FREE_VISIBLE_OPPORTUNITIES = 3;
@@ -79,6 +80,8 @@ export default function SavingsEnginePage() {
             </p>
           </div>
         </section>
+
+        <GeminiAdvice overview={overview} paid={paid} />
 
         <Tabs value={tab} onValueChange={setTab}>
           <TabsList className="flex h-auto flex-wrap justify-start">
