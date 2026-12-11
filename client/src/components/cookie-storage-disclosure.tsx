@@ -48,7 +48,7 @@ export function CookieStorageDisclosure() {
         </p>
         <ul className="mt-2 list-disc space-y-1 pl-6 text-sm leading-6 text-muted-foreground">
           <li>Theme: <code>theme</code>, <code>theme-guest</code>, and <code>theme-${"{userId}"}</code>.</li>
-          <li>Currency: <code>subveris-currency-guest</code> and <code>subveris-currency-${"{userId}"}</code>.</li>
+          <li>Currency: <code>subveris-currency-guest</code>, <code>subveris-currency-${"{userId}"}</code> and <code>subveris-currency-pending-${"{userId}"}</code> (a choice not yet saved to your account).</li>
           <li>Savings goals: <code>subveris-savings-goal-${"{currency}"}</code>, the user/family variants ending in <code>-user-${"{userId}"}</code> or <code>-family-${"{familyId}"}</code>, and their legacy <code>-usd</code> and unqualified goal keys.</li>
           <li>Dismissed family notices: <code>family-owner-banner-hidden</code> and <code>family-member-banner-hidden</code>.</li>
           <li>Tutorial and signup flow state: <code>tutorialCompleted</code>, <code>showTutorial</code>, <code>justSignedUp</code>, <code>postSignupPlan</code>, <code>postSignupSetup2FA</code>, and <code>postSignupFlowCompleted</code>.</li>

@@ -3837,14 +3837,15 @@ runtimeDeno?.serve?.(async (req: Request) => {
           console.warn("[Currency] Auth update error:", authError);
         }
 
-        // Also persist to users table for consistency
-        try {
-          await supabase.from('users').upsert({ id: userId, currency });
-        } catch (dbError) {
-          console.warn("[Currency] Failed to upsert currency into users table:", dbError);
+        // The users table is what every browser reads back, so a failed write must not look like success.
+        // (supabase-js returns errors instead of throwing them.)
+        const { error: dbError } = await supabase.from('users').upsert({ id: userId, currency }, { onConflict: 'id' });
+        if (dbError) {
+          console.error("[Currency] Failed to save currency in users table:", dbError.code || dbError.message);
+          return sendJson({ error: "Failed to save currency" }, { status: 500 });
         }
 
-        return sendJson({ currency });
+        return sendJson({ currency, saved: true });
       } catch (error) {
         console.error("[Currency] Error updating currency:", error);
         return sendJson({ error: "Failed to update currency" }, { status: 500 });
@@ -7648,22 +7649,26 @@ runtimeDeno?.serve?.(async (req: Request) => {
       }
 
       let currency = "USD";
-      try {
-        const { data: userRow } = await supabase
-          .from('users')
-          .select('currency')
-          .eq('id', userId)
-          .single();
-
-        const rawCurrency = String(userRow?.currency || "USD").toUpperCase();
-        if (/^[A-Z]{3}$/.test(rawCurrency)) {
-          currency = rawCurrency;
-        }
-      } catch (currencyError) {
-        console.warn("[UserCurrency] Failed to load saved currency preference:", currencyError);
+      // saved=false means the user never chose a currency, so "USD" is only the default.
+      // Clients use this to tell "chose dollars" apart from "chose nothing".
+      let saved = false;
+      const { data: userRow, error: currencyError } = await supabase
+        .from('users')
+        .select('currency')
+        .eq('id', userId)
+        .maybeSingle();
+      if (currencyError) {
+        console.warn("[UserCurrency] Failed to load saved currency preference:", currencyError.code || currencyError.message);
+        return sendJson({ error: "Failed to load currency" }, { status: 500 });
       }
 
-      return sendJson({ currency, symbol: "$" });
+      const rawCurrency = String(userRow?.currency || "").toUpperCase();
+      if (/^[A-Z]{3}$/.test(rawCurrency)) {
+        currency = rawCurrency;
+        saved = true;
+      }
+
+      return sendJson({ currency, saved, symbol: "$" });
     }
 
     if (pathname.match(/^\/family-groups\/[^/]+\/family-data$/) && req.method === "GET") {
