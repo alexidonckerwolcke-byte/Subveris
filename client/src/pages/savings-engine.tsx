@@ -62,7 +62,7 @@ export default function SavingsEnginePage() {
 
         <section className="grid gap-3 md:grid-cols-3" aria-label="Savings totals">
           <div className="rounded-2xl bg-emerald-600 p-5 text-white shadow-sm md:col-span-1">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-100">You could save</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-100">You could save</p>
             <p className="mt-2 text-3xl font-semibold tabular-nums" data-testid="savings-potential">{formatAmount(savings.totals.potentialMonthlyUSD)}<span className="text-base font-normal text-emerald-100">/mo</span></p>
             <p className="mt-1 text-sm text-emerald-50">
               {savings.totals.potentialMonthlyUSD > 0
@@ -72,7 +72,7 @@ export default function SavingsEnginePage() {
             <p className="mt-1 text-xs text-emerald-100">Each subscription counted once, at its biggest saving.</p>
           </div>
           <div className="rounded-2xl border border-emerald-200 bg-card p-5 shadow-sm dark:border-emerald-900">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-700 dark:text-emerald-300">Already saved</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Already saved</p>
             <p className="mt-2 text-3xl font-semibold tabular-nums">{formatAmount(savings.totals.achievedMonthlyUSD)}<span className="text-base font-normal text-muted-foreground">/mo</span></p>
             <p className="mt-1 text-sm text-muted-foreground">
               {formatAmount(savings.totals.achievedAnnualUSD)} per year
@@ -80,7 +80,7 @@ export default function SavingsEnginePage() {
             </p>
           </div>
           <div className="rounded-2xl border bg-card p-5 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Not in the total</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Not in the total</p>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
               {formatAmount(savings.totals.reviewMonthlyUSD)}/mo worth a look (lower confidence)
               {savings.totals.conditionalMonthlyUSD > 0 ? ` and ${formatAmount(savings.totals.conditionalMonthlyUSD)}/mo if you qualify for a discount` : ""}.

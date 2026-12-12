@@ -135,7 +135,7 @@ export function GettingStarted({ checklist, extra }: { checklist: ReturnType<typ
         <div>
           <h2 id="getting-started-title" className="text-lg font-semibold text-foreground">Get started</h2>
           <p className="text-sm text-muted-foreground">
-            {doneCount} of {steps.length} done · Subveris gets more useful with every step.
+            {doneCount} of {steps.length} done
           </p>
         </div>
         <div className="flex items-center gap-2">

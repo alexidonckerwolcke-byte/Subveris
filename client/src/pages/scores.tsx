@@ -75,7 +75,7 @@ function ScoresContent() {
     <div className="space-y-6">
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Score summary">
         <div className={cn("rounded-2xl bg-violet-600 p-4 text-white shadow-sm", scored.length === 0 ? "col-span-2 lg:col-span-5" : "col-span-2 lg:col-span-1")}>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-violet-100">Average score</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-violet-100">Average score</p>
           <p className="mt-2 text-3xl font-semibold tabular-nums">{overview.totals.averageScore ?? "—"}</p>
           <p className="text-xs text-violet-100">
             {scored.length} of {overview.subscriptions.length} scored
@@ -85,7 +85,7 @@ function ScoresContent() {
         {/* Four empty "0" bands only push the explanation below the fold. */}
         {scored.length > 0 && GRADE_BANDS.map((band) => (
           <div key={band.grade} className="rounded-2xl border bg-card p-4 shadow-sm">
-            <p className={cn("text-xs font-semibold uppercase tracking-[0.12em]", GRADE_STYLE[band.grade].text)}>{band.label}</p>
+            <p className={cn("text-xs font-semibold uppercase tracking-wide", GRADE_STYLE[band.grade].text)}>{band.label}</p>
             <p className="mt-2 text-2xl font-semibold tabular-nums">{counts[band.grade]}</p>
             <p className="text-xs text-muted-foreground">score {band.range}</p>
           </div>
@@ -94,7 +94,7 @@ function ScoresContent() {
 
       {scored.length > 0 ? (
         <section className="space-y-3" aria-label="Scored subscriptions">
-          <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-muted-foreground">Lowest value first</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Lowest value first</h2>
           {scored.map((item) => <ScoreCard key={item.subscription.id} item={item} />)}
         </section>
       ) : null}

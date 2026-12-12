@@ -224,7 +224,7 @@ export default function UsagePage() {
 function Stat({ label, value, detail, tone }: { label: string; value: string; detail: string; tone?: string }) {
   return (
     <div className="rounded-2xl border border-sky-200 bg-card p-4 shadow-sm dark:border-sky-900">
-      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-sky-700 dark:text-sky-300">{label}</p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-300">{label}</p>
       <p className={`mt-2 text-2xl font-semibold tabular-nums ${tone ?? "text-foreground"}`}>{value}</p>
       <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
     </div>

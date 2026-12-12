@@ -569,7 +569,7 @@ export default function CostOptimizer() {
             <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 p-6 text-slate-900 shadow-sm dark:border-slate-700 dark:from-slate-950 dark:via-slate-900 dark:to-slate-800 dark:text-white">
               <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
                 <div className="max-w-2xl">
-                  <div className="inline-flex items-center gap-2 rounded-full border border-slate-300/70 bg-white/70 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.28em] text-slate-700 dark:border-white/15 dark:bg-white/10 dark:text-slate-200">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-slate-300/70 bg-white/70 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-700 dark:border-white/15 dark:bg-white/10 dark:text-slate-200">
                     <TrendingUp className="h-3.5 w-3.5" />
                     Premium subscription intelligence
                   </div>
@@ -581,7 +581,7 @@ export default function CostOptimizer() {
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200/70 bg-white/70 p-4 backdrop-blur-sm dark:border-white/10 dark:bg-white/10">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-600 dark:text-slate-300">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
                     Potential monthly savings
                   </p>
                   <p className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">

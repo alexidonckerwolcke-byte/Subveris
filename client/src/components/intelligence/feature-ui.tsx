@@ -29,7 +29,7 @@ export function FeatureHeader({ id, actions, children }: { id: FeatureId; action
       <div className="flex items-start gap-4">
         <FeatureIcon id={id} size="lg" />
         <div className="min-w-0">
-          <p className={cn("text-xs font-semibold uppercase tracking-[0.2em]", feature.tone.text)}>{feature.name}</p>
+          <p className={cn("text-sm font-semibold", feature.tone.text)}>{feature.name}</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground md:text-3xl">{feature.question}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{feature.description}</p>
           {children}

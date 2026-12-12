@@ -98,7 +98,7 @@ function PriceWatchContent() {
       </Card>
 
       <section className="space-y-3" aria-label="Prices per subscription">
-        <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-muted-foreground">Per subscription</h2>
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Per subscription</h2>
         {sorted.map((item) => <PriceCard key={item.subscription.id} item={item} />)}
       </section>
 
@@ -129,7 +129,7 @@ function priority(item: SubscriptionIntelligence) {
 function Stat({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
     <div className="rounded-2xl border border-amber-200 bg-card p-4 shadow-sm dark:border-amber-900">
-      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-700 dark:text-amber-300">{label}</p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">{label}</p>
       <p className="mt-2 text-2xl font-semibold tabular-nums">{value}</p>
       <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
     </div>

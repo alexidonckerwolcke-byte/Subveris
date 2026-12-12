@@ -350,7 +350,7 @@ export default function Insights() {
         <div className="rounded-3xl border border-slate-200/80 bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 p-6 text-slate-900 shadow-sm dark:border-slate-700 dark:from-slate-950 dark:via-slate-900 dark:to-slate-800 dark:text-white">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-slate-600 dark:text-slate-300">Intelligence layer</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">Intelligence layer</p>
               <h1 className="mt-2 text-2xl md:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">Insights & Opportunities</h1>
               <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-300">
                 A sharper view of waste, value, and the actions that matter most so your subscriptions work harder for you.
@@ -380,7 +380,7 @@ export default function Insights() {
               )}
             </div>
             <div className="rounded-2xl border border-slate-200/70 bg-white/70 px-4 py-3 backdrop-blur-sm dark:border-white/10 dark:bg-white/10">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-600 dark:text-slate-300">Opportunity focus</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">Opportunity focus</p>
               <p className="mt-2 text-sm font-medium text-slate-900 dark:text-white">
                 {opportunityFocusMessage}
               </p>

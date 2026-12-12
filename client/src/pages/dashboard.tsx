@@ -289,10 +289,8 @@ export default function Dashboard() {
       <div className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6 md:p-8">
         <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
-              Know what you pay · Know what you use · Know what to change
-            </p>
-            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground md:text-3xl">Dashboard</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground md:text-3xl">Dashboard</h1>
+            <p className="mt-1 text-sm text-muted-foreground">What you pay, what you use and what to change.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button asChild size="sm">
@@ -333,7 +331,7 @@ export default function Dashboard() {
                 data-testid={`kpi-${kpi.id}`}
               >
                 <div className="flex items-center justify-between">
-                  <p className={`text-xs font-semibold uppercase tracking-[0.14em] ${feature.tone.text}`}>{kpi.label}</p>
+                  <p className={`text-xs font-semibold uppercase tracking-wide ${feature.tone.text}`}>{kpi.label}</p>
                   <FeatureIcon id={kpi.id} size="sm" />
                 </div>
                 {intelligence.isLoading && kpi.id !== "overview" ? (

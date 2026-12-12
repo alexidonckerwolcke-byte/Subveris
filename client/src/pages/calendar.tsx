@@ -296,18 +296,18 @@ export default function Calendar() {
       <div className="flex items-center justify-between space-y-2">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Renewal Calendar</h1>
-          <p className="text-muted-foreground">Track renewal dates and optimize your billing timeline</p>
+          <p className="text-muted-foreground">Every upcoming charge, by date.</p>
         </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-3xl border border-border bg-card p-6 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.24em] text-muted-foreground">Upcoming renewals</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Upcoming renewals</p>
           <p className="mt-4 text-4xl font-bold">{upcomingRenewalCount}</p>
           <p className="mt-2 text-sm text-muted-foreground">Renewals scheduled from today onward</p>
         </div>
         <div className="rounded-3xl border border-border bg-card p-6 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.24em] text-muted-foreground">Subscriptions visible</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Subscriptions visible</p>
           <p className="mt-4 text-4xl font-bold">{subscriptions.length}</p>
           <p className="mt-2 text-sm text-muted-foreground">Total active and visible subscriptions</p>
         </div>

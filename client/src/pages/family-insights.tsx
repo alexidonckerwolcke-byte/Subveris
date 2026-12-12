@@ -73,7 +73,7 @@ function FamilyContent({ familyGroupId }: { familyGroupId: string }) {
     <div className="space-y-6">
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Family totals">
         <div className="rounded-2xl bg-rose-600 p-4 text-white shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-rose-100">{data.groupName || "Family"} pays</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-rose-100">{data.groupName || "Family"} pays</p>
           <p className="mt-2 text-2xl font-semibold tabular-nums">{formatAmount(data.totals.monthlyUSD)}/mo</p>
           <p className="text-xs text-rose-100">{formatAmount(data.totals.annualUSD)} per year</p>
         </div>
@@ -220,7 +220,7 @@ function FamilyContent({ familyGroupId }: { familyGroupId: string }) {
 function Stat({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
     <div className="rounded-2xl border border-rose-200 bg-card p-4 shadow-sm dark:border-rose-900">
-      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-rose-700 dark:text-rose-300">{label}</p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-300">{label}</p>
       <p className="mt-2 text-2xl font-semibold tabular-nums">{value}</p>
       <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
     </div>

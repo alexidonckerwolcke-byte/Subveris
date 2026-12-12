@@ -231,7 +231,6 @@ export default function Subscriptions() {
   const activeSubscriptionCount = subscriptions.filter((s) => s.status === "active").length;
   const unusedSubscriptionCount = subscriptions.filter((s) => s.status === "unused").length;
   const toCancelSubscriptionCount = subscriptions.filter((s) => s.status === "to-cancel").length;
-  const listModeLabel = showFamilyData ? "Family view" : "Personal view";
 
   const isLoading = showFamilyData ? familyLoading : personalLoading;
 
@@ -470,13 +469,18 @@ export default function Subscriptions() {
   return (
     <div className="flex-1 overflow-auto">
       <div className="p-6 md:p-8 space-y-6 max-w-7xl mx-auto">
-        <div className="rounded-3xl border border-slate-200/80 bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 p-6 text-slate-900 shadow-sm dark:border-slate-700 dark:from-slate-950 dark:via-slate-900 dark:to-slate-800 dark:text-white">
+        <div className="border-b border-border pb-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-slate-600 dark:text-slate-300">Subscription hub</p>
-            <h1 className="mt-2 text-2xl md:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">Subscriptions</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-300">
-              Manage the services you keep, review the ones that are slipping, and stay ahead of renewals without the noise.
+            <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-foreground">Subscriptions</h1>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+              Everything you pay for, with the price and next billing date of each.
+            </p>
+            <p className="mt-2 text-sm text-muted-foreground" data-testid="subscriptions-summary">
+              <span className="font-medium text-foreground">{totalSubscriptionCount}</span> total
+              {" · "}
+              <span className="font-medium text-foreground">{unusedSubscriptionCount + toCancelSubscriptionCount}</span> to review
+              {showFamilyData ? " · Family view" : ""}
             </p>
           </div>
           <Dialog open={dialogOpen} onOpenChange={(open) => {
@@ -688,20 +692,6 @@ export default function Subscriptions() {
               </Form>
             </DialogContent>
           </Dialog>
-        </div>
-        <div className="mt-6 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-2xl border border-border bg-background p-4">
-            <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Mode</p>
-            <p className="mt-2 font-semibold">{listModeLabel}</p>
-          </div>
-          <div className="rounded-2xl border border-border bg-background p-4">
-            <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Total services</p>
-            <p className="mt-2 font-semibold">{totalSubscriptionCount}</p>
-          </div>
-          <div className="rounded-2xl border border-border bg-background p-4">
-            <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Action items</p>
-            <p className="mt-2 font-semibold">{unusedSubscriptionCount + toCancelSubscriptionCount}</p>
-          </div>
         </div>
       </div>
 

@@ -647,19 +647,12 @@ export default function Savings() {
   return (
     <div className="flex-1 overflow-auto">
       <div className="p-6 md:p-8 space-y-6 max-w-7xl mx-auto">
-        <div className="rounded-3xl border border-slate-200/80 bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 p-6 text-slate-900 shadow-sm dark:border-slate-700 dark:from-slate-950 dark:via-slate-900 dark:to-slate-800 dark:text-white">
+        <div className="border-b border-border pb-6">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-slate-600 dark:text-slate-300">Savings control</p>
-              <h1 className="mt-2 text-2xl md:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">Savings goals</h1>
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-300">
+              <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-foreground">Savings goals</h1>
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
                 Set a monthly savings target and follow your progress. Looking for new ways to save? Open the Savings Engine.
-              </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200/70 bg-white/70 px-4 py-3 backdrop-blur-sm dark:border-white/10 dark:bg-white/10">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-600 dark:text-slate-300">Monthly target</p>
-              <p className="mt-2 text-sm font-medium text-slate-900 dark:text-white">
-                {showFamilyData ? "Track shared wins with your household" : "Stay consistent with your plan"}
               </p>
             </div>
           </div>
@@ -792,7 +785,7 @@ export default function Savings() {
                 </div>
                 <div className="relative h-4 w-full overflow-hidden rounded-full bg-muted">
                   <div
-                    className="absolute left-0 top-0 h-full bg-gradient-to-r from-chart-2 to-chart-1 transition-all duration-500 rounded-full"
+                    className="absolute left-0 top-0 h-full bg-chart-2 transition-all duration-500 rounded-full"
                     style={{ width: `${savingsProgress}%` }}
                   />
                 </div>

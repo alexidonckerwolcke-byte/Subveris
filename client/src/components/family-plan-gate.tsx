@@ -29,7 +29,7 @@ export function FamilyPlanGate({ children, feature = "Family Sharing", showBlurr
         </div>
         <h3 className="text-lg font-semibold mb-2">Family Plan Only</h3>
         <p className="text-muted-foreground mb-4 max-w-sm">
-          {feature} is available exclusively on the Family plan. Upgrade to unlock this feature and share subscriptions with your family.
+          {feature} is part of the Family plan, which lets you share subscriptions with your household.
         </p>
         <Link href="/pricing">
           <Button>

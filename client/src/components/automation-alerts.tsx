@@ -45,7 +45,7 @@ export function AutomationAlerts({
                   <AlertTriangle className="h-5 w-5 text-amber-600" />
                 </div>
                 <div>
-                  <p className="text-sm font-semibold uppercase tracking-[0.2em] text-amber-700">Zero-usage alert</p>
+                  <p className="text-sm font-semibold uppercase tracking-wide text-amber-700">Zero-usage alert</p>
                   <h3 className="mt-1 text-xl font-semibold">We noticed subscriptions you haven’t used in a while.</h3>
                   <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
                     These services appear inactive. Open the Subveris guide and complete any cancellation directly with the provider.

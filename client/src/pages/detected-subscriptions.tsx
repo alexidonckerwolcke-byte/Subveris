@@ -204,17 +204,13 @@ export default function DetectedSubscriptions() {
     <PremiumGate feature="Extension Tracking" showBlurred={false}>
       <div className="flex-1 overflow-auto">
         <div className="p-6 md:p-8 space-y-6 max-w-7xl mx-auto">
-          <div className="rounded-3xl border border-slate-200/80 bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 p-6 text-slate-900 shadow-sm dark:border-slate-700 dark:from-slate-950 dark:via-slate-900 dark:to-slate-800 dark:text-white">
+          <div className="border-b border-border pb-6">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-slate-600 dark:text-slate-300">
-                Browser detection
-              </p>
-              <h1 className="mt-2 text-2xl md:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-                <Search className="h-8 w-8 text-amber-500" />
-                Detected Subscriptions
+              <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-foreground">
+                Detected subscriptions
               </h1>
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-300">
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
                 Services discovered by the Subveris extension as you browse the web. Review and confirm each detection.
               </p>
             </div>
@@ -229,7 +225,7 @@ export default function DetectedSubscriptions() {
                 <Search className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-sm font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
+                <p className="text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Detected Services
                 </p>
                 <p className="mt-3 text-2xl font-semibold text-slate-900 dark:text-white">
@@ -246,7 +242,7 @@ export default function DetectedSubscriptions() {
                 <ArrowRight className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-sm font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
+                <p className="text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Monthly Cost
                 </p>
                 <p className="mt-3 text-2xl font-semibold text-slate-900 dark:text-white">
@@ -263,7 +259,7 @@ export default function DetectedSubscriptions() {
                 <Plus className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-sm font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
+                <p className="text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Categories
                 </p>
                 <p className="mt-3 text-2xl font-semibold text-slate-900 dark:text-white">
@@ -326,7 +322,7 @@ export default function DetectedSubscriptions() {
                         <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
                           {sub.name}
                         </h3>
-                        <span className="inline-flex items-center rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
+                        <span className="inline-flex items-center rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
                           Detected
                         </span>
                       </div>
@@ -346,7 +342,7 @@ export default function DetectedSubscriptions() {
                         <p className="text-2xl font-semibold text-slate-900 dark:text-white">
                           {Number(sub.amount) > 0 ? formatAmount(sub.amount) : "Price not detected"}
                         </p>
-                        <p className="text-xs text-slate-600 dark:text-slate-400 uppercase tracking-[0.1em]">
+                        <p className="text-xs text-slate-600 dark:text-slate-400 uppercase tracking-wide">
                           {sub.frequency || "monthly"}
                         </p>
                       </div>
@@ -369,15 +365,15 @@ export default function DetectedSubscriptions() {
                       )}
 
                       {(actionState[sub.id]?.status || ACTION_PENDING) === ACTION_PENDING ? (
-                        <div className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-400">
+                        <div className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-400">
                           Pending approval
                         </div>
                       ) : actionState[sub.id]?.status === ACTION_APPROVED ? (
-                        <div className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400">
+                        <div className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400">
                           Approved
                         </div>
                       ) : actionState[sub.id]?.status === ACTION_DISMISSED ? (
-                        <div className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        <div className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                           Dismissed for 24h
                         </div>
                       ) : null}
@@ -418,7 +414,7 @@ export default function DetectedSubscriptions() {
         )}
 
         {/* Info section */}
-        <Card className="rounded-3xl border-slate-200/80 bg-gradient-to-br from-amber-50 via-slate-50 to-slate-50 p-6 shadow-sm dark:from-amber-950/20 dark:via-slate-900 dark:to-slate-900">
+        <Card className="rounded-3xl border-slate-200/80 p-6">
           <CardHeader className="p-0 mb-4">
             <CardTitle className="text-lg font-semibold text-slate-900 dark:text-white flex items-center gap-2">
               <Search className="h-5 w-5 text-amber-500" />

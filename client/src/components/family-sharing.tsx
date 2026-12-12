@@ -605,7 +605,7 @@ export function FamilySharing() {
             <Users className="h-5 w-5" />
             Family Groups
           </CardTitle>
-          <CardDescription>Create and optimize family subscription sharing</CardDescription>
+          <CardDescription>Create a family group for your household.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {/* New Group Form */}

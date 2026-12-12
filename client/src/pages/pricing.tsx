@@ -473,7 +473,7 @@ export default function PricingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-background via-background to-muted/10">
+    <div className="min-h-screen bg-background">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(pricingSchema) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }} />
       <div className="container mx-auto w-full max-w-6xl px-4 py-16 sm:px-6">
@@ -499,7 +499,7 @@ export default function PricingPage() {
             </div>
           ) : null}
           {currentTier === "premium" && (
-            <Badge className="inline-block px-6 py-2 text-base font-semibold bg-gradient-to-r from-primary to-blue-600">
+            <Badge className="inline-block px-6 py-2 text-base font-semibold bg-primary">
               <Check className="h-4 w-4 mr-2" />
               {subscriptionStatus?.cancelAtPeriodEnd 
                 ? "Premium (Ending Soon)" 
@@ -508,7 +508,7 @@ export default function PricingPage() {
             </Badge>
           )}
           {currentTier === "family" && (
-            <Badge className="inline-block px-6 py-2 text-base font-semibold bg-gradient-to-r from-purple-600 to-pink-600">
+            <Badge className="inline-block px-6 py-2 text-base font-semibold bg-rose-600 hover:bg-rose-600">
               <Users className="h-4 w-4 mr-2" />
               {subscriptionStatus?.cancelAtPeriodEnd 
                 ? "Family (Ending Soon)"
@@ -525,20 +525,20 @@ export default function PricingPage() {
               className={`relative flex flex-col transition-all duration-300 border ${
                 plan.tier === currentTier
                   ? plan.tier === "family"
-                    ? "border-purple-500 shadow-2xl ring-2 ring-purple-500/50 bg-gradient-to-br from-purple-500/5 to-pink-500/5"
-                    : "border-primary shadow-2xl ring-2 ring-primary/50 bg-gradient-to-br from-card to-card/50"
+                    ? "border-rose-500 ring-1 ring-rose-500/40 bg-card shadow-sm"
+                    : "border-primary ring-1 ring-primary/40 bg-card shadow-sm"
                   : plan.popular && plan.tier === "family"
-                  ? "border-purple-500/50 shadow-xl scale-[1.02] hover:shadow-2xl bg-gradient-to-br from-purple-500/5 to-pink-500/5"
+                  ? "border-rose-300 bg-card shadow-sm dark:border-rose-900"
                   : plan.popular
-                  ? "border-primary/50 shadow-xl scale-[1.02] hover:shadow-2xl bg-gradient-to-br from-card/50 to-card"
-                  : "border-border/50 shadow-md hover:shadow-lg hover:border-primary/30 bg-card/50"
+                  ? "border-primary/60 bg-card shadow-sm"
+                  : "border-border bg-card shadow-sm"
               }`}
             >
               {plan.popular && plan.tier !== currentTier && (
-                <Badge className={`absolute -top-4 left-1/2 -translate-x-1/2 px-4 py-2 text-white font-semibold shadow-lg ${
+                <Badge className={`absolute -top-4 left-1/2 -translate-x-1/2 px-4 py-2 text-white font-semibold ${
                   plan.tier === "family"
-                    ? "bg-gradient-to-r from-purple-600 to-pink-600"
-                    : "bg-gradient-to-r from-primary to-blue-600"
+                    ? "bg-rose-600 hover:bg-rose-600"
+                    : "bg-primary hover:bg-primary"
                 }`}>
                   {plan.tier === "family" ? (
                     <>
@@ -554,20 +554,16 @@ export default function PricingPage() {
                 </Badge>
               )}
               {plan.tier === currentTier && (
-                <Badge className="absolute -top-4 left-1/2 -translate-x-1/2 px-4 py-2 bg-gradient-to-r from-emerald-500 to-green-600 text-white font-semibold shadow-lg">
+                <Badge className="absolute -top-4 left-1/2 -translate-x-1/2 px-4 py-2 bg-emerald-600 hover:bg-emerald-600 text-white font-semibold">
                   <Check className="h-4 w-4 mr-2" />
                   Current Plan
                 </Badge>
               )}
               <CardHeader className="text-center pb-6 pt-10">
                 <CardTitle className="text-3xl font-bold">{plan.name}</CardTitle>
-                <div className="mt-6">
-                  <span className={`text-5xl font-bold bg-clip-text text-transparent ${
-                    plan.tier === "family"
-                      ? "bg-gradient-to-r from-purple-600 to-pink-600"
-                      : "bg-gradient-to-r from-primary to-blue-500"
-                  }`}>{plan.price}</span>
-                  <span className="text-muted-foreground ml-3 text-lg">{plan.tier === "free" ? ` ${plan.period}` : `/${plan.period}`}</span>
+                <div className="mt-6 flex flex-wrap items-baseline justify-center">
+                  <span className="whitespace-nowrap text-4xl font-bold tabular-nums text-foreground xl:text-5xl">{plan.price}</span>
+                  <span className="ml-2 whitespace-nowrap text-lg text-muted-foreground">{plan.tier === "free" ? ` ${plan.period}` : `/${plan.period}`}</span>
                 </div>
                 <CardDescription className="mt-4 text-base leading-relaxed">
                   {plan.description}
@@ -578,7 +574,7 @@ export default function PricingPage() {
                   {plan.features.map((feature) => (
                     <li key={feature} className="flex items-start gap-3">
                       <Check className={`h-5 w-5 shrink-0 mt-0.5 font-bold ${
-                        plan.tier === "family" ? "text-purple-600" : "text-primary"
+                        plan.tier === "family" ? "text-rose-600" : "text-primary"
                       }`} />
                       <span className="text-sm font-medium leading-relaxed">{feature}</span>
                     </li>
@@ -592,8 +588,8 @@ export default function PricingPage() {
                       ? "border-2 hover:bg-muted/50" 
                       : plan.popular
                       ? plan.tier === "family"
-                        ? "bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 shadow-lg text-white"
-                        : "bg-gradient-to-r from-primary to-blue-600 hover:from-primary/90 hover:to-blue-700 shadow-lg text-white"
+                        ? "border-rose-600 bg-rose-600 hover:bg-rose-700 text-white"
+                        : ""
                       : "border-2 hover:bg-muted/50"
                   }`}
                   variant={plan.tier === currentTier ? "outline" : "default"}
