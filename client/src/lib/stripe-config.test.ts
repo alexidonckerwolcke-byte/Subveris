@@ -39,13 +39,20 @@ describe("Stripe price config loading", () => {
         error: "Too many requests. Re-try the request in 0 seconds.",
       }), { status: 429 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        priceIds: { premium: "price_premium", family: "price_family" },
+        priceIds: {
+          premium: "price_premium",
+          family: "price_family",
+          premiumYearly: "price_premium_yearly",
+          familyYearly: "price_family_yearly",
+        },
       }), { status: 200 }));
 
     const { getStripePriceIds } = await import("./stripe-config");
     await expect(getStripePriceIds()).resolves.toEqual({
       premium: "price_premium",
       family: "price_family",
+      premiumYearly: "price_premium_yearly",
+      familyYearly: "price_family_yearly",
     });
     expect(apiFetchMock).toHaveBeenCalledTimes(2);
   });
@@ -65,9 +72,12 @@ describe("Stripe price config loading", () => {
     resolveResponse(new Response(JSON.stringify({
       priceIds: { premium: "price_premium", family: "price_family" },
     }), { status: 200 }));
+    // A server without yearly prices yields empty IDs, which the pricing page treats as "yearly unavailable".
     await expect(firstRequest).resolves.toEqual({
       premium: "price_premium",
       family: "price_family",
+      premiumYearly: "",
+      familyYearly: "",
     });
   });
 });
