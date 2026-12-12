@@ -164,6 +164,20 @@ export function buildCoverage(
     return { status: "no-data", label: "No data", message: "No usage data yet. Install the browser extension or log uses manually.", daysObserved: 0 };
   }
 
+  // Until the extension's data can be relied on (it is new or has stopped reporting), the uses
+  // the person logged themselves are the evidence. Ignoring them made a logged use count for
+  // nothing as soon as the extension had been installed.
+  if (hasManual && (extensionStale || daysObserved < MIN_TRACKING_DAYS)) {
+    return {
+      status: "manual",
+      label: "Self-reported",
+      message: extensionStale
+        ? `The browser extension has not reported since ${tracking.extensionLastSeen}, so Subveris uses the uses you logged yourself.`
+        : `The browser extension started tracking ${daysObserved} day${daysObserved === 1 ? "" : "s"} ago. Until it has ${MIN_TRACKING_DAYS} days of data, Subveris uses the uses you log yourself plus what it has seen.`,
+      daysObserved,
+    };
+  }
+
   if (extensionStale) {
     return {
       status: "partial",

@@ -154,7 +154,7 @@ export function answerQuestion(
         ...base,
         answer: unused.length > 0
           ? `You didn't use ${joinNames(unused.map((item) => item.subscription.name))} at all in the last 30 days. ${unused.length === 1 ? "It costs" : "Together they cost"} ${usd(unused.reduce((sum, item) => sum + item.subscription.monthlyCostUSD, 0))} a month.`
-          : `Your least-used subscription is ${least[0].subscription.name}, with ${least[0].usage.activeDays30} active days in the last 30 days.`,
+          : `Your least-used subscription is ${least[0].subscription.name}, with ${least[0].usage.activeDays30} active day${least[0].usage.activeDays30 === 1 ? "" : "s"} in the last 30 days.`,
         table: {
           columns: ["Subscription", "Active days (30d)", "Last used", "Monthly cost"],
           rows: least.map((item) => [item.subscription.name, String(item.usage.activeDays30), lastUsedText(item), own(item, item.subscription.monthlyCost)]),

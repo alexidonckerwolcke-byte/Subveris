@@ -83,6 +83,53 @@ describe("catalog", () => {
 });
 
 describe("usage intelligence", () => {
+  // Regression: a use logged by hand was ignored while the extension was installed but
+  // still collecting data (or paused), so the Assistant said there was no usage data at all.
+  function manualRow(subscriptionId: string, offset: number): DailyUsageRow {
+    return {
+      subscriptionId,
+      userId: "u1",
+      date: shiftDateKey(TODAY, -offset),
+      activeSeconds: 0,
+      idleSeconds: 0,
+      backgroundSeconds: 0,
+      sessions: 0,
+      manualSessions: 1,
+    };
+  }
+  const claude = () => toIntelSubscription(sub({ id: "claude", name: "Claude Pro", category: "productivity", amount: 20, website_domain: "claude.ai" }));
+
+  it("counts manual logs while the extension is still collecting data", () => {
+    const summary = summarizeUsage(claude(), [manualRow("claude", 1)], trackingSince(3), NOW, "UTC");
+    expect(summary.coverage.status).toBe("manual");
+    expect(summary.activeDays30).toBe(1);
+  });
+
+  it("counts manual logs when the extension stopped reporting", () => {
+    const tracking = { extensionFirstSeen: shiftDateKey(TODAY, -60), extensionLastSeen: shiftDateKey(TODAY, -20) };
+    const summary = summarizeUsage(claude(), [manualRow("claude", 1)], tracking, NOW, "UTC");
+    expect(summary.coverage.status).toBe("manual");
+  });
+
+  it("still waits for data when the extension is new and nothing was logged", () => {
+    const summary = summarizeUsage(claude(), [], trackingSince(3), NOW, "UTC");
+    expect(summary.coverage.status).toBe("partial");
+  });
+
+  it("lets the Assistant answer from one logged use while the extension collects data", () => {
+    const portfolio = buildPortfolioIntelligence({
+      subscriptions: [sub({ id: "claude", name: "Claude Pro", category: "productivity", amount: 20, website_domain: "claude.ai" })],
+      usageRows: [manualRow("claude", 1)],
+      history: [],
+      actions: [],
+      now: NOW,
+      timeZone: "UTC",
+      tracking: trackingSince(3),
+    } as any);
+    const answer = answerQuestion("Which subscriptions do I use the least?", portfolio, "EUR");
+    expect(JSON.stringify(answer)).not.toContain("I can't tell yet");
+  });
+
   it("counts only active days, not open tabs", () => {
     const usageRows: DailyUsageRow[] = [
       ...rows("s1", [0, 2, 4], 40),
