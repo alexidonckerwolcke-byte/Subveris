@@ -35,6 +35,8 @@ import { Lock, Plus, Search, Filter } from "lucide-react";
 import type { Subscription, SubscriptionStatus, SubscriptionCategory, BillingFrequency } from "@shared/schema";
 import { useForm, type Resolver } from "react-hook-form";
 import { SubscriptionNameAssist } from "@/components/intelligence/subscription-name-assist";
+import { invalidateIntelligence } from "@/lib/intelligence";
+import { announceTourEvent } from "@/lib/tour-events";
 import { z } from "zod";
 import {
   Form,
@@ -249,8 +251,10 @@ export default function Subscriptions() {
       });
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (created: any) => {
       console.log('[Subscriptions] Subscription created successfully, clearing submission flag');
+      void invalidateIntelligence(queryClient);
+      announceTourEvent({ type: "subscription-added", subscriptionId: created?.id ? String(created.id) : undefined, name: created?.name });
       submissionInFlightRef.current = false;
       queryClient.invalidateQueries({ queryKey: ["/api/subscriptions"] });
       // also invalidate paginated queries
@@ -300,6 +304,7 @@ export default function Subscriptions() {
       return res.json();
     },
     onSuccess: (updatedSubscription) => {
+      void invalidateIntelligence(queryClient);
       queryClient.setQueryData<InfiniteData<SubscriptionsPage>>(["/api/subscriptions", PER_PAGE], (current) => {
         if (!current) return current;
         return {
@@ -328,6 +333,7 @@ export default function Subscriptions() {
       return res.json();
     },
     onSuccess: () => {
+      void invalidateIntelligence(queryClient);
       console.log("[Subscriptions] Status update succeeded, refetching all caches");
       queryClient.refetchQueries({ queryKey: ["/api/subscriptions", PER_PAGE] });
       if (familyGroupId) {
@@ -369,6 +375,7 @@ export default function Subscriptions() {
       return res.json();
     },
     onSuccess: () => {
+      void invalidateIntelligence(queryClient);
       queryClient.refetchQueries({ queryKey: ["/api/subscriptions", PER_PAGE] });
       if (familyGroupId) {
         queryClient.invalidateQueries({ queryKey: ["/api/family-groups", familyGroupId, "family-data"] });

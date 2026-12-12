@@ -9,7 +9,7 @@ import { AppSidebar } from "./components/app-sidebar.js";
 import { ThemeToggle } from "./components/theme-toggle.js";
 import { SubscriptionProvider } from "@/lib/subscription-context";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
-import { OnboardingTutorial } from "./components/onboarding-tutorial.js";
+import { GuidedTour } from "./components/guided-tour.js";
 import { PostSignupFlow } from "./components/post-signup-flow.js";
 import { MFAChallengeModal } from "./components/mfa-challenge-modal.js";
 import { Button } from "./components/ui/button.js";
@@ -375,7 +375,7 @@ function AppContent() {
                 </header>
                 <main className="relative min-w-0 flex-1 overflow-auto">
                   <Router user={user} />
-                  <OnboardingTutorial />
+                  <GuidedTour paused={postSignupOpen} />
                   <PostSignupFlow
                     open={postSignupOpen}
                     onClose={() => {

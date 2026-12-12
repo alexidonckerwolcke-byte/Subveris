@@ -9,6 +9,7 @@ import { useCurrency } from "@/lib/currency-context";
 import { cn } from "@/lib/utils";
 import { useIntelligence, type AssistantAnswer } from "@/lib/intelligence";
 import { FeatureHeader, FeatureIcon, FeaturePlanGate } from "@/components/intelligence/feature-ui";
+import { announceTourEvent } from "@/lib/tour-events";
 
 const FALLBACK_QUESTIONS = [
   "Which subscriptions do I use the least?",
@@ -67,7 +68,10 @@ function AssistantChat() {
     setTurns((current) => [...current, { id, question: trimmed }]);
     setQuestion("");
     ask.mutate(trimmed, {
-      onSuccess: (answer) => setTurns((current) => current.map((turn) => (turn.id === id ? { ...turn, answer } : turn))),
+      onSuccess: (answer) => {
+        setTurns((current) => current.map((turn) => (turn.id === id ? { ...turn, answer } : turn)));
+        announceTourEvent({ type: "assistant-asked" });
+      },
       onError: (error) => setTurns((current) => current.map((turn) => (turn.id === id
         ? { ...turn, error: error instanceof Error && error.message ? cleanError(error.message) : "The assistant could not answer right now." }
         : turn))),
@@ -93,7 +97,7 @@ function AssistantChat() {
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2" data-tour="assistant-questions">
               {suggestions.slice(0, 8).map((item) => (
                 <button
                   key={item}
@@ -109,7 +113,7 @@ function AssistantChat() {
         </Card>
       ) : null}
 
-      <div className="space-y-4" aria-live="polite">
+      <div className="space-y-4" aria-live="polite" data-tour="assistant-turns">
         {turns.map((turn) => (
           <div key={turn.id} className="space-y-3">
             <div className="flex justify-end">

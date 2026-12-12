@@ -29,6 +29,7 @@ import {
   AddSubscriptionAction,
 } from "@/components/intelligence/feature-ui";
 import { UsageHistoryChart } from "@/components/intelligence/usage-history-chart";
+import { announceTourEvent } from "@/lib/tour-events";
 
 type UsageFilter = "all" | "unused" | "declining" | "unknown";
 
@@ -71,6 +72,7 @@ export default function UsagePage() {
     try {
       await apiRequest("POST", `/api/subscriptions/${item.subscription.id}/log-usage`);
       toast({ title: "Use logged", description: `Counted today as an active day for ${item.subscription.name}.` });
+      announceTourEvent({ type: "usage-logged", subscriptionId: item.subscription.id });
       await Promise.all([
         invalidateIntelligence(queryClient),
         queryClient.invalidateQueries({ queryKey: ["/api/subscriptions"], exact: false }),

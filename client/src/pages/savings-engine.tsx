@@ -60,7 +60,7 @@ export default function SavingsEnginePage() {
       <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 md:p-8">
         <FeatureHeader id="savings" />
 
-        <section className="grid gap-3 md:grid-cols-3" aria-label="Savings totals">
+        <section className="grid gap-3 md:grid-cols-3" aria-label="Savings totals" data-tour="savings-totals">
           <div className="rounded-2xl bg-emerald-600 p-5 text-white shadow-sm md:col-span-1">
             <p className="text-xs font-semibold uppercase tracking-wide text-emerald-100">You could save</p>
             <p className="mt-2 text-3xl font-semibold tabular-nums" data-testid="savings-potential">{formatAmount(savings.totals.potentialMonthlyUSD)}<span className="text-base font-normal text-emerald-100">/mo</span></p>
@@ -91,7 +91,7 @@ export default function SavingsEnginePage() {
         <GeminiAdvice overview={overview} paid={paid} />
 
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="flex h-auto flex-wrap justify-start">
+          <TabsList className="flex h-auto flex-wrap justify-start" data-tour="savings-tabs">
             <TabsTrigger value="todo">To do ({savings.opportunities.length})</TabsTrigger>
             <TabsTrigger value="progress">In progress ({inProgress.length})</TabsTrigger>
             <TabsTrigger value="saved">Saved ({achieved.length})</TabsTrigger>
@@ -144,7 +144,7 @@ export default function SavingsEnginePage() {
                 </p>
                 <ul className="mt-4 divide-y">
                   {withoutSuggestion.map((item) => (
-                    <li key={item.subscriptionId} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+                    <li key={item.subscriptionId} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between sm:gap-6" data-tour={`no-suggestion-${item.subscriptionId}`}>
                       <div className="min-w-0">
                         <p className="font-medium text-foreground">{item.name}</p>
                         <p className="text-sm text-muted-foreground">{item.reason}</p>

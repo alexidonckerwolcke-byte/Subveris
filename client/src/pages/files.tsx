@@ -68,7 +68,7 @@ export default function Files() {
           </AlertDescription>
         </Alert>
 
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-3" data-tour="extension-stores">
           {extensionStores.map(({ name, store, url, button, icon: StoreIcon, steps }) => (
             <Card key={name} className="flex flex-col">
               <CardHeader>

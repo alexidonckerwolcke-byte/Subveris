@@ -1,4 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { openTour } from "@/lib/tour-events";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -476,16 +477,16 @@ export default function Settings() {
           <CardContent>
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
-                <Label>Onboarding Tutorial</Label>
+                <Label>Guided tour</Label>
                 <p className="text-sm text-muted-foreground">
-                  Retake the tutorial to learn about Subveris features
+                  Walk through each page again, using one of your own subscriptions
                 </p>
               </div>
               <Button
                 variant="outline"
-                onClick={() => window.dispatchEvent(new Event('subveris:open-tutorial'))}
+                onClick={openTour}
               >
-                Retake Tutorial
+                Replay tour
               </Button>
             </div>
           </CardContent>

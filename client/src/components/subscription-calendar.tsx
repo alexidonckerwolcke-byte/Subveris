@@ -194,7 +194,7 @@ export function SubscriptionCalendar({
   }
 
   return (
-    <Card>
+    <Card data-tour="calendar">
       <CardHeader className="pb-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle className="flex items-center gap-2">

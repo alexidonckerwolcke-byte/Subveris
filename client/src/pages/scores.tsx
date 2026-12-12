@@ -73,7 +73,7 @@ function ScoresContent() {
 
   return (
     <div className="space-y-6">
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Score summary">
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Score summary" data-tour="score-summary">
         <div className={cn("rounded-2xl bg-violet-600 p-4 text-white shadow-sm", scored.length === 0 ? "col-span-2 lg:col-span-5" : "col-span-2 lg:col-span-1")}>
           <p className="text-xs font-semibold uppercase tracking-wide text-violet-100">Average score</p>
           <p className="mt-2 text-3xl font-semibold tabular-nums">{overview.totals.averageScore ?? "—"}</p>
@@ -110,7 +110,7 @@ function ScoresContent() {
           <CardContent>
             <ul className="divide-y">
               {unscored.map((item) => (
-                <li key={item.subscription.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-start sm:gap-6">
+                <li key={item.subscription.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-start sm:gap-6" data-tour={`score-${item.subscription.id}`}>
                   <div className="flex shrink-0 items-center gap-2 sm:w-64">
                     <span className="font-medium">{item.subscription.name}</span>
                     <CoverageBadge status={item.usage.coverage.status} />

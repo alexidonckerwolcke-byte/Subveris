@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { openTour } from "@/lib/tour-events";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { ArrowRight, BarChart3, Bell, CalendarClock, Plus, Radio, TrendingDown } from "lucide-react";
@@ -311,7 +312,7 @@ export default function Dashboard() {
           <GettingStarted
             checklist={checklist}
             extra={
-              <Button type="button" size="sm" variant="ghost" className="hidden sm:inline-flex" onClick={() => window.dispatchEvent(new Event("subveris:open-tutorial"))}>
+              <Button type="button" size="sm" variant="ghost" className="hidden sm:inline-flex" onClick={openTour}>
                 Take the tour
               </Button>
             }
@@ -320,7 +321,7 @@ export default function Dashboard() {
           <TrackingBanner overview={overview} compact />
         ) : null}
 
-        <section aria-label="Key numbers" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <section aria-label="Key numbers" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-tour="kpis">
           {kpis.map((kpi) => {
             const feature = FEATURES[kpi.id];
             return (
