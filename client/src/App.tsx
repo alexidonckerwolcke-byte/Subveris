@@ -17,6 +17,7 @@ import { useLocation } from "wouter";
 import { CurrencyProvider } from "@/lib/currency-context";
 import { ErrorBoundary } from "./components/error-boundary.js";
 import { AffiliateReferralCapture } from "./components/affiliate-referral-capture";
+import { AnalyticsIdentity } from "./components/analytics-identity";
 import { CookieConsentProvider, useCookieConsent } from "./components/cookie-consent";
 import {
   DropdownMenu,
@@ -412,6 +413,7 @@ function App() {
         <AuthProvider>
           <CurrencyProvider>
             <AffiliateReferralCapture />
+            <AnalyticsIdentity />
             <AppContent />
           </CurrencyProvider>
         </AuthProvider>

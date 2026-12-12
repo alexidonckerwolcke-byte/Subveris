@@ -28,7 +28,8 @@ export function CookieStorageDisclosure() {
         <ul className="mt-2 list-disc space-y-1 pl-6 text-sm leading-6 text-muted-foreground">
           <li><code>abmeta:${"{experiment}"}</code> stores an A/B variant for subscription cancellation guides.</li>
           <li><code>abmeta:reported:${"{experiment}"}</code> prevents duplicate first-party A/B impression reports to Subveris. Conversion events are also sent to Subveris.</li>
-          <li>Until you allow Analytics, cancellation guides use their default content; no A/B assignment is stored and no A/B event is sent. No third-party analytics script is loaded.</li>
+          <li>PostHog product analytics (EU cloud): after you allow Analytics, PostHog stores an anonymous visitor ID and session information in a cookie and local storage whose names start with <code>ph_</code>, and records which pages you open and which buttons you click. The text of what you click (such as subscription names and prices) is not recorded, and no screen recordings are made. When you are signed in, events are linked to your account ID, not your email address.</li>
+          <li>Until you allow Analytics, cancellation guides use their default content; no A/B assignment is stored and no A/B event is sent. The PostHog script is part of the site but records nothing and stores nothing in your browser. Withdrawing Analytics deletes PostHog&apos;s browser storage and stops recording.</li>
         </ul>
       </div>
 
@@ -68,7 +69,7 @@ export function CookieStorageDisclosure() {
       <div>
         <h3 className="font-semibold">Third-party services</h3>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          Subveris does not load third-party analytics or advertising scripts. Supabase provides login and application services. Google is contacted when you authorize OAuth/Gmail features. Stripe may use its own storage on Stripe-hosted checkout pages after you choose to open checkout; those provider-controlled technologies follow the provider&apos;s policies.
+          Subveris does not load advertising scripts. PostHog (EU cloud) provides product analytics only after you allow Analytics. Supabase provides login and application services. Google is contacted when you authorize OAuth/Gmail features. Stripe may use its own storage on Stripe-hosted checkout pages after you choose to open checkout; those provider-controlled technologies follow the provider&apos;s policies.
         </p>
       </div>
     </section>

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { initAnalytics } from "./lib/analytics";
 import "./index.css";
 import "./pages/home.css";
 
@@ -69,3 +70,7 @@ if (prerenderedContent?.hasChildNodes()) {
 }
 
 root.render(<App />);
+
+// Loads PostHog after the first render; it stays opted out until the visitor
+// allows Analytics in the cookie banner.
+void initAnalytics();

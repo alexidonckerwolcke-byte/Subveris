@@ -172,7 +172,7 @@ function CookieConsentBanner({
     <section
       aria-label="Cookie consent"
       aria-live="polite"
-      className="fixed inset-x-0 bottom-0 z-[100] p-3 sm:p-5"
+      className="ph-no-capture fixed inset-x-0 bottom-0 z-[100] p-3 sm:p-5"
       data-testid="cookie-consent-banner"
     >
       <div className="mx-auto max-w-5xl rounded-xl border border-slate-200 bg-white p-5 text-slate-900 shadow-[0_12px_48px_rgba(15,23,42,0.18)] sm:p-6">
@@ -208,7 +208,7 @@ function CookieConsentBanner({
               />
               <span>
                 <span className="block text-sm font-semibold">Analytics</span>
-                <span className="mt-1 block text-xs leading-5 text-slate-600">A/B guide variants and first-party event reporting.</span>
+                <span className="mt-1 block text-xs leading-5 text-slate-600">Product analytics with PostHog (EU), A/B guide variants and first-party event reporting.</span>
               </span>
             </label>
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3">
