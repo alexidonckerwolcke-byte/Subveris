@@ -29,7 +29,8 @@ import {
 } from "./notification-preferences.ts";
 import { createEmailUnsubscribeDetails } from "../../../shared/unsubscribe-token.js";
 import { generateGeminiRecommendations, GEMINI_RECOMMENDATION_MODEL } from "../../../server/gemini-recommendations.js";
-import { getPlanType, handleIntelligenceRequest } from "./intelligence.ts";
+import { getPlanType, handleIntelligenceRequest, loadPortfolio } from "./intelligence.ts";
+import { canJudgeLowUse, hasReliableNonUseEvidence } from "../../../shared/intelligence/index.ts";
 import { extractVerifiedBearerUserId } from "./auth.ts";
 
 declare const Deno: {
@@ -4729,9 +4730,35 @@ runtimeDeno?.serve?.(async (req: Request) => {
           );
         }
 
+        // Attach the usage Subveris measured itself, so Gemini judges from the same evidence as
+        // the rest of the app (and not from one logged use). Family mode keeps the raw counters.
+        let subscriptionsForModel: any[] = subscriptions || [];
+        if (!familyMode) {
+          try {
+            const { portfolio } = await loadPortfolio(supabase, userId, getRequestTimeZone(url) || "UTC");
+            const usageById = new Map(portfolio.subscriptions.map((item) => [item.subscription.id, item.usage]));
+            subscriptionsForModel = subscriptionsForModel.map((sub: any) => {
+              const usage = usageById.get(sub.id);
+              if (!usage) return sub;
+              return {
+                ...sub,
+                subverisUsage: {
+                  hasData: hasReliableNonUseEvidence(usage),
+                  enoughHistory: canJudgeLowUse(usage),
+                  activeDays30: usage.activeDays30,
+                  daysObserved: usage.coverage.daysObserved,
+                  source: usage.coverage.label,
+                },
+              };
+            });
+          } catch (usageError) {
+            console.warn("[Recommendations] Measured usage unavailable, using counters:", (usageError as Error)?.message || usageError);
+          }
+        }
+
         const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
         const recommendations = await generateGeminiRecommendations(
-          subscriptions || [],
+          subscriptionsForModel,
           client,
           new Date(),
           getRequestTimeZone(url) || "UTC",

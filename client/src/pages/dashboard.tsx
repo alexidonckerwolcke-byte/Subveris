@@ -232,7 +232,8 @@ export default function Dashboard() {
   const renewals = overview?.renewals.slice(0, 5) ?? [];
   const alerts = overview?.alerts.filter((alert) => alert.category !== "renewal").slice(0, 3) ?? [];
   const totals = overview?.totals;
-  const usageKnownCount = totals ? totals.measuredCount + totals.selfReportedCount + totals.partialCount : 0;
+  // Only usage Subveris can rely on; "partly measured" can mean the extension simply has no data yet.
+  const usageKnownCount = totals ? totals.measuredCount + totals.selfReportedCount : 0;
 
   const kpis: Array<{ id: FeatureId; label: string; value: string; detail: string; href: string }> = [
     {
@@ -260,7 +261,9 @@ export default function Dashboard() {
       detail: savings
         ? savings.totals.achievedMonthlyUSD > 0
           ? `${formatAmount(savings.totals.potentialAnnualUSD)}/yr · already saved ${formatAmount(savings.totals.achievedMonthlyUSD)}/mo`
-          : `${formatAmount(savings.totals.potentialAnnualUSD)} per year · ${savings.totals.openCount} suggestions`
+          : savings.totals.potentialMonthlyUSD > 0
+            ? `${formatAmount(savings.totals.potentialAnnualUSD)} per year · ${savings.totals.openCount} suggestion${savings.totals.openCount === 1 ? "" : "s"}`
+            : "No confirmed savings yet"
         : "loading savings",
       href: FEATURES.savings.url,
     },

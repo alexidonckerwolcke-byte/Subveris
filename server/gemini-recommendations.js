@@ -117,6 +117,13 @@ function buildModelInput(subscriptions, now, timeZone) {
       lifetimeUses > 0 ||
       totalActiveSeconds > 0 ||
       lastUsedDays !== null;
+    // Usage as Subveris itself measured it (daily history, extension coverage, how long usage
+    // has been recorded). Raw counters alone made one use logged yesterday look like a full
+    // month of "complete" data.
+    const engine = sub.subverisUsage && typeof sub.subverisUsage === "object" ? sub.subverisUsage : null;
+    const engineQuality = engine
+      ? (engine.enoughHistory ? "complete" : engine.hasData ? "too-recent" : "missing")
+      : null;
     return {
       key,
       service: safeText(sub.name, "Unknown service", 100),
@@ -130,9 +137,14 @@ function buildModelInput(subscriptions, now, timeZone) {
       lifetimeUses,
       totalActiveSeconds,
       activityEvidence,
-      usageDataQuality: usesThisMonth === null
+      usageDataQuality: engineQuality ?? (usesThisMonth === null
         ? (activityEvidence ? "partial" : "missing")
-        : (lastUsedDays === null ? "partial" : "complete"),
+        : (lastUsedDays === null ? "partial" : "complete")),
+      ...(engine ? {
+        activeDaysLast30: engine.hasData ? Number(engine.activeDays30) || 0 : null,
+        usageRecordedForDays: Number(engine.daysObserved) || 0,
+        usageSource: safeText(engine.source, "unknown", 40),
+      } : {}),
       daysSinceLastUse: lastUsedDays === null ? null : Math.max(0, -lastUsedDays),
       daysUntilRenewal: daysFromNow(
         sub.next_billing_date || sub.next_billing_at || sub.nextBillingDate || sub.next_billing,
@@ -160,6 +172,7 @@ export async function generateGeminiRecommendations(subscriptions, client, now =
     "Do not include monetary amounts, percentages, or savings estimates in titles or descriptions; the app shows calculated costs separately.",
     "Recommend an action only when supported by the usage, cost, status, renewal timing, or overlap shown.",
     "Be cautious when usage is missing or stale; state that uncertainty rather than assuming no use.",
+    "usageDataQuality \"too-recent\" means usage has been recorded for fewer than 14 days (see usageRecordedForDays): never call such a subscription unused, little used or poor value, and never suggest cancelling it because of its usage.",
     "Use concise, specific language and explain which supplied facts support each action. Treat confidence as a rough evidence estimate, not a guarantee.",
     "Return an empty recommendations array if there is no useful, evidence-based action.",
     JSON.stringify({ subscriptions: context }),

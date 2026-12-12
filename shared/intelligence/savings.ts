@@ -1,7 +1,7 @@
 import { matchCatalogService, type OverlapGroup } from "./catalog.ts";
 import { planMonthlyForFrequency, type PriceIntelligence } from "./price.ts";
 import { formatMoney as money, round2, subscriptionMonthlyCost, toUSD } from "./money.ts";
-import type { UsageSummary } from "./usage.ts";
+import { canJudgeLowUse, type UsageSummary } from "./usage.ts";
 import type { Confidence, IntelSubscription, RecommendationAction } from "./types.ts";
 
 export type OpportunityType =
@@ -146,6 +146,8 @@ export function generateOpportunities(
     const monthly = subscriptionMonthlyCost(sub);
     if (!usage || !price || monthly <= 0) continue;
     const evidence = usage.coverage.status === "measured" || usage.coverage.status === "manual";
+    // "Not used" and "low use" need enough history, not just one logged day.
+    const judge = canJudgeLowUse(usage);
 
     if (sub.status === "to-cancel") {
       drafts.push({
@@ -163,11 +165,11 @@ export function generateOpportunities(
     }
 
     const userMarkedUnused = sub.status === "unused";
-    const notUsedMeasured = evidence && usage.activeDays30 === 0 && (usage.daysSinceLastUse === null || usage.daysSinceLastUse >= 30);
+    const notUsedMeasured = judge && usage.activeDays30 === 0 && (usage.daysSinceLastUse === null || usage.daysSinceLastUse >= 30);
     if (userMarkedUnused || notUsedMeasured) {
       const evidenceLines: string[] = [];
       if (userMarkedUnused) evidenceLines.push("You marked it as unused");
-      if (evidence) evidenceLines.push(`0 active days in the last 30 days (${usage.coverage.label.toLowerCase()})`);
+      if (judge) evidenceLines.push(`0 active days in the last 30 days (${usage.coverage.label.toLowerCase()})`);
       evidenceLines.push(usage.daysSinceLastUse === null ? "No recorded use at all" : `Last used ${usage.daysSinceLastUse} days ago`);
       drafts.push({
         key: `unused:${sub.id}`, type: "unused", primarySubscriptionId: sub.id, subscriptionIds: [sub.id],
@@ -181,7 +183,7 @@ export function generateOpportunities(
         confidence: userMarkedUnused || (usage.coverage.status === "measured" && usage.coverage.daysObserved >= 30) ? "high" : "medium",
         conditional: null, countsTowardTotal: true,
       });
-    } else if (evidence && usage.activeDays30 > 0 && usage.activeDays30 <= 2 && (usage.costPerActiveDayUSD ?? 0) >= 4) {
+    } else if (judge && usage.activeDays30 > 0 && usage.activeDays30 <= 2 && (usage.costPerActiveDayUSD ?? 0) >= 4) {
       drafts.push({
         key: `low-usage:${sub.id}`, type: "low-usage", primarySubscriptionId: sub.id, subscriptionIds: [sub.id],
         title: `${sub.name} costs ${money(usage.costPerActiveDay ?? monthly, sub.currency)} per use`,
@@ -330,21 +332,29 @@ export function generateOpportunities(
     });
     const leastUsed = ranked[ranked.length - 1];
     const allMeasured = subs.every((sub) => {
-      const status = usageById.get(sub.id)?.coverage.status;
-      return status === "measured" || status === "manual";
+      const usage = usageById.get(sub.id);
+      return usage ? canJudgeLowUse(usage) : false;
     });
     const keepNames = ranked.slice(0, ranked.length - 1).map((sub) => sub.name);
     drafts.push({
       key: `overlap:${group}:${leastUsed.id}`, type: "overlap", primarySubscriptionId: leastUsed.id, subscriptionIds: subs.map((sub) => sub.id),
-      title: `${subs.length} ${groupLabels[group]}: drop ${leastUsed.name}?`,
-      reason: `${subs.map((sub) => sub.name).join(", ")} largely do the same job. ${allMeasured ? `${leastUsed.name} is the one you use least.` : `${leastUsed.name} has the least recorded use, but usage data is incomplete for some of them.`} Keeping ${keepNames.join(" and ")} covers the same need.`,
+      // Without enough usage data for every one of them, Subveris can't say which to drop:
+      // "least recorded use" would just pick the one nobody measured.
+      title: allMeasured
+        ? `${subs.length} ${groupLabels[group]}: drop ${leastUsed.name}?`
+        : `${subs.length} ${groupLabels[group]}: do you need ${subs.length === 2 ? "both" : "all of them"}?`,
+      reason: allMeasured
+        ? `${subs.map((sub) => sub.name).join(", ")} largely do the same job. ${leastUsed.name} is the one you use least. Keeping ${keepNames.join(" and ")} covers the same need.`
+        : `${subs.map((sub) => sub.name).join(", ")} largely do the same job. There isn't enough usage data for all of them yet to tell which one you use least. Log uses or use the browser extension for a couple of weeks and Subveris will compare them.`,
       evidence: subs.map((sub) => {
         const usage = usageById.get(sub.id);
         const days = usage && (usage.coverage.status === "measured" || usage.coverage.status === "manual") ? `${usage.activeDays30} active days` : "usage unknown";
         return `${sub.name}: ${money(subscriptionMonthlyCost(sub), sub.currency)}/mo, ${days}`;
       }),
-      action: cancelAction(leastUsed, `Cancel ${leastUsed.name}`),
-      currency: leastUsed.currency, monthlySavings: subscriptionMonthlyCost(leastUsed),
+      action: allMeasured ? cancelAction(leastUsed, `Cancel ${leastUsed.name}`) : { kind: "review", label: "Compare them", url: null, guidePath: null },
+      // Without a clear least-used one, quote the smallest possible saving (dropping the cheapest).
+      currency: leastUsed.currency,
+      monthlySavings: allMeasured ? subscriptionMonthlyCost(leastUsed) : Math.min(...subs.map((sub) => subscriptionMonthlyCost(sub))),
       confidence: allMeasured && group !== "video-streaming" ? "medium" : "low",
       conditional: null, countsTowardTotal: allMeasured && group !== "video-streaming",
     });

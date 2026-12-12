@@ -61,7 +61,11 @@ export default function SavingsEnginePage() {
           <div className="rounded-2xl bg-emerald-600 p-5 text-white shadow-sm md:col-span-1">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-100">You could save</p>
             <p className="mt-2 text-3xl font-semibold tabular-nums" data-testid="savings-potential">{formatAmount(savings.totals.potentialMonthlyUSD)}<span className="text-base font-normal text-emerald-100">/mo</span></p>
-            <p className="mt-1 text-sm text-emerald-50">{formatAmount(savings.totals.potentialAnnualUSD)} per year from {savings.totals.openCount} suggestion{savings.totals.openCount === 1 ? "" : "s"}</p>
+            <p className="mt-1 text-sm text-emerald-50">
+              {savings.totals.potentialMonthlyUSD > 0
+                ? `${formatAmount(savings.totals.potentialAnnualUSD)} per year from ${savings.totals.openCount} suggestion${savings.totals.openCount === 1 ? "" : "s"}`
+                : "No confirmed savings yet"}
+            </p>
             <p className="mt-1 text-xs text-emerald-100">Each subscription counted once, at its biggest saving.</p>
           </div>
           <div className="rounded-2xl border border-emerald-200 bg-card p-5 shadow-sm dark:border-emerald-900">

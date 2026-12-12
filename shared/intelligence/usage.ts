@@ -122,6 +122,8 @@ export function buildCoverage(
   rows: DailyUsageRow[],
   tracking: TrackingContext,
   todayKey: string,
+  /** First day this person logged any use by hand (across all their subscriptions). */
+  manualFirstSeen: string | null = null,
 ): UsageCoverage {
   const service = matchCatalogService(sub.name, sub.websiteDomain);
   const webTrackable = service ? service.webTrackable : Boolean(sub.websiteDomain);
@@ -129,14 +131,20 @@ export function buildCoverage(
   const hasExtensionRows = rows.some((row) => row.activeSeconds + row.idleSeconds + row.backgroundSeconds > 0);
   const daysObserved = tracking.extensionFirstSeen ? Math.max(0, daysBetweenKeys(tracking.extensionFirstSeen, todayKey) + 1) : 0;
   const extensionStale = !tracking.extensionLastSeen || daysBetweenKeys(tracking.extensionLastSeen, todayKey) > STALE_EXTENSION_DAYS;
+  // How long manual logging has been going on. Logged uses only say something about the days
+  // since logging started, so this counts as observed time just like extension tracking does.
+  const manualDaysObserved = manualFirstSeen ? Math.max(0, daysBetweenKeys(manualFirstSeen, todayKey) + 1) : 0;
+  const loggingNote = manualDaysObserved > 0 && manualDaysObserved < MIN_TRACKING_DAYS
+    ? ` You started logging ${manualDaysObserved} day${manualDaysObserved === 1 ? "" : "s"} ago; Subveris judges low use after ${MIN_TRACKING_DAYS} days.`
+    : "";
 
   if (!webTrackable) {
     if (hasManual) {
       return {
         status: "manual",
         label: "Self-reported",
-        message: `${service?.name ?? sub.name} is mostly used outside the browser, so Subveris relies on the uses you log yourself${hasExtensionRows ? " plus any web activity it saw" : ""}.`,
-        daysObserved,
+        message: `${service?.name ?? sub.name} is mostly used outside the browser, so Subveris relies on the uses you log yourself${hasExtensionRows ? " plus any web activity it saw" : ""}.${loggingNote}`,
+        daysObserved: manualDaysObserved,
       };
     }
     if (hasExtensionRows) {
@@ -159,7 +167,7 @@ export function buildCoverage(
 
   if (!tracking.extensionFirstSeen) {
     if (hasManual) {
-      return { status: "manual", label: "Self-reported", message: "Only manually logged uses are available. Install the browser extension for automatic tracking.", daysObserved: 0 };
+      return { status: "manual", label: "Self-reported", message: `Only manually logged uses are available. Install the browser extension for automatic tracking.${loggingNote}`, daysObserved: manualDaysObserved };
     }
     return { status: "no-data", label: "No data", message: "No usage data yet. Install the browser extension or log uses manually.", daysObserved: 0 };
   }
@@ -174,7 +182,7 @@ export function buildCoverage(
       message: extensionStale
         ? `The browser extension has not reported since ${tracking.extensionLastSeen}, so Subveris uses the uses you logged yourself.`
         : `The browser extension started tracking ${daysObserved} day${daysObserved === 1 ? "" : "s"} ago. Until it has ${MIN_TRACKING_DAYS} days of data, Subveris uses the uses you log yourself plus what it has seen.`,
-      daysObserved,
+      daysObserved: Math.max(manualDaysObserved, extensionStale ? 0 : daysObserved),
     };
   }
 
@@ -213,7 +221,13 @@ export function summarizeUsage(
 ): UsageSummary {
   const rows = allRows.filter((row) => row.subscriptionId === sub.id);
   const todayKey = dateKey(now, timeZone);
-  const coverage = buildCoverage(sub, rows, tracking, todayKey);
+  let manualFirstSeen: string | null = null;
+  for (const row of allRows) {
+    if (row.manualSessions <= 0) continue;
+    if (row.userId !== sub.userId && row.subscriptionId !== sub.id) continue;
+    if (!manualFirstSeen || row.date < manualFirstSeen) manualFirstSeen = row.date;
+  }
+  const coverage = buildCoverage(sub, rows, tracking, todayKey, manualFirstSeen);
   const service = matchCatalogService(sub.name, sub.websiteDomain);
   const webTrackable = service ? service.webTrackable : Boolean(sub.websiteDomain);
 
@@ -302,7 +316,7 @@ export function summarizeUsage(
   // Trend: compare the last 30 days with the 30 days before. Needs 60 days of measurement.
   let trend: UsageTrend = "unknown";
   let trendExplanation = "Not enough history yet to compare periods.";
-  const canCompare = coverage.status === "manual" || (coverage.status === "measured" && coverage.daysObserved >= 60);
+  const canCompare = (coverage.status === "manual" || coverage.status === "measured") && coverage.daysObserved >= 60;
   if (canCompare) {
     const before = prev30.activeDays;
     const after = last30.activeDays;
@@ -322,8 +336,8 @@ export function summarizeUsage(
       trend = "stable";
       trendExplanation = `${after} active days in the last 30 days vs ${before} in the 30 days before.`;
     }
-  } else if (coverage.status === "measured") {
-    trendExplanation = `Trends need 60 days of tracking (currently ${coverage.daysObserved}).`;
+  } else if (coverage.status === "measured" || coverage.status === "manual") {
+    trendExplanation = `Trends need 60 days of ${coverage.status === "manual" ? "logging" : "tracking"} (currently ${coverage.daysObserved}).`;
   }
 
   const monthlyAmount = subscriptionMonthlyCost(sub);
@@ -365,6 +379,15 @@ export function summarizeUsage(
 /** True when the data supports the statement "this subscription was not used". */
 export function hasReliableNonUseEvidence(summary: UsageSummary): boolean {
   return summary.coverage.status === "measured" || summary.coverage.status === "manual";
+}
+
+/**
+ * True when there is enough history to call a subscription unused or little used: reliable
+ * data that covers at least MIN_TRACKING_DAYS. One use logged yesterday is a fact worth
+ * showing, but not proof of low use over the last 30 days.
+ */
+export function canJudgeLowUse(summary: UsageSummary): boolean {
+  return hasReliableNonUseEvidence(summary) && summary.coverage.daysObserved >= MIN_TRACKING_DAYS;
 }
 
 export function buildTrackingContext(rows: DailyUsageRow[]): TrackingContext {

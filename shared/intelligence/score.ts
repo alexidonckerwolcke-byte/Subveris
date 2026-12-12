@@ -1,6 +1,6 @@
 import { formatMoney } from "./money.ts";
 import type { PriceIntelligence } from "./price.ts";
-import type { UsageSummary } from "./usage.ts";
+import { canJudgeLowUse, MIN_TRACKING_DAYS, type UsageSummary } from "./usage.ts";
 import type { IntelSubscription } from "./types.ts";
 
 /**
@@ -167,6 +167,20 @@ export function calculateIntelligenceScore(
       grade: null,
       gradeLabel: "Not enough data",
       summary: "We don't score a subscription without real usage data.",
+      factors,
+      missingDataReason: usage.coverage.message,
+    };
+  }
+  // Real data, but too little of it: a score after one logged day would mostly reflect
+  // the days before logging started.
+  if (!canJudgeLowUse(usage)) {
+    return {
+      subscriptionId: sub.id,
+      status: "insufficient-data",
+      score: null,
+      grade: null,
+      gradeLabel: "Not enough data yet",
+      summary: `Usage has been recorded for ${usage.coverage.daysObserved} day${usage.coverage.daysObserved === 1 ? "" : "s"}. Scores need ${MIN_TRACKING_DAYS} days.`,
       factors,
       missingDataReason: usage.coverage.message,
     };

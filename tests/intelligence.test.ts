@@ -111,6 +111,59 @@ describe("usage intelligence", () => {
     expect(summary.coverage.status).toBe("manual");
   });
 
+  it("does not judge low use from one use logged yesterday", () => {
+    const portfolio = buildPortfolioIntelligence({
+      subscriptions: [
+        sub({ id: "claude", name: "Claude Pro", category: "productivity", amount: 21.78, currency: "EUR", website_domain: "claude.ai" }),
+        sub({ id: "chatgpt", name: "ChatGPT Plus", category: "productivity", amount: 23, currency: "EUR", website_domain: "chatgpt.com" }),
+      ],
+      usageRows: [manualRow("claude", 1)],
+      history: [],
+      actions: [],
+      now: NOW,
+      timeZone: "UTC",
+      tracking: { extensionFirstSeen: null, extensionLastSeen: null },
+    } as any);
+    const claudeItem = portfolio.subscriptions.find((item) => item.subscription.id === "claude")!;
+    expect(claudeItem.usage.coverage.status).toBe("manual");
+    expect(claudeItem.usage.coverage.daysObserved).toBe(2);
+    expect(claudeItem.score.status).toBe("insufficient-data");
+    expect(portfolio.savings.opportunities.some((opp) => opp.type === "low-usage" || opp.type === "unused")).toBe(false);
+    expect(portfolio.alerts.some((alert) => alert.subscriptionId === "claude")).toBe(false);
+
+    // Two AI assistants, but not enough data to say which one to drop.
+    const overlap = portfolio.savings.opportunities.find((opp) => opp.type === "overlap")!;
+    expect(overlap.title).toBe("2 AI assistants: do you need both?");
+    expect(overlap.action.kind).toBe("review");
+    expect(overlap.countsTowardTotal).toBe(false);
+
+    // Facts are still answered; judgements wait.
+    expect(answerQuestion("Which subscriptions do I use the least?", portfolio, "EUR").answer).toContain("Claude Pro, with 1 active day");
+    expect(answerQuestion("What are my most expensive subscriptions relative to usage?", portfolio, "EUR").answer).toContain("too early");
+    expect(answerQuestion("Which subscriptions should I reconsider?", portfolio, "EUR").answer).toContain("Nothing stands out yet");
+    expect(answerQuestion("How does my usage compare to last month?", portfolio, "EUR").answer).toContain("nothing to compare yet");
+  });
+
+  it("judges low use once logging has run for two weeks", () => {
+    // Logging started 30 days ago (Spotify); Claude was logged once, 20 days ago.
+    const portfolio = buildPortfolioIntelligence({
+      subscriptions: [
+        sub({ id: "claude", name: "Claude Pro", category: "productivity", amount: 21.78, currency: "EUR", website_domain: "claude.ai" }),
+        sub({ id: "spotify", name: "Spotify Premium", category: "music", amount: 11.99, currency: "EUR", website_domain: null }),
+      ],
+      usageRows: [manualRow("spotify", 29), manualRow("claude", 20), ...[1, 3, 5, 8, 12].map((offset) => manualRow("spotify", offset))],
+      history: [],
+      actions: [],
+      now: NOW,
+      timeZone: "UTC",
+      tracking: { extensionFirstSeen: null, extensionLastSeen: null },
+    } as any);
+    const claudeItem = portfolio.subscriptions.find((item) => item.subscription.id === "claude")!;
+    expect(claudeItem.usage.coverage.daysObserved).toBe(30);
+    expect(claudeItem.score.status).toBe("scored");
+    expect(portfolio.savings.opportunities.some((opp) => opp.primarySubscriptionId === "claude" && opp.type === "low-usage")).toBe(true);
+  });
+
   it("still waits for data when the extension is new and nothing was logged", () => {
     const summary = summarizeUsage(claude(), [], trackingSince(3), NOW, "UTC");
     expect(summary.coverage.status).toBe("partial");

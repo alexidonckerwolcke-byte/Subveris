@@ -1,5 +1,6 @@
 import { formatMoney, fromUSD, round2, toUSD } from "./money.ts";
 import type { PortfolioIntelligence, SubscriptionIntelligence } from "./portfolio.ts";
+import { canJudgeLowUse, MIN_TRACKING_DAYS } from "./usage.ts";
 
 /** "A", "A and B", "A, B and C". */
 function joinNames(names: string[]): string {
@@ -108,6 +109,7 @@ function usageText(item: SubscriptionIntelligence): string {
 function lastUsedText(item: SubscriptionIntelligence): string {
   if (item.usage.daysSinceLastUse === null) return "never recorded";
   if (item.usage.daysSinceLastUse === 0) return "today";
+  if (item.usage.daysSinceLastUse === 1) return "yesterday";
   return `${item.usage.daysSinceLastUse} days ago`;
 }
 
@@ -116,6 +118,10 @@ function coverageNotes(portfolio: PortfolioIntelligence): string[] {
   const missing = portfolio.subscriptions.filter((item) => !hasEvidence(item));
   if (missing.length > 0) {
     notes.push(`${missing.length} of ${portfolio.subscriptions.length} subscriptions have no reliable usage data (${missing.map((item) => item.subscription.name).slice(0, 4).join(", ")}${missing.length > 4 ? ", …" : ""}). They are left out of usage-based conclusions.`);
+  }
+  const recent = portfolio.subscriptions.filter((item) => hasEvidence(item) && !canJudgeLowUse(item.usage));
+  if (recent.length > 0) {
+    notes.push(`Usage of ${joinNames(recent.map((item) => item.subscription.name).slice(0, 4))} has been recorded for less than ${MIN_TRACKING_DAYS} days, so ${recent.length === 1 ? "it isn't" : "they aren't"} called unused or little used yet.`);
   }
   if (portfolio.tracking.status !== "active") notes.push(portfolio.tracking.message);
   return notes;
@@ -185,7 +191,7 @@ export function answerQuestion(
         return {
           ...base,
           answer: totals.reviewMonthlyUSD > 0
-            ? `No confirmed savings right now, but ${usd(totals.reviewMonthlyUSD)}/month is worth reviewing (declining usage or recent price increases).`
+            ? `No confirmed savings right now, but ${usd(totals.reviewMonthlyUSD)}/month is worth a look in the Savings Engine (lower-confidence suggestions, not counted as savings).`
             : "I found no clear savings right now. Your subscriptions look well used for what they cost, based on the data available.",
           highlights: totals.achievedMonthlyUSD > 0 ? [{ label: "Already saved", value: `${usd(totals.achievedMonthlyUSD)}/mo` }] : [],
           dataNotes: coverageNotes(portfolio),
@@ -242,8 +248,17 @@ export function answerQuestion(
     }
 
     case "cost-vs-usage": {
-      const measured = subs.filter(hasEvidence);
-      if (measured.length === 0) return { ...base, answer: "I need usage data to compare cost with usage. None of your subscriptions has it yet.", dataNotes: coverageNotes(portfolio) };
+      // Cost per use from a few days of data says little (one logged day = the full monthly price).
+      const measured = subs.filter((item) => canJudgeLowUse(item.usage));
+      if (measured.length === 0) {
+        return {
+          ...base,
+          answer: subs.some(hasEvidence)
+            ? `It's too early to compare cost with usage: usage has been recorded for less than ${MIN_TRACKING_DAYS} days. Keep logging uses or let the browser extension run, and ask again in a couple of weeks.`
+            : "I need usage data to compare cost with usage. None of your subscriptions has it yet.",
+          dataNotes: coverageNotes(portfolio),
+        };
+      }
       const ranked = [...measured].sort((a, b) => {
         const av = a.usage.activeDays30 === 0 ? Number.POSITIVE_INFINITY : (a.usage.costPerActiveDayUSD ?? 0);
         const bv = b.usage.activeDays30 === 0 ? Number.POSITIVE_INFINITY : (b.usage.costPerActiveDayUSD ?? 0);
@@ -271,14 +286,26 @@ export function answerQuestion(
         .map((item) => {
           const reasons: string[] = [];
           if (item.score.grade === "poor" || item.score.grade === "questionable") reasons.push(`${item.score.gradeLabel} (score ${item.score.score})`);
-          const opportunity = portfolio.savings.opportunities.find((opp) => opp.primarySubscriptionId === item.subscription.id && ["unused", "low-usage", "declining", "finish-cancellation", "overlap", "duplicate"].includes(opp.type));
+          // An overlap without enough data to pick one (action "review") doesn't single out this subscription.
+          const opportunity = portfolio.savings.opportunities.find((opp) => opp.primarySubscriptionId === item.subscription.id && ["unused", "low-usage", "declining", "finish-cancellation", "overlap", "duplicate"].includes(opp.type) && !(opp.type === "overlap" && opp.action.kind === "review"));
           if (opportunity) reasons.push(opportunity.typeLabel);
           return { item, reasons, opportunity };
         })
         .filter((entry) => entry.reasons.length > 0)
         .sort((a, b) => b.item.subscription.monthlyCostUSD - a.item.subscription.monthlyCostUSD);
       if (flagged.length === 0) {
-        return { ...base, answer: "Nothing stands out: none of your subscriptions has a poor value score or a strong signal to cancel right now.", dataNotes: coverageNotes(portfolio), followUps: ["How does my usage compare to last month?"] };
+        const openOverlap = portfolio.savings.opportunities.find((opp) => opp.type === "overlap" && opp.action.kind === "review");
+        const overlapNames = openOverlap
+          ? subs.filter((item) => openOverlap.subscriptionIds.includes(item.subscription.id)).map((item) => item.subscription.name)
+          : [];
+        return {
+          ...base,
+          answer: overlapNames.length > 1
+            ? `Nothing stands out yet. ${joinNames(overlapNames)} largely do the same job, but there isn't enough usage data to tell which one you use less. Ask again once Subveris has a couple of weeks of usage.`
+            : "Nothing stands out: none of your subscriptions has a poor value score or a strong signal to cancel right now.",
+          dataNotes: coverageNotes(portfolio),
+          followUps: ["How does my usage compare to last month?"],
+        };
       }
       return {
         ...base,
@@ -325,9 +352,19 @@ export function answerQuestion(
       const movers = measured
         .sort((a, b) => Math.abs(b.usage.monthOverMonthPct ?? 0) - Math.abs(a.usage.monthOverMonthPct ?? 0))
         .slice(0, 5);
+      const days = (count: number) => `${count} subscription-day${count === 1 ? "" : "s"}`;
+      const services = (count: number) => `${count} service${count === 1 ? "" : "s"}`;
+      if (previous.activeDays === 0) {
+        // Usually means recording started this month: "0 last month" would read as a jump in use.
+        return {
+          ...base,
+          answer: `There is no recorded usage for last month, so there is nothing to compare yet. So far this month you were active on ${days(current.activeDays)} across ${services(current.servicesUsed)}.`,
+          dataNotes: coverageNotes(portfolio),
+        };
+      }
       return {
         ...base,
-        answer: `So far this month you were active on ${current.activeDays} subscription-days across ${current.servicesUsed} services, compared with ${previous.activeDays} subscription-days across ${previous.servicesUsed} services last month.${movers[0] ? ` Biggest change: ${movers[0].subscription.name} (${(movers[0].usage.monthOverMonthPct ?? 0) >= 0 ? "+" : ""}${movers[0].usage.monthOverMonthPct}% projected).` : ""}`,
+        answer: `So far this month you were active on ${days(current.activeDays)} across ${services(current.servicesUsed)}, compared with ${days(previous.activeDays)} across ${services(previous.servicesUsed)} last month.${movers[0] ? ` Biggest change: ${movers[0].subscription.name} (${(movers[0].usage.monthOverMonthPct ?? 0) >= 0 ? "+" : ""}${movers[0].usage.monthOverMonthPct}% projected).` : ""}`,
         table: {
           columns: ["Month", "Active subscription-days", "Active hours", "Services used"],
           rows: history.map((point) => [point.month, String(point.activeDays), String(round2(point.activeMinutes / 60)), String(point.servicesUsed)]),

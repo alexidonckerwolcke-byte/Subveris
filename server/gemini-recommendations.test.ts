@@ -166,4 +166,21 @@ describe("generateGeminiRecommendations", () => {
       )
     ).resolves.toEqual([]);
   });
+
+  it("tells Gemini when usage was recorded too recently to judge", async () => {
+    const client = { interactions: { create: vi.fn().mockResolvedValue({ output_text: JSON.stringify({ recommendations: [] }) }) } };
+    await generateGeminiRecommendations(
+      [{
+        id: "claude", name: "Claude Pro", category: "productivity", amount: 21.78, currency: "EUR", frequency: "monthly", status: "active",
+        monthly_usage_count: 1, usage_month: "2026-12", last_used_at: "2026-12-11T10:00:00Z",
+        subverisUsage: { hasData: true, enoughHistory: false, activeDays30: 1, daysObserved: 2, source: "Self-reported" },
+      }],
+      client,
+      new Date("2026-12-12T12:00:00Z"),
+    );
+    const input = client.interactions.create.mock.calls[0][0].input as string;
+    expect(input).toContain('"usageDataQuality":"too-recent"');
+    expect(input).toContain('"usageRecordedForDays":2');
+    expect(input).toContain("never call such a subscription unused");
+  });
 });

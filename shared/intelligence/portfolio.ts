@@ -6,6 +6,7 @@ import { buildSavingsReport, isApprovedSubscription, type SavingsOpportunity, ty
 import { calculateIntelligenceScore, type IntelligenceScore } from "./score.ts";
 import {
   buildTrackingContext,
+  canJudgeLowUse,
   dateKey,
   daysBetweenKeys,
   STALE_EXTENSION_DAYS,
@@ -337,7 +338,7 @@ export function buildPortfolioIntelligence(input: PortfolioInput): PortfolioInte
     return { month, activeDays, activeMinutes, servicesUsed };
   });
 
-  const evidence = (item: SubscriptionIntelligence) => item.usage.coverage.status === "measured" || item.usage.coverage.status === "manual";
+  const evidence = (item: SubscriptionIntelligence) => canJudgeLowUse(item.usage);
   // Subscriptions marked "to cancel" are still billed until cancelled, so they count.
   const monthlyUSD = subscriptions.reduce((sum, item) => sum + item.subscription.monthlyCostUSD, 0);
   const scored = subscriptions.filter((item) => item.score.status === "scored");

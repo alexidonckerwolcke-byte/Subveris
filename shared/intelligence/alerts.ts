@@ -1,7 +1,7 @@
 import { formatMoney, round2, toUSD } from "./money.ts";
 import type { SavingsOpportunity } from "./savings.ts";
 import type { PriceIntelligence } from "./price.ts";
-import type { UsageSummary } from "./usage.ts";
+import { canJudgeLowUse, type UsageSummary } from "./usage.ts";
 import type { IntelSubscription } from "./types.ts";
 
 export type AlertCategory = "priceIncrease" | "usageDecline" | "unused" | "renewal" | "savings";
@@ -99,7 +99,7 @@ export function buildAlerts(input: {
       }
     }
 
-    if (usage && (usage.coverage.status === "measured" || usage.coverage.status === "manual")) {
+    if (usage && canJudgeLowUse(usage)) {
       if (sub.status === "active" && usage.activeDays30 === 0 && (usage.daysSinceLastUse === null || usage.daysSinceLastUse >= 30)) {
         alerts.push({
           dedupeKey: `unused:${sub.id}:${month}`,
@@ -131,7 +131,7 @@ export function buildAlerts(input: {
   for (const renewal of renewals) {
     if (renewal.daysUntil > preferences.renewalReminderDays) continue;
     const usage = usageById.get(renewal.subscriptionId);
-    const lowUse = usage && (usage.coverage.status === "measured" || usage.coverage.status === "manual") && usage.activeDays30 <= 2;
+    const lowUse = usage && canJudgeLowUse(usage) && usage.activeDays30 <= 2;
     alerts.push({
       dedupeKey: `renewal:${renewal.subscriptionId}:${renewal.date}`,
       category: "renewal",

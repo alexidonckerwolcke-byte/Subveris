@@ -2,7 +2,7 @@ import { getPlanMonthlyPrice, matchCatalogService } from "./catalog.ts";
 import { formatMoney, round2, subscriptionMonthlyCost, toUSD } from "./money.ts";
 import { toDailyUsageRow, toIntelSubscription } from "./portfolio.ts";
 import { isApprovedSubscription } from "./savings.ts";
-import { buildTrackingContext, summarizeUsage } from "./usage.ts";
+import { buildTrackingContext, canJudgeLowUse, summarizeUsage } from "./usage.ts";
 import type { DailyUsageRow, IntelSubscription } from "./types.ts";
 
 /** Keeps sub-cent precision so converting back to another currency does not drift by a cent. */
@@ -93,7 +93,7 @@ export function buildFamilyIntelligence(input: {
     const subRows = rows.filter((row) => row.subscriptionId === sub.id);
     const tracking = buildTrackingContext(rows.filter((row) => row.userId === sub.userId || subRows.some((subRow) => subRow.userId === row.userId)));
     const familyUsage = summarizeUsage(sub, rows, tracking, input.now, timeZone);
-    const hasEvidence = familyUsage.coverage.status === "measured" || familyUsage.coverage.status === "manual";
+    const hasEvidence = canJudgeLowUse(familyUsage);
     const usageStatus: "used" | "unused" | "unknown" = familyUsage.activeDays30 > 0 ? "used" : hasEvidence ? "unused" : "unknown";
     if (usageStatus === "used") usedLast30Count += 1;
 
