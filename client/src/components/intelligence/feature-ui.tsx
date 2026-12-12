@@ -236,7 +236,7 @@ export function FeaturePlanGate({ id, children, unlocks }: { id: FeatureId; chil
   if (planIncludes(tier, feature.plan)) return <>{children}</>;
   const planName = feature.plan === "family" ? "Family" : "Premium";
   return (
-    <Card className={cn("overflow-hidden border", feature.tone.border)}>
+    <Card className={cn("overflow-hidden border", feature.tone.border)} data-tour="plan-gate">
       <CardContent className={cn("flex flex-col items-center gap-4 px-6 py-12 text-center", feature.tone.soft)}>
         <div className="relative">
           <FeatureIcon id={id} size="lg" />

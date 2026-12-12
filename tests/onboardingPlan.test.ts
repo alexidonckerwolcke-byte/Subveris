@@ -43,11 +43,26 @@ describe("guided tour", () => {
     }
   });
 
-  it("keeps Free users on pages their plan includes", () => {
-    const ids = tourStepIds("free");
-    for (const paidOnly of ["extension", "score", "price", "assistant", "family"]) expect(ids).not.toContain(paidOnly);
-    expect(tourStepIds("premium")).not.toContain("family");
-    expect(tourStepIds("family")).toContain("family");
+  it("shows Free users the paid pages locked, with the plan that unlocks each one", () => {
+    const built = steps("free", [sub("netflix", "Netflix", "streaming", 13.99)]);
+    const locked = built.filter((step) => step.locked);
+    expect(locked.map((step) => [step.id, step.locked])).toEqual([
+      ["extension", "premium"], ["score", "premium"], ["price", "premium"], ["assistant", "premium"], ["family", "family"],
+    ]);
+    for (const step of locked) {
+      expect(step.targets).toEqual(['[data-tour="plan-gate"]']);
+      expect(step.instruction).toMatch(/^Upgrade to (Premium|Family) to unlock it/);
+      expect(step.waitFor).toBeUndefined();
+    }
+    expect(locked.find((step) => step.id === "score")!.body).toContain("Netflix");
+    expect(built.filter((step) => !step.locked).map((step) => step.id)).toEqual(["subscription", "calendar", "usage", "savings", "savings-focus", "finish"]);
+  });
+
+  it("locks only Family Sharing for Premium, and nothing for Family", () => {
+    const subs = [sub("netflix", "Netflix", "streaming", 13.99)];
+    expect(steps("premium", subs).filter((step) => step.locked).map((step) => step.id)).toEqual(["family"]);
+    expect(steps("premium", subs).find((step) => step.id === "family")!.title).toBe("Family Sharing is part of the Family plan");
+    expect(steps("family", subs).some((step) => step.locked)).toBe(false);
   });
 
   it("talks about the user's own subscription and highlights it on each page", () => {

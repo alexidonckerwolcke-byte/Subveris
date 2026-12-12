@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Lock, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-context";
 import { useSubscription } from "@/lib/subscription-context";
@@ -337,8 +337,14 @@ export function GuidedTour({ paused = false }: { paused?: boolean }) {
         style={{ ...cardStyle, width: mobile ? undefined : width, pointerEvents: "auto" }}
       >
         <div className="flex items-start justify-between gap-3">
-          <p className="text-xs font-semibold text-muted-foreground" data-testid="guided-tour-progress">
-            Step {position} of {total}
+          <p className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+            <span data-testid="guided-tour-progress">Step {position} of {total}</span>
+            {step.locked && (
+              <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium text-foreground">
+                <Lock className="h-3 w-3" aria-hidden="true" />
+                {step.locked === "family" ? "Family plan" : "Premium"}
+              </span>
+            )}
           </p>
           <button
             type="button"

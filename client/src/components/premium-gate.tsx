@@ -19,7 +19,7 @@ export function PremiumGate({ children, feature, showBlurred = true }: PremiumGa
   }
 
   return (
-    <Card className="relative overflow-hidden">
+    <Card className="relative overflow-hidden" data-tour="plan-gate">
       {showBlurred && (
         <div className="absolute inset-0 backdrop-blur-sm bg-background/50 z-10" />
       )}

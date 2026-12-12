@@ -20,6 +20,8 @@ export interface TourStep {
   waitFor?: TourEvent["type"];
   /** Shown once the user has done the action. */
   doneText?: string;
+  /** Set when the user's plan does not include this page: the step shows the lock and the plan that unlocks it. */
+  locked?: "premium" | "family";
 }
 
 export type Money = (amount: number, currency: string) => string;
@@ -51,20 +53,26 @@ export const ADD_STEP: TourStep = {
   waitFor: "subscription-added",
 };
 
-/** Steps after the first subscription exists, in this order, per plan. */
-export function tourStepIds(tier: SubscriptionTier): string[] {
-  const paid = tier !== "free";
-  return [
-    "subscription",
-    "calendar",
-    "usage",
-    ...(paid ? ["extension"] : []),
-    "savings",
-    "savings-focus",
-    ...(paid ? ["score", "price", "assistant"] : []),
-    ...(tier === "family" ? ["family"] : []),
-    "finish",
-  ];
+/**
+ * Steps after the first subscription exists, in this order. Every plan sees
+ * every page: pages the plan does not include are shown locked, with the
+ * plan that unlocks them.
+ */
+export function tourStepIds(_tier?: SubscriptionTier): string[] {
+  return ["subscription", "calendar", "usage", "extension", "savings", "savings-focus", "score", "price", "assistant", "family", "finish"];
+}
+
+/** The plan a step's page needs, for steps not on every plan. */
+const STEP_PLAN: Record<string, "premium" | "family"> = {
+  extension: "premium",
+  score: "premium",
+  price: "premium",
+  assistant: "premium",
+  family: "family",
+};
+
+function planIncludes(tier: SubscriptionTier, needed: "premium" | "family") {
+  return needed === "premium" ? tier === "premium" || tier === "family" : tier === "family";
 }
 
 /**
@@ -216,5 +224,42 @@ export function buildTourSteps({ tier, overview, focus, money }: BuildInput): To
     },
   };
 
-  return tourStepIds(tier).map((stepId) => byId[stepId]);
+  const monthly = money(subscription.monthlyCost, subscription.currency);
+  const lockedText: Record<string, { title: string; body: string }> = {
+    extension: {
+      title: "The browser extension is part of Premium",
+      body: `With Premium, the extension measures how often you use ${name} on its website by itself, so you don't have to log every day.`,
+    },
+    score: {
+      title: "Value Scores are part of Premium",
+      body: `With Premium, ${name} gets a score from 0 to 100 that tells you whether it is worth ${monthly} a month, with every factor behind the score.`,
+    },
+    price: {
+      title: "Price Watch is part of Premium",
+      body: `With Premium, Price Watch follows the price of ${name}, tells you when it goes up and shows what the increase costs you per year.`,
+    },
+    assistant: {
+      title: "The Assistant is part of Premium",
+      body: "With Premium, you ask questions like “What can I cancel?” in your own words and get answers calculated from your own subscriptions.",
+    },
+    family: {
+      title: "Family Sharing is part of the Family plan",
+      body: "With the Family plan, you invite the people you live with, choose which subscriptions you share and find the ones your household pays for twice.",
+    },
+  };
+
+  return tourStepIds(tier).map((stepId) => {
+    const needed = STEP_PLAN[stepId];
+    if (!needed || planIncludes(tier, needed)) return byId[stepId];
+    const planName = needed === "family" ? "Family" : "Premium";
+    return {
+      id: stepId,
+      route: byId[stepId].route,
+      targets: ['[data-tour="plan-gate"]'],
+      title: lockedText[stepId].title,
+      body: lockedText[stepId].body,
+      instruction: `Upgrade to ${planName} to unlock it: the button on the highlighted card shows the plans. Or press Next to continue the tour.`,
+      locked: needed,
+    };
+  });
 }
