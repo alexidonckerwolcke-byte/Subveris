@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCurrency, type Currency } from "@/lib/currency-context";
 import { cn } from "@/lib/utils";
 import { useIntelligence, type SubscriptionIntelligence } from "@/lib/intelligence";
+import { MIN_TRACKING_DAYS, shiftDateKey } from "@shared/intelligence/usage";
 import {
   CoverageBadge,
   EmptyState,
@@ -15,6 +16,16 @@ import {
   PageSkeleton,
   ScoreRing,
 } from "@/components/intelligence/feature-ui";
+
+/** Has real usage, but recorded for too few days to score yet. */
+function isWaitingForHistory(item: SubscriptionIntelligence): boolean {
+  const { status, daysObserved } = item.usage.coverage;
+  return (status === "measured" || status === "manual") && daysObserved < MIN_TRACKING_DAYS;
+}
+
+function formatDay(key: string): string {
+  return new Date(`${key}T12:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
+}
 
 const GRADE_BANDS = [
   { grade: "great" as const, label: "Great value", range: "75–100" },
@@ -61,13 +72,17 @@ function ScoresContent() {
 
   return (
     <div className="space-y-6">
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" aria-label="Score summary">
-        <div className="rounded-2xl bg-violet-600 p-4 text-white shadow-sm">
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Score summary">
+        <div className={cn("rounded-2xl bg-violet-600 p-4 text-white shadow-sm", scored.length === 0 ? "col-span-2 lg:col-span-5" : "col-span-2 lg:col-span-1")}>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-violet-100">Average score</p>
           <p className="mt-2 text-3xl font-semibold tabular-nums">{overview.totals.averageScore ?? "—"}</p>
-          <p className="text-xs text-violet-100">{scored.length} of {overview.subscriptions.length} scored</p>
+          <p className="text-xs text-violet-100">
+            {scored.length} of {overview.subscriptions.length} scored
+            {scored.length === 0 && unscored.some(isWaitingForHistory) ? " · first scores after 14 days of usage" : ""}
+          </p>
         </div>
-        {GRADE_BANDS.map((band) => (
+        {/* Four empty "0" bands only push the explanation below the fold. */}
+        {scored.length > 0 && GRADE_BANDS.map((band) => (
           <div key={band.grade} className="rounded-2xl border bg-card p-4 shadow-sm">
             <p className={cn("text-xs font-semibold uppercase tracking-[0.12em]", GRADE_STYLE[band.grade].text)}>{band.label}</p>
             <p className="mt-2 text-2xl font-semibold tabular-nums">{counts[band.grade]}</p>
@@ -87,7 +102,9 @@ function ScoresContent() {
         <Card className="rounded-2xl">
           <CardHeader className="pb-2">
             <CardTitle className="text-lg">Not scored yet ({unscored.length})</CardTitle>
-            <p className="text-sm text-muted-foreground">A score without usage data would be a guess, so Subveris waits until it knows how you use these.</p>
+            <p className="text-sm text-muted-foreground">
+              A score needs {MIN_TRACKING_DAYS} days of recorded usage. Scoring earlier would mostly judge the days before you started tracking.
+            </p>
           </CardHeader>
           <CardContent>
             <ul className="divide-y">
@@ -97,7 +114,38 @@ function ScoresContent() {
                     <span className="font-medium">{item.subscription.name}</span>
                     <CoverageBadge status={item.usage.coverage.status} />
                   </div>
-                  <span className="text-sm text-muted-foreground sm:flex-1">{item.score.missingDataReason}</span>
+                  {isWaitingForHistory(item) ? (
+                    <div className="space-y-1.5 text-sm sm:flex-1">
+                      <p>
+                        <span className="font-medium">
+                          First score on {formatDay(shiftDateKey(overview.today, MIN_TRACKING_DAYS - item.usage.coverage.daysObserved))}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {" "}· {item.usage.activeDays30} active day{item.usage.activeDays30 === 1 ? "" : "s"} recorded so far
+                        </span>
+                      </p>
+                      <div className="flex items-center gap-3">
+                        <div
+                          className="h-1.5 w-40 overflow-hidden rounded-full bg-muted"
+                          role="progressbar"
+                          aria-label={`${item.subscription.name}: usage recorded for ${item.usage.coverage.daysObserved} of ${MIN_TRACKING_DAYS} days`}
+                          aria-valuemin={0}
+                          aria-valuemax={MIN_TRACKING_DAYS}
+                          aria-valuenow={item.usage.coverage.daysObserved}
+                        >
+                          <div
+                            className="h-full rounded-full bg-violet-500"
+                            style={{ width: `${(item.usage.coverage.daysObserved / MIN_TRACKING_DAYS) * 100}%` }}
+                          />
+                        </div>
+                        <span className="text-xs text-muted-foreground">
+                          {item.usage.coverage.daysObserved} of {MIN_TRACKING_DAYS} days
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="text-sm text-muted-foreground sm:flex-1">{item.score.missingDataReason}</span>
+                  )}
                 </li>
               ))}
             </ul>

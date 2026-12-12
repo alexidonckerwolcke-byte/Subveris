@@ -274,7 +274,9 @@ export default function Dashboard() {
       detail: totals
         ? totals.scoredCount > 0
           ? `${totals.scoredCount} of ${totals.activeCount} subscriptions scored`
-          : "scores appear once usage is known"
+          : usageKnownCount > 0
+            ? "first scores after 14 days of usage"
+            : "scores appear once usage is known"
         : "loading scores",
       href: FEATURES.scores.url,
     },
