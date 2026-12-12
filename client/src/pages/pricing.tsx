@@ -13,6 +13,7 @@ import { getStripePriceIds } from "@/lib/stripe-config";
 import { usePageMeta } from "@/lib/usePageMeta";
 import { PRODUCT_POSITIONING } from "@/lib/product-positioning";
 import { BillingCycleToggle, type BillingCycle } from "@/components/billing-cycle-toggle";
+import { CreatorCodeField, type CreatorCodeState } from "@/components/creator-code-field";
 
 interface Plan {
   name: string;
@@ -39,6 +40,7 @@ export default function PricingPage() {
   const [, setLocation] = useLocation();
   // Message state for redirect
   const [redirectMsg, setRedirectMsg] = useState<string | null>(null);
+  const [creatorCode, setCreatorCode] = useState<CreatorCodeState>({ status: "none" });
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(() => {
     if (typeof window === "undefined") return "monthly";
     return new URLSearchParams(window.location.search).get("billingCycle") === "yearly"
@@ -149,6 +151,7 @@ export default function PricingPage() {
       const res = await apiRequest("POST", "/api/stripe/create-checkout-session", {
         plan: tier,
         billingCycle: selectedBillingCycle,
+        ...(creatorCode.status === "valid" ? { creatorCode: creatorCode.code } : {}),
       });
       return res.json();
     },
@@ -488,6 +491,9 @@ export default function PricingPage() {
             {PRODUCT_POSITIONING.short} Compare plans for individual or shared subscription management.
           </p>
           <BillingCycleToggle value={billingCycle} onChange={setBillingCycle} />
+          {currentTier !== "premium" && currentTier !== "family" && (
+            <CreatorCodeField value={creatorCode} onChange={setCreatorCode} />
+          )}
           {billingCycle === "yearly" && (!priceIdMap.premiumYearly || !priceIdMap.familyYearly) && (
             <p className="mx-auto mt-3 max-w-2xl text-sm text-amber-700 dark:text-amber-400">
               Yearly prices are shown below, but checkout is not yet configured for all yearly plans. Annual Stripe Price IDs must be added before those plans can be purchased.

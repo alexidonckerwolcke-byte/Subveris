@@ -271,6 +271,7 @@ describe("affiliate API authorization", () => {
       p_rate_bps: 1500,
       p_window_days: 60,
       p_minimum_payout_cents: 2500,
+      p_commission_months: null,
       p_admin_user_id: "admin-1",
       p_reason: "Agreed creator-specific campaign terms",
     });

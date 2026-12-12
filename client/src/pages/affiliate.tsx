@@ -9,14 +9,67 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/auth-context";
 import { apiRequest } from "@/lib/queryClient";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { getCurrencyExponent } from "@shared/affiliate-policy";
+import { describeAffiliateTerms, getCurrencyExponent } from "@shared/affiliate-policy";
 
 type AffiliateStatus = {
   status: "not_applied" | "pending" | "approved" | "rejected" | "suspended" | "inactive";
   affiliate?: { id: string; creatorName: string; platform: string; appliedAt: string };
   code?: { code: string; created_at: string } | null;
-  rules?: { rateBps: number; attributionWindowDays: number; minimumPayoutMinor: number; commissionBasis: string };
+  rules?: AffiliateRules;
 };
+
+type AffiliateRules = {
+  rateBps: number;
+  attributionWindowDays: number;
+  minimumPayoutMinor: number;
+  commissionMonths?: number;
+  customerDiscountPercent?: number;
+  commissionBasis: string;
+};
+
+const FALLBACK_RULES: AffiliateRules = {
+  rateBps: 3000, attributionWindowDays: 30, minimumPayoutMinor: 0, commissionMonths: 12, customerDiscountPercent: 20,
+  commissionBasis: "amount_paid_after_discounts_including_tax",
+};
+
+function termsOf(rules: AffiliateRules | undefined) {
+  const r = rules ?? FALLBACK_RULES;
+  return describeAffiliateTerms({
+    rateBps: r.rateBps,
+    commissionMonths: r.commissionMonths ?? 12,
+    customerDiscountPercent: r.customerDiscountPercent ?? 0,
+  });
+}
+
+/** How the program works, in three steps, with the current terms. */
+function ProgramSummary({ rules }: { rules: AffiliateRules | undefined }) {
+  const terms = termsOf(rules);
+  const r = rules ?? FALLBACK_RULES;
+  const steps = [
+    { title: "Apply", body: "Tell us where you post and how you'd talk about Subveris. We review every application." },
+    { title: "Share your code and link", body: terms.followers ? `Your followers get ${terms.followers}. They can type your code at checkout, so it works even without cookies.` : "Followers type your code at checkout or use your link." },
+    { title: "Earn on every payment", body: `You earn ${terms.earn}, on Premium and Family, after an approved review of each payment.` },
+  ];
+  return (
+    <section aria-label="How the affiliate program works" className="space-y-4">
+      <ol className="grid gap-3 sm:grid-cols-3">
+        {steps.map((step, index) => (
+          <li key={step.title} className="rounded-md border p-4">
+            <p className="text-xs font-semibold text-muted-foreground">Step {index + 1}</p>
+            <p className="mt-1 font-semibold">{step.title}</p>
+            <p className="mt-1 text-sm text-muted-foreground">{step.body}</p>
+          </li>
+        ))}
+      </ol>
+      <p className="text-xs leading-5 text-muted-foreground">
+        Example: a follower on Premium at €7.99 a month earns you about €{(7.99 * (r.rateBps / 10000) * ((r.commissionMonths ?? 12) - (r.customerDiscountPercent ?? 0) / 100)).toFixed(0)} over {r.commissionMonths ?? 12} months{r.customerDiscountPercent ? ", counting their first-payment discount" : ""}.
+        A customer counts for you when they use your code at checkout, or open your link (with referral cookies allowed) and subscribe within {r.attributionWindowDays} days.
+        Commission is calculated on the amount paid after discounts, including tax. Refunds reverse the commission; disputes hold it until resolved.
+        Customers who paid for Subveris before, and your own account, don't count. Terms can change for future payments.
+      </p>
+    </section>
+  );
+}
 
 function formatMoneyByCurrency(totals: Record<string, number> | undefined) {
   const entries = Object.entries(totals || {}).filter(([, amount]) => Number.isFinite(Number(amount)));
@@ -81,10 +134,17 @@ export default function AffiliatePage() {
   const queryClient = useQueryClient();
   const [form, setForm] = useState({ creatorName: "", platform: "", audienceSize: "", promotionPlan: "" });
   const [formError, setFormError] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"link" | "code" | null>(null);
   const [referralsPage, setReferralsPage] = useState(1);
   const [commissionsPage, setCommissionsPage] = useState(1);
   const [payoutsPage, setPayoutsPage] = useState(1);
+
+  const termsQuery = useQuery<{ rules: AffiliateRules }>({
+    queryKey: ["/api/affiliate/terms"],
+    enabled: !user,
+    queryFn: async () => (await apiRequest("GET", "/api/affiliate/terms")).json(),
+    retry: false,
+  });
 
   const statusQuery = useQuery<AffiliateStatus>({
     queryKey: ["/api/affiliate/status", user?.id],
@@ -122,22 +182,26 @@ export default function AffiliatePage() {
     retry: false,
   });
 
-  const copyLink = async () => {
-    const link = dashboardQuery.data?.link;
-    if (!link) return;
-    await navigator.clipboard.writeText(link);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+  const copyText = async (text: string | null | undefined, what: "link" | "code") => {
+    if (!text) return;
+    await navigator.clipboard.writeText(text);
+    setCopied(what);
+    window.setTimeout(() => setCopied(null), 1600);
   };
 
   if (!user) {
     return (
       <PageShell>
-        <section className="max-w-2xl space-y-3 border-l-2 border-primary pl-5">
+        <section className="max-w-3xl space-y-3 border-b border-border pb-6">
+          <p className="text-sm font-medium text-primary">For creators</p>
           <h1 className="text-3xl font-semibold tracking-tight">Subveris Affiliate Program</h1>
-          <p className="text-muted-foreground">Sign in to apply or access an approved creator dashboard.</p>
-          <Button asChild><Link href="/login?next=%2Faffiliate">Sign in</Link></Button>
+          <p className="text-muted-foreground">Help your audience stop paying for subscriptions they don't use, and earn {termsOf(termsQuery.data?.rules).earn}.</p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Button asChild><Link href="/login?next=%2Faffiliate">Sign in to apply</Link></Button>
+            <Button asChild variant="outline"><Link href="/login?tab=signup&next=%2Faffiliate">Create a free account</Link></Button>
+          </div>
         </section>
+        <ProgramSummary rules={termsQuery.data?.rules} />
       </PageShell>
     );
   }
@@ -157,7 +221,7 @@ export default function AffiliatePage() {
   if (statusQuery.data?.status === "approved") {
     const data = dashboardQuery.data;
     const stats = data?.stats;
-    const percent = (data?.rules?.rateBps ?? 2000) / 100;
+    const terms = termsOf(data?.rules);
     const referralPages = Math.max(1, Math.ceil((data?.referralsPage?.total || 0) / (data?.referralsPage?.perPage || 25)));
     const commissionPages = Math.max(1, Math.ceil((data?.commissionsPage?.total || 0) / (data?.commissionsPage?.perPage || 25)));
     const payoutPages = Math.max(1, Math.ceil((data?.payoutsPage?.total || 0) / (data?.payoutsPage?.perPage || 25)));
@@ -176,12 +240,48 @@ export default function AffiliatePage() {
         {dashboardQuery.isLoading ? <p role="status" className="text-sm text-muted-foreground">Loading referral and payment history...</p> : null}
 
         {data ? <>
-          <section aria-label="Affiliate overview" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Card className="rounded-md shadow-none" data-testid="affiliate-share">
+            <CardHeader>
+              <CardTitle className="text-lg">Your code and link</CardTitle>
+              <CardDescription>
+                You earn {terms.earn}{terms.followers ? `. Your followers get ${terms.followers}` : ""}.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Label htmlFor="affiliate-code">Code to say in your videos</Label>
+                  <Input id="affiliate-code" readOnly value={data.code ? data.code.toUpperCase() : "No active code"} className="font-mono text-lg font-semibold tracking-wide" />
+                  <p className="text-xs text-muted-foreground">Followers type it under “Have a creator code?” on the pricing page. It works without cookies, so every sale with your code counts.</p>
+                </div>
+                <Button type="button" variant="outline" onClick={() => copyText(data.code?.toUpperCase(), "code")} disabled={!data.code}>
+                  {copied === "code" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}
+                  {copied === "code" ? "Copied" : "Copy code"}
+                </Button>
+              </div>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Label htmlFor="affiliate-link">Link for your bio or description</Label>
+                  <Input id="affiliate-link" readOnly value={data.link || "No active link"} />
+                  <p className="text-xs text-muted-foreground">The link fills in your code at checkout. Visitors who also allow referral cookies stay linked to you for {data.rules.attributionWindowDays} days, even if they subscribe later.</p>
+                </div>
+                <div className="flex gap-2">
+                  <Button type="button" variant="outline" onClick={() => copyText(data.link, "link")} disabled={!data.link} aria-label="Copy referral link">
+                    {copied === "link" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}
+                    {copied === "link" ? "Copied" : "Copy link"}
+                  </Button>
+                  {data.link ? <a href={data.link} target="_blank" rel="noreferrer" aria-label="Open referral link" className="inline-flex h-10 items-center justify-center rounded-md border px-3 text-sm"><ExternalLink className="h-4 w-4" /></a> : null}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <section aria-label="Affiliate overview" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[
               ["Referral clicks · 24 months", String(stats.totalClicks)],
-              ["Registrations · 24 months", String(stats.registrations)],
-              ["Paying customers · 24 months", `${stats.payingCustomers} · ${(stats.conversionRate * 100).toFixed(1)}% of clicks`],
-              ["Eligible Premium payments", String(stats.eligiblePayments)],
+              ["Sign-ups · 24 months", `${stats.registrations}${stats.codeRegistrations ? ` · ${stats.codeRegistrations} by code` : ""}`],
+              ["Paying customers · 24 months", `${stats.payingCustomers}${stats.totalClicks ? ` · ${(stats.conversionRate * 100).toFixed(1)}% of clicks` : ""}`],
+              ["Customers earning you money now", String(stats.earningCustomers ?? 0)],
               ["Commissions earned", formatMoneyByCurrency(stats.earnedByCurrency)],
               ["Pending review or held", formatMoneyByCurrency(stats.pendingByCurrency)],
               ["Approved, unpaid", formatMoneyByCurrency(stats.approvedByCurrency)],
@@ -194,25 +294,6 @@ export default function AffiliatePage() {
             ))}
           </section>
 
-          <Card className="rounded-md shadow-none">
-            <CardHeader>
-              <CardTitle className="text-lg">Referral link</CardTitle>
-              <CardDescription>Code created {formatDate(data.codeCreatedAt)}. A customer is credited only after an eligible first Premium payment.</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-end">
-              <div className="min-w-0 flex-1 space-y-2">
-                <Label htmlFor="affiliate-link">Your link</Label>
-                <Input id="affiliate-link" readOnly value={data.link || "No active referral code"} />
-                <p className="text-xs text-muted-foreground">{percent}% of the first collected Premium payment, within {data.rules.attributionWindowDays} days. The basis is the amount paid after discounts, including tax. Referral tracking is optional; enable it in the Cookie Policy before opening a creator link.</p>
-              </div>
-              <Button type="button" variant="outline" onClick={copyLink} disabled={!data.link} aria-label="Copy referral link">
-                {copied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}
-                {copied ? "Copied" : "Copy link"}
-              </Button>
-              {data.link ? <a href={data.link} target="_blank" rel="noreferrer" aria-label="Open referral link" className="inline-flex h-10 items-center justify-center rounded-md border px-3 text-sm"><ExternalLink className="h-4 w-4" /></a> : null}
-            </CardContent>
-          </Card>
-
           <section className="space-y-3" aria-labelledby="affiliate-referrals-heading">
             <div className="flex items-end justify-between gap-3 border-b border-border pb-3">
               <div><h2 id="affiliate-referrals-heading" className="text-xl font-semibold">Referral history</h2><p className="mt-1 text-sm text-muted-foreground">Customers are shown by a short referral reference, not by name or email.</p></div>
@@ -220,18 +301,18 @@ export default function AffiliatePage() {
             </div>
             <div className="overflow-x-auto rounded-md border">
               <table className="w-full min-w-[720px] text-left text-sm">
-                <thead className="bg-muted/50 text-xs uppercase text-muted-foreground"><tr><th className="px-4 py-3">Referral</th><th className="px-4 py-3">Registered</th><th className="px-4 py-3">Paying</th><th className="px-4 py-3">Eligible payment</th><th className="px-4 py-3">Commission</th><th className="px-4 py-3">Status</th></tr></thead>
+                <thead className="bg-muted/50 text-xs uppercase text-muted-foreground"><tr><th className="px-4 py-3">Referral</th><th className="px-4 py-3">Signed up</th><th className="px-4 py-3">First payment</th><th className="px-4 py-3">Earning until</th><th className="px-4 py-3">Your commission</th><th className="px-4 py-3">Status</th></tr></thead>
                 <tbody className="divide-y">
                   {data.referrals.length ? data.referrals.map((referral: any) => (
                     <tr key={referral.referralId}>
-                      <td className="px-4 py-3 font-mono text-xs">{referral.referralId}</td>
+                      <td className="px-4 py-3 font-mono text-xs">{referral.referralId}<div className="font-sans text-xs text-muted-foreground">{referral.source === "code" ? "Used your code" : "Used your link"}</div></td>
                       <td className="px-4 py-3">{formatDate(referral.registeredAt)}</td>
-                      <td className="px-4 py-3">{referral.becamePayingCustomerAt ? formatDate(referral.becamePayingCustomerAt) : "Not yet"}</td>
-                      <td className="px-4 py-3">{referral.paymentAmountCents !== null ? formatMoney(referral.paymentAmountCents, referral.currency) : referral.becamePayingCustomerAt ? `${referral.paidPlan || "Paid"} · not commissionable` : "No successful payment"}<div className="text-xs text-muted-foreground">{referral.paymentQualification?.replaceAll("_", " ") || ""}</div></td>
-                      <td className="px-4 py-3">{formatMoney(referral.commissionAmountCents, referral.currency)}</td>
+                      <td className="px-4 py-3">{referral.becamePayingCustomerAt ? <>{formatDate(referral.becamePayingCustomerAt)}{referral.paidPlan ? <div className="text-xs capitalize text-muted-foreground">{referral.paidPlan}</div> : null}</> : "Not yet"}{referral.paymentQualification && !String(referral.paymentQualification).startsWith("eligible") ? <div className="text-xs text-muted-foreground">Not counted: {String(referral.paymentQualification).replaceAll("_", " ")}</div> : null}</td>
+                      <td className="px-4 py-3">{referral.earningUntil ? formatDate(referral.earningUntil) : "-"}</td>
+                      <td className="px-4 py-3">{referral.commissionAmountCents !== null ? <>{formatMoney(referral.commissionAmountCents, referral.currency)}<div className="text-xs text-muted-foreground">{referral.payments} payment{referral.payments === 1 ? "" : "s"}</div></> : "-"}</td>
                       <td className="px-4 py-3">{referral.commissionStatus ? <StatusPill status={referral.commissionStatus} /> : "-"}</td>
                     </tr>
-                  )) : <tr><td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">No attributed registrations yet.</td></tr>}
+                  )) : <tr><td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">No sign-ups yet. Share your code in your next video.</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -299,8 +380,9 @@ export default function AffiliatePage() {
       <section className="max-w-3xl border-b border-border pb-6">
         <p className="text-sm font-medium text-primary">Creator partnerships</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight">Apply to the Subveris affiliate program</h1>
-        <p className="mt-3 text-muted-foreground">Applications are reviewed by the Subveris team. Approved creators receive a unique link and a private dashboard. Referral clicks, free registrations, failed payments, Family payments, and renewals do not earn commission; if a customer&apos;s first paid plan is Family, a later Premium payment is not eligible either.</p>
+        <p className="mt-3 text-muted-foreground">Earn {termsOf(statusQuery.data?.rules).earn}. Approved creators get their own code, a link and a private dashboard.</p>
       </section>
+      <div className="max-w-3xl"><ProgramSummary rules={statusQuery.data?.rules} /></div>
       <Card className="max-w-3xl rounded-md shadow-none">
         <CardHeader><CardTitle className="text-lg">Creator application</CardTitle><CardDescription>We use these details to review your audience and promotion plan. Do not include private customer information.</CardDescription></CardHeader>
         <CardContent>
@@ -314,7 +396,7 @@ export default function AffiliatePage() {
               <div className="space-y-2"><Label htmlFor="creator-plan">How will you promote Subveris?</Label><Input id="creator-plan" maxLength={1500} required value={form.promotionPlan} onChange={(event) => setForm((value) => ({ ...value, promotionPlan: event.target.value }))} /></div>
             </div>
             {formError ? <p role="alert" className="text-sm text-destructive">{formError}</p> : null}
-            <p className="text-xs leading-5 text-muted-foreground">The current rate is {((statusQuery.data?.rules?.rateBps ?? 2000) / 100).toFixed(2)}% of the first successfully collected Premium payment during the {statusQuery.data?.rules?.attributionWindowDays ?? 30}-day attribution window. The commission basis is the amount paid after discounts, including tax. The minimum payout is {statusQuery.data?.rules?.minimumPayoutMinor ? `${statusQuery.data.rules.minimumPayoutMinor} minor units in a single currency` : "disabled"}. Refunds reverse unpaid commissions; disputes hold a commission until resolved. Paid commissions remain visible in payout history if a later refund occurs. Administrators may update program terms prospectively.</p>
+            <p className="text-xs leading-5 text-muted-foreground">Free sign-ups and failed payments don't earn commission. Commissions are reviewed before they are payable{statusQuery.data?.rules?.minimumPayoutMinor ? `, and paid out from ${formatMoney(statusQuery.data.rules.minimumPayoutMinor, "eur")}` : ""}.</p>
             <Button type="submit" disabled={applicationMutation.isPending}>{applicationMutation.isPending ? "Submitting..." : "Submit application"}</Button>
           </form>
         </CardContent>

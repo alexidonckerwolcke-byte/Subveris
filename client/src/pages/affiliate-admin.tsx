@@ -43,7 +43,9 @@ export default function AffiliateAdminPage() {
   const [feedback, setFeedback] = useState("");
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [creatorSettingsOpen, setCreatorSettingsOpen] = useState<Record<string, boolean>>({});
-  const [creatorSettingsDrafts, setCreatorSettingsDrafts] = useState<Record<string, { ratePercent: string; windowDays: string; minimumPayoutMinor: string }>>({});
+  const [creatorSettingsDrafts, setCreatorSettingsDrafts] = useState<Record<string, { ratePercent: string; windowDays: string; minimumPayoutMinor: string; commissionMonths: string }>>({});
+  const [chosenCodes, setChosenCodes] = useState<Record<string, string>>({});
+  const [programDraft, setProgramDraft] = useState<{ ratePercent: string; windowDays: string; commissionMonths: string; discountPercent: string; minimumPayoutMinor: string; reason: string } | null>(null);
   const [creatorSettingsReasons, setCreatorSettingsReasons] = useState<Record<string, string>>({});
   const [selectedCommissions, setSelectedCommissions] = useState<Record<string, boolean>>({});
   const [payout, setPayout] = useState({ paidAt: new Date().toISOString().slice(0, 16), reference: "", notes: "", reason: "" });
@@ -60,12 +62,13 @@ export default function AffiliateAdminPage() {
   };
 
   const reviewMutation = useMutation({
-    mutationFn: async (input: { affiliateId: string; status: string; reason: string }) => {
+    mutationFn: async (input: { affiliateId: string; status: string; reason: string; code?: string }) => {
       const response = await apiRequest("POST", "/api/affiliate/admin/review", input);
       return response.json();
     },
     onSuccess: async (result) => {
-      setFeedback(result.referralCode ? `Approved. New referral code: ${result.referralCode}` : "Application updated.");
+      setFeedback(result.referralCode ? `Approved. Creator code: ${String(result.referralCode).toUpperCase()}` : "Application updated.");
+      setChosenCodes({});
       await refresh();
     },
     onError: (error) => setFeedback(error instanceof Error ? error.message : "Could not update application."),
@@ -77,7 +80,8 @@ export default function AffiliateAdminPage() {
       return response.json();
     },
     onSuccess: async (result) => {
-      setFeedback(result.referralCode ? `Referral code rotated: ${result.referralCode}` : "Referral code revoked.");
+      setFeedback(result.referralCode ? `New creator code: ${String(result.referralCode).toUpperCase()}. The old code and link stop working.` : "Referral code revoked.");
+      setChosenCodes({});
       await refresh();
     },
     onError: (error) => setFeedback(error instanceof Error ? error.message : "Could not update referral code."),
@@ -90,6 +94,7 @@ export default function AffiliateAdminPage() {
       ratePercent?: string;
       windowDays?: string;
       minimumPayoutMinor?: string;
+      commissionMonths?: string;
       reason: string;
       useProgramDefaults?: boolean;
     }) => {
@@ -99,6 +104,7 @@ export default function AffiliateAdminPage() {
         rateBps: input.ratePercent === undefined ? undefined : Math.round(Number(input.ratePercent) * 100),
         attributionWindowDays: input.windowDays === undefined ? undefined : Number(input.windowDays),
         minimumPayoutCents: input.minimumPayoutMinor === undefined ? undefined : Number(input.minimumPayoutMinor),
+        commissionMonths: input.commissionMonths === undefined ? undefined : Number(input.commissionMonths),
         reason: input.reason,
       });
       await response.json();
@@ -119,6 +125,26 @@ export default function AffiliateAdminPage() {
       await refresh();
     },
     onError: (error) => setFeedback(error instanceof Error ? error.message : "Could not update creator terms."),
+  });
+
+  const programMutation = useMutation({
+    mutationFn: async (input: NonNullable<typeof programDraft>) => {
+      const response = await apiRequest("POST", "/api/affiliate/admin/settings", {
+        rateBps: Math.round(Number(input.ratePercent) * 100),
+        attributionWindowDays: Number(input.windowDays),
+        minimumPayoutCents: Number(input.minimumPayoutMinor),
+        commissionMonths: Number(input.commissionMonths),
+        customerDiscountPercent: Number(input.discountPercent),
+        reason: input.reason,
+      });
+      return response.json();
+    },
+    onSuccess: async () => {
+      setFeedback("Program terms saved. They apply to new payments from now on.");
+      setProgramDraft(null);
+      await refresh();
+    },
+    onError: (error) => setFeedback(error instanceof Error ? error.message : "Could not save program terms."),
   });
 
   const commissionMutation = useMutation({
@@ -198,7 +224,17 @@ export default function AffiliateAdminPage() {
     ratePercent: String((affiliate.commission_rate_bps_override ?? data.settings.commission_rate_bps) / 100),
     windowDays: String(affiliate.attribution_window_days_override ?? data.settings.attribution_window_days),
     minimumPayoutMinor: String(affiliate.minimum_payout_cents_override ?? data.settings.minimum_payout_cents),
+    commissionMonths: String(affiliate.commission_months_override ?? data.settings.commission_months ?? 12),
   };
+  const program = programDraft || {
+    ratePercent: String(data.settings.commission_rate_bps / 100),
+    windowDays: String(data.settings.attribution_window_days),
+    commissionMonths: String(data.settings.commission_months ?? 12),
+    discountPercent: String(data.settings.customer_discount_percent ?? 0),
+    minimumPayoutMinor: String(data.settings.minimum_payout_cents),
+    reason: "",
+  };
+  const setProgram = (patch: Partial<typeof program>) => setProgramDraft({ ...program, ...patch });
 
   return (
     <AdminShell>
@@ -208,6 +244,23 @@ export default function AffiliateAdminPage() {
       </header>
 
       {feedback ? <p role="status" className="rounded-md border border-border bg-muted/40 px-4 py-3 text-sm">{feedback}</p> : null}
+
+      <section className="space-y-3" aria-labelledby="affiliate-program-heading">
+        <div className="border-b border-border pb-3"><h2 id="affiliate-program-heading" className="text-xl font-semibold">Program terms</h2><p className="mt-1 text-sm text-muted-foreground">Shown to creators and on the public affiliate page. Changes apply to payments made after saving; earlier commissions keep their rate.</p></div>
+        <form className="grid gap-3 rounded-md border p-4 sm:grid-cols-2 lg:grid-cols-5" onSubmit={(event) => { event.preventDefault(); programMutation.mutate(program); }}>
+          <div className="space-y-1"><Label htmlFor="program-rate">Commission (%)</Label><Input id="program-rate" type="number" min="0.01" max="100" step="0.01" required value={program.ratePercent} onChange={(event) => setProgram({ ratePercent: event.target.value })} /></div>
+          <div className="space-y-1"><Label htmlFor="program-months">Paid for (months)</Label><Input id="program-months" type="number" min="1" max="36" step="1" required value={program.commissionMonths} onChange={(event) => setProgram({ commissionMonths: event.target.value })} /></div>
+          <div className="space-y-1"><Label htmlFor="program-discount">Follower discount (%)</Label><Input id="program-discount" type="number" min="0" max="90" step="1" required value={program.discountPercent} onChange={(event) => setProgram({ discountPercent: event.target.value })} /></div>
+          <div className="space-y-1"><Label htmlFor="program-window">Link remembered (days)</Label><Input id="program-window" type="number" min="1" max="365" step="1" required value={program.windowDays} onChange={(event) => setProgram({ windowDays: event.target.value })} /></div>
+          <div className="space-y-1"><Label htmlFor="program-minimum">Minimum payout (cents)</Label><Input id="program-minimum" type="number" min="0" step="1" required value={program.minimumPayoutMinor} onChange={(event) => setProgram({ minimumPayoutMinor: event.target.value })} /></div>
+          <Input className="sm:col-span-2 lg:col-span-4" aria-label="Audit reason for program terms" placeholder="Required audit reason" maxLength={1000} required value={program.reason} onChange={(event) => setProgram({ reason: event.target.value })} />
+          <div className="flex gap-2">
+            <Button type="submit" disabled={programMutation.isPending || !programDraft || !program.reason.trim()}>{programMutation.isPending ? "Saving..." : "Save terms"}</Button>
+            {programDraft ? <Button type="button" variant="outline" onClick={() => setProgramDraft(null)}>Cancel</Button> : null}
+          </div>
+          <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-5">The follower discount is a Stripe coupon on the first payment of customers who use a creator code or link. It is created in Stripe automatically the first time it is used. Set it to 0 to turn it off.</p>
+        </form>
+      </section>
 
       <section className="space-y-3" aria-labelledby="affiliate-applications-heading">
         <div className="border-b border-border pb-3"><h2 id="affiliate-applications-heading" className="text-xl font-semibold">Applications and accounts</h2><p className="mt-1 text-sm text-muted-foreground">Creator contact details are visible only in this allowlisted administrator view.</p></div>
@@ -224,7 +277,7 @@ export default function AffiliateAdminPage() {
                     <td className="px-4 py-3">{affiliate.stats?.total_clicks ?? 0} clicks<div className="text-xs text-muted-foreground">{affiliate.stats?.registrations ?? 0} registered · {affiliate.stats?.paying_customers ?? 0} paid</div><div className="text-xs text-muted-foreground">Earned {formatMoneyTotals(affiliate.stats?.commissions_earned_by_currency)}</div></td>
                   <td className="max-w-56 px-4 py-3 text-muted-foreground">{affiliate.promotion_plan}</td>
                   <td className="px-4 py-3">{affiliate.status}</td>
-                  <td className="px-4 py-3 font-mono text-xs">{activeCode?.code || "-"}</td>
+                  <td className="px-4 py-3 font-mono text-xs">{activeCode?.code ? activeCode.code.toUpperCase() : "-"}</td>
                   <td className="min-w-64 px-4 py-3">
                     <Button className="mb-2" size="sm" variant="outline" onClick={() => exportCsv(affiliate)}><Download className="mr-1 h-3 w-3" />Export commissions</Button>
                     <Button className="mb-2" size="sm" variant="outline" onClick={() => setCreatorSettingsOpen((current) => ({ ...current, [affiliate.id]: !current[affiliate.id] }))}>
@@ -234,7 +287,8 @@ export default function AffiliateAdminPage() {
                       const draft = creatorSettingsDraft(affiliate);
                       const hasCreatorOverrides = affiliate.commission_rate_bps_override !== null && affiliate.commission_rate_bps_override !== undefined
                         || affiliate.attribution_window_days_override !== null && affiliate.attribution_window_days_override !== undefined
-                        || affiliate.minimum_payout_cents_override !== null && affiliate.minimum_payout_cents_override !== undefined;
+                        || affiliate.minimum_payout_cents_override !== null && affiliate.minimum_payout_cents_override !== undefined
+                        || affiliate.commission_months_override !== null && affiliate.commission_months_override !== undefined;
                       return <form className="mb-3 space-y-2 rounded-md border p-3" onSubmit={(event) => {
                         event.preventDefault();
                         creatorSettingsMutation.mutate({
@@ -247,6 +301,7 @@ export default function AffiliateAdminPage() {
                         <p className="text-xs font-medium">Commission terms for {affiliate.creator_name}</p>
                         <p className="text-xs text-muted-foreground">{hasCreatorOverrides ? "Creator-specific overrides are active." : "This creator currently uses program defaults."}</p>
                         <div className="space-y-1"><Label htmlFor={`creator-rate-${affiliate.id}`}>Commission rate (%)</Label><Input id={`creator-rate-${affiliate.id}`} type="number" min="0.01" max="100" step="0.01" required value={draft.ratePercent} onChange={(event) => setCreatorSettingsDrafts((current) => ({ ...current, [affiliate.id]: { ...draft, ratePercent: event.target.value } }))} /></div>
+                        <div className="space-y-1"><Label htmlFor={`creator-months-${affiliate.id}`}>Paid for (months)</Label><Input id={`creator-months-${affiliate.id}`} type="number" min="1" max="36" step="1" required value={draft.commissionMonths} onChange={(event) => setCreatorSettingsDrafts((current) => ({ ...current, [affiliate.id]: { ...draft, commissionMonths: event.target.value } }))} /></div>
                         <div className="space-y-1"><Label htmlFor={`creator-window-${affiliate.id}`}>Attribution days</Label><Input id={`creator-window-${affiliate.id}`} type="number" min="1" max="365" step="1" required value={draft.windowDays} onChange={(event) => setCreatorSettingsDrafts((current) => ({ ...current, [affiliate.id]: { ...draft, windowDays: event.target.value } }))} /></div>
                         <div className="space-y-1"><Label htmlFor={`creator-minimum-${affiliate.id}`}>Minimum payout (minor units)</Label><Input id={`creator-minimum-${affiliate.id}`} type="number" min="0" step="1" required value={draft.minimumPayoutMinor} onChange={(event) => setCreatorSettingsDrafts((current) => ({ ...current, [affiliate.id]: { ...draft, minimumPayoutMinor: event.target.value } }))} /></div>
                         <Input aria-label={`Audit reason for ${affiliate.creator_name} terms`} placeholder="Required audit reason" maxLength={1000} required value={creatorSettingsReasons[affiliate.id] || ""} onChange={(event) => setCreatorSettingsReasons((current) => ({ ...current, [affiliate.id]: event.target.value }))} />
@@ -259,14 +314,15 @@ export default function AffiliateAdminPage() {
                             useProgramDefaults: true,
                           })}>Use program defaults</Button>
                         </div>
-                        <p className="text-xs text-muted-foreground">Program defaults: {(data.settings.commission_rate_bps / 100).toFixed(2)}%, {data.settings.attribution_window_days} days, {data.settings.minimum_payout_cents} minor units. Attribution changes apply to future referral clicks; commission rate changes apply to future eligible payments.</p>
+                        <p className="text-xs text-muted-foreground">Program defaults: {(data.settings.commission_rate_bps / 100).toFixed(2)}% for {data.settings.commission_months ?? 12} months, {data.settings.attribution_window_days} days, {data.settings.minimum_payout_cents} minor units. Rate and months apply to future payments; attribution days apply to new sign-ups.</p>
                       </form>;
                     })() : null}
                     <Input className="mb-2 h-8" aria-label={`Reason for ${affiliate.creator_name}`} placeholder="Required reason" value={reasonFor(affiliate.id)} onChange={(event) => setReasonFor(affiliate.id, event.target.value)} />
+                    <Input className="mb-2 h-8 font-mono" aria-label={`Creator code for ${affiliate.creator_name}`} placeholder={activeCode ? "New code (optional), e.g. lisa" : "Code (optional), e.g. lisa"} maxLength={40} value={chosenCodes[affiliate.id] || ""} onChange={(event) => setChosenCodes((current) => ({ ...current, [affiliate.id]: event.target.value }))} />
                     <div className="flex flex-wrap gap-1">
-                      {(affiliate.status === "pending" ? ["approved", "rejected"] : ["approved", "suspended", "inactive"]).map((nextStatus: string) => <Button key={nextStatus} size="sm" variant={nextStatus === "approved" ? "default" : "outline"} disabled={!reasonFor(affiliate.id).trim() || reviewMutation.isPending} onClick={() => reviewMutation.mutate({ affiliateId: affiliate.id, status: nextStatus, reason: reasonFor(affiliate.id) })}>{nextStatus}</Button>)}
+                      {(affiliate.status === "pending" ? ["approved", "rejected"] : ["approved", "suspended", "inactive"]).map((nextStatus: string) => <Button key={nextStatus} size="sm" variant={nextStatus === "approved" ? "default" : "outline"} disabled={!reasonFor(affiliate.id).trim() || reviewMutation.isPending} onClick={() => reviewMutation.mutate({ affiliateId: affiliate.id, status: nextStatus, reason: reasonFor(affiliate.id), ...(nextStatus === "approved" && chosenCodes[affiliate.id]?.trim() ? { code: chosenCodes[affiliate.id].trim() } : {}) })}>{nextStatus}</Button>)}
                     </div>
-                    {activeCode ? <div className="mt-2 flex gap-1"><Button size="sm" variant="outline" disabled={!reasonFor(affiliate.id).trim()} onClick={() => codeMutation.mutate({ action: "rotate", affiliateId: affiliate.id, reason: reasonFor(affiliate.id) })}><RotateCw className="mr-1 h-3 w-3" />Rotate</Button><Button size="sm" variant="outline" disabled={!reasonFor(affiliate.id).trim()} onClick={() => codeMutation.mutate({ action: "revoke", codeId: activeCode.id, reason: reasonFor(affiliate.id) })}>Revoke</Button></div> : null}
+                    {activeCode ? <div className="mt-2 flex gap-1"><Button size="sm" variant="outline" disabled={!reasonFor(affiliate.id).trim()} onClick={() => codeMutation.mutate({ action: "rotate", affiliateId: affiliate.id, reason: reasonFor(affiliate.id), ...(chosenCodes[affiliate.id]?.trim() ? { code: chosenCodes[affiliate.id].trim() } : {}) })}><RotateCw className="mr-1 h-3 w-3" />Rotate</Button><Button size="sm" variant="outline" disabled={!reasonFor(affiliate.id).trim()} onClick={() => codeMutation.mutate({ action: "revoke", codeId: activeCode.id, reason: reasonFor(affiliate.id) })}>Revoke</Button></div> : null}
                   </td>
                 </tr>;
               }) : <tr><td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">No affiliate applications yet.</td></tr>}

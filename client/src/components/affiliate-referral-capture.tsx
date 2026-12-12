@@ -13,6 +13,7 @@ import {
   clearAffiliateVisitorToken,
   isAffiliateTrackingEnabled,
 } from "@/lib/affiliate-referral-storage";
+import { creatorCodeFromSearch, rememberCreatorCode } from "@/lib/creator-code";
 
 const VISITOR_TOKEN_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -79,6 +80,10 @@ export function AffiliateReferralCapture() {
   };
 
   useEffect(() => {
+    // Remember the creator code in memory (no storage) so checkout can offer it,
+    // even when the visitor does not allow referral tracking.
+    const fromUrl = creatorCodeFromSearch(window.location.search);
+    if (fromUrl) rememberCreatorCode(fromUrl);
     const params = new URLSearchParams(window.location.search);
     const code = params.get("ref")?.trim();
     if (!code) return;

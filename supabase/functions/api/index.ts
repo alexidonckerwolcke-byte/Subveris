@@ -9,7 +9,7 @@ import {
   isValidTimeZone,
 } from "../../../shared/month-boundary.ts";
 import { getAdvancedRenewalDateKey, getZonedDateKey } from "../../../shared/renewal-date.js";
-import { handleAffiliateApiRequest } from "./affiliate.ts";
+import { handleAffiliateApiRequest, resolveCheckoutReferral } from "./affiliate.ts";
 import { isAdminRequest } from "./admin-auth.ts";
 import { getStripePlanPriceIds, resolveStripeCheckoutPrice } from "./stripe-price.ts";
 import {
@@ -6320,16 +6320,20 @@ runtimeDeno?.serve?.(async (req: Request) => {
           }
         }
 
-        const { data: affiliateAttribution, error: affiliateAttributionError } = await supabase
-          .from("affiliate_attributions")
-          .select("id,affiliate_id,expires_at,first_paid_invoice_id,affiliates!inner(status)")
-          .eq("user_id", userId)
-          .gt("expires_at", new Date().toISOString())
-          .is("first_paid_invoice_id", null)
-          .eq("affiliates.status", "approved")
-          .maybeSingle();
-        if (affiliateAttributionError) {
-          console.error("[Stripe] Could not load locked affiliate attribution:", affiliateAttributionError.message);
+        let affiliateReferral: { attributionId: string; affiliateId: string; couponId: string | null } | null = null;
+        try {
+          const referralResult = await resolveCheckoutReferral({
+            db: supabase,
+            userId,
+            creatorCode: body.creatorCode,
+            stripeSecretKey,
+          });
+          if ("error" in referralResult) {
+            return sendJson({ error: referralResult.error }, { status: referralResult.status });
+          }
+          affiliateReferral = referralResult.referral;
+        } catch (referralError) {
+          console.error("[Stripe] Could not validate the referral:", referralError instanceof Error ? referralError.message : referralError);
           return sendJson({ error: "Could not validate referral eligibility." }, { status: 500 });
         }
 
@@ -6360,11 +6364,12 @@ runtimeDeno?.serve?.(async (req: Request) => {
           checkoutParams.set("metadata[replaces_subscription_id]", replacesSubscriptionId);
           checkoutParams.set("subscription_data[metadata][replaces_subscription_id]", replacesSubscriptionId);
         }
-        if (affiliateAttribution?.id) {
-          checkoutParams.set("metadata[affiliate_attribution_id]", affiliateAttribution.id);
-          checkoutParams.set("metadata[affiliate_id]", affiliateAttribution.affiliate_id);
-          checkoutParams.set("subscription_data[metadata][affiliate_attribution_id]", affiliateAttribution.id);
-          checkoutParams.set("subscription_data[metadata][affiliate_id]", affiliateAttribution.affiliate_id);
+        if (affiliateReferral) {
+          checkoutParams.set("metadata[affiliate_attribution_id]", affiliateReferral.attributionId);
+          checkoutParams.set("metadata[affiliate_id]", affiliateReferral.affiliateId);
+          checkoutParams.set("subscription_data[metadata][affiliate_attribution_id]", affiliateReferral.attributionId);
+          checkoutParams.set("subscription_data[metadata][affiliate_id]", affiliateReferral.affiliateId);
+          if (affiliateReferral.couponId) checkoutParams.set("discounts[0][coupon]", affiliateReferral.couponId);
         }
         const checkoutRes = await fetch("https://api.stripe.com/v1/checkout/sessions", {
           method: "POST",

@@ -41,9 +41,9 @@ describe("affiliate policy", () => {
     expect(isEligibleAffiliateReferral({ ...base, now: "2026-11-01T12:00:00.000Z" })).toBe(false);
   });
 
-  it("only treats Premium as commissionable", () => {
+  it("treats Premium and Family as commissionable", () => {
     expect(isCommissionablePlan("premium")).toBe(true);
-    expect(isCommissionablePlan("family")).toBe(false);
+    expect(isCommissionablePlan("family")).toBe(true);
     expect(isCommissionablePlan("free")).toBe(false);
   });
 
@@ -59,12 +59,12 @@ describe("affiliate policy", () => {
     expect(selectLatestEligibleAffiliateClick(clicks, "customer-1", now)?.id).toBe("latest");
   });
 
-  it("requires a successful, non-zero Premium invoice for commission", () => {
+  it("requires a successful, non-zero paid-plan invoice for commission", () => {
     const successful = { invoiceStatus: "paid", amountPaidMinor: 999, planType: "premium" };
     expect(isCommissionablePayment(successful)).toBe(true);
     expect(isCommissionablePayment({ ...successful, invoiceStatus: "open" })).toBe(false);
     expect(isCommissionablePayment({ ...successful, amountPaidMinor: 0 })).toBe(false);
-    expect(isCommissionablePayment({ ...successful, planType: "family" })).toBe(false);
+    expect(isCommissionablePayment({ ...successful, planType: "family" })).toBe(true);
     expect(isCommissionablePayment({ ...successful, planType: "free" })).toBe(false);
   });
 

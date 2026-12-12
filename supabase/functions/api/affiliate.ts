@@ -1,5 +1,6 @@
 import {
   type AffiliateClickCandidate,
+  creatorDiscountCouponId,
   selectLatestEligibleAffiliateClick,
   normalizeAffiliateCode,
 } from "../../../shared/affiliate-policy.ts";
@@ -82,11 +83,41 @@ function getEffectiveCreatorSettings(affiliate: any, settings: any) {
     commission_rate_bps: affiliate?.commission_rate_bps_override ?? settings.commission_rate_bps,
     attribution_window_days: affiliate?.attribution_window_days_override ?? settings.attribution_window_days,
     minimum_payout_cents: affiliate?.minimum_payout_cents_override ?? settings.minimum_payout_cents,
+    commission_months: affiliate?.commission_months_override ?? settings.commission_months ?? 12,
+    customer_discount_percent: settings.customer_discount_percent ?? 0,
     commission_basis: settings.commission_basis,
   };
 }
 
-async function getHasPriorPaidSubscription(
+function publicRules(settings: ReturnType<typeof getEffectiveCreatorSettings>) {
+  return {
+    rateBps: settings.commission_rate_bps,
+    attributionWindowDays: settings.attribution_window_days,
+    minimumPayoutMinor: settings.minimum_payout_cents,
+    minimumPayoutCents: settings.minimum_payout_cents,
+    commissionMonths: settings.commission_months,
+    customerDiscountPercent: settings.customer_discount_percent,
+    commissionBasis: settings.commission_basis,
+  };
+}
+
+/** An active code of an approved creator, or null. */
+async function findActiveCode(db: any, rawCode: unknown): Promise<{ id: string; code: string; affiliate: any } | null> {
+  const code = normalizeAffiliateCode(rawCode);
+  if (!code) return null;
+  const { data, error } = await db
+    .from("affiliate_referral_codes")
+    .select("id,code,affiliate_id,affiliates!inner(id,user_id,status,creator_name,attribution_window_days_override)")
+    .eq("code", code)
+    .eq("is_active", true)
+    .eq("affiliates.status", "approved")
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return { id: data.id, code: data.code, affiliate: data.affiliates };
+}
+
+export async function getHasPriorPaidSubscription(
   db: any,
   stripeSecretKey: string,
   user: any,
@@ -181,6 +212,20 @@ async function trackReferralClick(req: Request, deps: AffiliateDependencies): Pr
   return json({ recorded: true, expiresAt: recentClick?.expires_at ?? expiresAt });
 }
 
+/** Public: lets the pricing page confirm a creator code before checkout. */
+async function lookupCreatorCode(req: Request, deps: AffiliateDependencies): Promise<Response> {
+  const raw = new URL(req.url).searchParams.get("code");
+  const found = await findActiveCode(deps.db, raw);
+  if (!found) return json({ valid: false });
+  const settings = await getProgramSettings(deps.db);
+  return json({
+    valid: true,
+    code: found.code,
+    creatorName: found.affiliate?.creator_name ?? null,
+    discountPercent: settings.customer_discount_percent ?? 0,
+  });
+}
+
 async function attachReferral(req: Request, user: any, deps: AffiliateDependencies): Promise<Response> {
   const body = await readJson(req);
   const visitorToken = typeof body?.visitorToken === "string" ? body.visitorToken : "";
@@ -264,13 +309,7 @@ async function getAffiliateAttribution(db: any, userId: string): Promise<any | n
 async function affiliateStatus(user: any, deps: AffiliateDependencies): Promise<Response> {
   const affiliate = await getAffiliate(deps.db, user.id);
   const settings = await getProgramSettings(deps.db);
-  const creatorSettings = getEffectiveCreatorSettings(affiliate, settings);
-  const rules = {
-    rateBps: creatorSettings.commission_rate_bps,
-    attributionWindowDays: creatorSettings.attribution_window_days,
-    minimumPayoutMinor: creatorSettings.minimum_payout_cents,
-    commissionBasis: creatorSettings.commission_basis,
-  };
+  const rules = publicRules(getEffectiveCreatorSettings(affiliate, settings));
   if (!affiliate) {
     return json({ status: "not_applied", rules, isAdmin: deps.adminUserIds.includes(String(user.id).toLowerCase()) });
   }
@@ -346,7 +385,7 @@ async function affiliateDashboard(req: Request, user: any, deps: AffiliateDepend
       .eq("affiliate_id", affiliate.id).eq("is_active", true).maybeSingle(),
     getProgramSettings(deps.db),
     deps.db.from("affiliate_attributions")
-      .select("id,created_at,first_paid_at,first_paid_plan_type,first_paid_eligibility_reason,affiliate_commissions(amount_paid_cents,currency,commission_amount_cents,status,stripe_invoice_id,hold_reason,reversal_reason)", { count: "exact" })
+      .select("id,source,created_at,first_paid_at,first_paid_invoice_id,first_paid_plan_type,first_paid_eligibility_reason,commission_until,affiliate_commissions(amount_paid_cents,currency,commission_amount_cents,status,stripe_invoice_id,hold_reason,reversal_reason)", { count: "exact" })
       .eq("affiliate_id", affiliate.id)
       .order("created_at", { ascending: false })
       .range((referralsPage - 1) * perPage, referralsPage * perPage - 1),
@@ -368,18 +407,28 @@ async function affiliateDashboard(req: Request, user: any, deps: AffiliateDepend
   const settings = getEffectiveCreatorSettings(affiliate, programSettings);
 
   const referrals = (referralsResult.data || []).map((row: any) => {
-    const commission = Array.isArray(row.affiliate_commissions) ? row.affiliate_commissions[0] : row.affiliate_commissions;
+    const commissions: any[] = Array.isArray(row.affiliate_commissions)
+      ? row.affiliate_commissions
+      : row.affiliate_commissions ? [row.affiliate_commissions] : [];
+    const counted = commissions.filter((commission) => commission.status !== "reversed");
+    const first = commissions.find((commission) => commission.stripe_invoice_id === row.first_paid_invoice_id) ?? commissions[0];
+    const currency = first?.currency ?? null;
     return {
       referralId: row.id.slice(0, 8),
+      source: row.source === "code" ? "code" : "link",
       registeredAt: row.created_at,
       becamePayingCustomerAt: row.first_paid_at,
       paidPlan: row.first_paid_plan_type,
       paymentQualification: row.first_paid_eligibility_reason,
-      paymentAmountCents: commission?.amount_paid_cents ?? null,
-      currency: commission?.currency ?? null,
-      commissionAmountCents: commission?.commission_amount_cents ?? null,
-      commissionStatus: commission?.status ?? null,
-      paymentReference: commission?.stripe_invoice_id ? String(commission.stripe_invoice_id).slice(-8) : null,
+      earningUntil: row.commission_until,
+      paymentAmountCents: first?.amount_paid_cents ?? null,
+      currency,
+      payments: counted.length,
+      commissionAmountCents: counted.length
+        ? counted.filter((commission) => commission.currency === currency).reduce((sum, commission) => sum + Number(commission.commission_amount_cents || 0), 0)
+        : null,
+      commissionStatus: first?.status ?? null,
+      paymentReference: first?.stripe_invoice_id ? String(first.stripe_invoice_id).slice(-8) : null,
     };
   });
 
@@ -390,15 +439,12 @@ async function affiliateDashboard(req: Request, user: any, deps: AffiliateDepend
     link: codeResult.data ? `https://subveris.com/?ref=${encodeURIComponent(codeResult.data.code)}` : null,
     code: codeResult.data?.code ?? null,
     codeCreatedAt: codeResult.data?.created_at ?? null,
-    rules: {
-      rateBps: settings.commission_rate_bps,
-      attributionWindowDays: settings.attribution_window_days,
-      minimumPayoutCents: settings.minimum_payout_cents,
-      commissionBasis: settings.commission_basis,
-    },
+    rules: publicRules(settings),
     stats: {
       totalClicks,
       registrations: Number(stats?.registrations || 0),
+      codeRegistrations: Number(stats?.code_registrations || 0),
+      earningCustomers: Number(stats?.earning_customers || 0),
       payingCustomers,
       conversionRate: totalClicks > 0 ? payingCustomers / totalClicks : 0,
       eligiblePayments: Number(stats?.eligible_payments || 0),
@@ -507,19 +553,35 @@ async function adminExport(req: Request, deps: AffiliateDependencies): Promise<R
   });
 }
 
+/**
+ * An optional code the administrator chose (for example "lisa"), so followers
+ * can type it at checkout. Undefined: none given; null: given but invalid.
+ */
+function requestedCode(body: Record<string, unknown> | null): string | null | undefined {
+  const raw = typeof body?.code === "string" ? body.code.trim() : "";
+  if (!raw) return undefined;
+  return normalizeAffiliateCode(raw);
+}
+
+const CODE_TAKEN = "This code is already used by another creator, now or in the past. Choose another one.";
+
 async function adminReview(req: Request, user: any, deps: AffiliateDependencies): Promise<Response> {
   const body = await readJson(req);
   const affiliateId = typeof body?.affiliateId === "string" ? body.affiliateId : "";
   const status = typeof body?.status === "string" ? body.status : "";
   const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+  const chosenCode = requestedCode(body);
   if (!UUID_PATTERN.test(affiliateId) || !["approved", "rejected", "suspended", "inactive"].includes(status)
     || !reason || reason.length > 1000) {
     return json({ error: "Valid affiliate, status, and reason are required." }, 400);
   }
+  if (chosenCode === null) {
+    return json({ error: "A code needs 3 to 40 letters, numbers, - or _, starting with a letter or number." }, 400);
+  }
 
   let lastError: any = null;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const referralCode = status === "approved" ? generatedReferralCode() : null;
+  for (let attempt = 0; attempt < (chosenCode ? 1 : 4); attempt += 1) {
+    const referralCode = status === "approved" ? chosenCode ?? generatedReferralCode() : null;
     const { data, error } = await deps.db.rpc("affiliate_admin_review_application", {
       p_affiliate_id: affiliateId,
       p_new_status: status,
@@ -531,6 +593,7 @@ async function adminReview(req: Request, user: any, deps: AffiliateDependencies)
     lastError = error;
     if (!String(error.code || "").startsWith("23")) break;
   }
+  if (chosenCode && String(lastError?.code || "") === "23505") return json({ error: CODE_TAKEN }, 409);
   console.error("[Affiliate] Application review failed:", lastError);
   return json({ error: "Could not update the affiliate application." }, 409);
 }
@@ -554,9 +617,13 @@ async function adminCodeAction(req: Request, user: any, deps: AffiliateDependenc
   }
 
   if (action === "rotate" && UUID_PATTERN.test(affiliateId)) {
+    const chosenCode = requestedCode(body);
+    if (chosenCode === null) {
+      return json({ error: "A code needs 3 to 40 letters, numbers, - or _, starting with a letter or number." }, 400);
+    }
     let lastError: any = null;
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const referralCode = generatedReferralCode();
+    for (let attempt = 0; attempt < (chosenCode ? 1 : 4); attempt += 1) {
+      const referralCode = chosenCode ?? generatedReferralCode();
       const { data, error } = await deps.db.rpc("affiliate_admin_rotate_code", {
         p_affiliate_id: affiliateId,
         p_code: referralCode,
@@ -567,6 +634,7 @@ async function adminCodeAction(req: Request, user: any, deps: AffiliateDependenc
       lastError = error;
       if (!String(error.code || "").startsWith("23")) break;
     }
+    if (chosenCode && String(lastError?.code || "") === "23505") return json({ error: CODE_TAKEN }, 409);
     throw lastError || new Error("Could not rotate referral code.");
   }
 
@@ -578,18 +646,24 @@ async function adminSettings(req: Request, user: any, deps: AffiliateDependencie
   const rateBps = Number(body?.rateBps);
   const windowDays = Number(body?.attributionWindowDays);
   const minimumPayoutCents = Number(body?.minimumPayoutCents);
+  const commissionMonths = Number(body?.commissionMonths);
+  const discountPercent = Number(body?.customerDiscountPercent);
   const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
   if (!Number.isSafeInteger(rateBps) || rateBps < 1 || rateBps > 10_000
     || !Number.isSafeInteger(windowDays) || windowDays < 1 || windowDays > 365
     || !Number.isSafeInteger(minimumPayoutCents) || minimumPayoutCents < 0
+    || !Number.isSafeInteger(commissionMonths) || commissionMonths < 1 || commissionMonths > 36
+    || !Number.isSafeInteger(discountPercent) || discountPercent < 0 || discountPercent > 90
     || !reason || reason.length > 1000) {
-    return json({ error: "Valid rate, attribution window, minimum payout, and reason are required." }, 400);
+    return json({ error: "Valid rate, attribution window, minimum payout, commission months, customer discount, and reason are required." }, 400);
   }
 
   const { error } = await deps.db.rpc("affiliate_admin_update_settings", {
     p_rate_bps: rateBps,
     p_window_days: windowDays,
     p_minimum_payout_cents: minimumPayoutCents,
+    p_commission_months: commissionMonths,
+    p_customer_discount_percent: discountPercent,
     p_admin_user_id: user.id,
     p_reason: reason,
   });
@@ -604,12 +678,16 @@ async function adminCreatorSettings(req: Request, user: any, deps: AffiliateDepe
   const rateBps = useProgramDefaults ? null : Number(body?.rateBps);
   const windowDays = useProgramDefaults ? null : Number(body?.attributionWindowDays);
   const minimumPayoutCents = useProgramDefaults ? null : Number(body?.minimumPayoutCents);
+  const commissionMonths = useProgramDefaults || body?.commissionMonths === undefined || body?.commissionMonths === null || body?.commissionMonths === ""
+    ? null
+    : Number(body.commissionMonths);
   const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
   if (!UUID_PATTERN.test(affiliateId)
     || (!useProgramDefaults && (
       !Number.isSafeInteger(rateBps) || rateBps! < 1 || rateBps! > 10_000
       || !Number.isSafeInteger(windowDays) || windowDays! < 1 || windowDays! > 365
       || !Number.isSafeInteger(minimumPayoutCents) || minimumPayoutCents! < 0
+      || (commissionMonths !== null && (!Number.isSafeInteger(commissionMonths) || commissionMonths < 1 || commissionMonths > 36))
     ))
     || !reason || reason.length > 1000) {
     return json({ error: "Valid creator settings, affiliate, and reason are required." }, 400);
@@ -620,6 +698,7 @@ async function adminCreatorSettings(req: Request, user: any, deps: AffiliateDepe
     p_rate_bps: rateBps,
     p_window_days: windowDays,
     p_minimum_payout_cents: minimumPayoutCents,
+    p_commission_months: commissionMonths,
     p_admin_user_id: user.id,
     p_reason: reason,
   });
@@ -692,6 +771,130 @@ async function adminRecordPayout(req: Request, user: any, deps: AffiliateDepende
   return json({ payoutId: data });
 }
 
+export type CheckoutReferral = { attributionId: string; affiliateId: string; couponId: string | null };
+export type CheckoutReferralResult =
+  | { referral: CheckoutReferral | null; discountPercent: number }
+  | { error: string; status: number };
+
+/** Creates the percent-off coupon for a referred customer's first payment once, then reuses it. */
+export async function ensureCreatorDiscountCoupon(stripeSecretKey: string, percent: number): Promise<string> {
+  const id = creatorDiscountCouponId(percent);
+  const headers = { Authorization: `Bearer ${stripeSecretKey}` };
+  const existing = await fetch(`https://api.stripe.com/v1/coupons/${encodeURIComponent(id)}`, { headers });
+  if (existing.ok) return id;
+  if (existing.status !== 404) throw new Error(`Could not read the creator coupon (HTTP ${existing.status}).`);
+  const created = await fetch("https://api.stripe.com/v1/coupons", {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      id,
+      percent_off: String(percent),
+      duration: "once",
+      name: `Creator code: ${percent}% off the first payment`,
+    }),
+  });
+  // A parallel checkout may have created it a moment earlier.
+  if (!created.ok && created.status !== 400) throw new Error(`Could not create the creator coupon (HTTP ${created.status}).`);
+  return id;
+}
+
+/**
+ * Decides which creator (if any) a checkout belongs to.
+ * A typed creator code links a new customer to the creator without any
+ * cookie. An account already linked to a creator stays with that creator.
+ * The creator keeps earning on new subscriptions during the commission
+ * period, and the customer gets the creator discount on their first payment.
+ */
+export async function resolveCheckoutReferral(input: {
+  db: any;
+  userId: string;
+  creatorCode?: unknown;
+  stripeSecretKey: string;
+  now?: Date;
+}): Promise<CheckoutReferralResult> {
+  const { db, userId, stripeSecretKey } = input;
+  const now = input.now ?? new Date();
+  const typed = typeof input.creatorCode === "string" ? input.creatorCode.trim() : "";
+
+  const loadAttribution = async () => {
+    const { data, error } = await db
+      .from("affiliate_attributions")
+      .select("id,affiliate_id,expires_at,first_paid_invoice_id,commission_until,affiliates!inner(status)")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) throw error;
+    return data;
+  };
+
+  let attribution = await loadAttribution();
+
+  if (typed) {
+    const found = await findActiveCode(db, typed);
+    if (!found) return { error: "This creator code isn't valid. Check the spelling, or leave the field empty.", status: 400 };
+    if (attribution && attribution.affiliate_id !== found.affiliate.id) {
+      return { error: "Your account is already linked to another creator, so this code can't be used.", status: 409 };
+    }
+    if (!attribution) {
+      if (String(found.affiliate.user_id || "") === userId) {
+        return { error: "You can't use your own creator code.", status: 400 };
+      }
+      if (found.affiliate.user_id && db.auth?.admin?.getUserById) {
+        const [customer, owner] = await Promise.all([
+          db.auth.admin.getUserById(userId),
+          db.auth.admin.getUserById(found.affiliate.user_id),
+        ]);
+        const customerEmail = String(customer?.data?.user?.email || "").trim().toLowerCase();
+        const ownerEmail = String(owner?.data?.user?.email || "").trim().toLowerCase();
+        if (customerEmail && customerEmail === ownerEmail) return { error: "You can't use your own creator code.", status: 400 };
+      }
+      if (await getHasPriorPaidSubscription(db, stripeSecretKey, { id: userId }, now.toISOString())) {
+        return { error: "Creator codes are for new subscribers, and this account has paid for a plan before.", status: 400 };
+      }
+      const settings = await getProgramSettings(db);
+      const windowDays = found.affiliate.attribution_window_days_override ?? settings.attribution_window_days;
+      const { error } = await db.from("affiliate_attributions").insert({
+        user_id: userId,
+        affiliate_id: found.affiliate.id,
+        click_id: null,
+        clicked_at: now.toISOString(),
+        expires_at: new Date(now.getTime() + windowDays * 86_400_000).toISOString(),
+        locked_at: now.toISOString(),
+        source: "code",
+      });
+      if (error && error.code !== "23505") throw error;
+      attribution = await loadAttribution();
+      if (attribution && attribution.affiliate_id !== found.affiliate.id) {
+        return { error: "Your account is already linked to another creator, so this code can't be used.", status: 409 };
+      }
+    }
+  }
+
+  if (!attribution || attribution.affiliates?.status !== "approved") return { referral: null, discountPercent: 0 };
+  const nowMs = now.getTime();
+  const isFirstPayment = !attribution.first_paid_invoice_id;
+  const usable = isFirstPayment
+    ? new Date(attribution.expires_at).getTime() > nowMs
+    : Boolean(attribution.commission_until) && new Date(attribution.commission_until).getTime() > nowMs;
+  if (!usable) return { referral: null, discountPercent: 0 };
+
+  let couponId: string | null = null;
+  let discountPercent = 0;
+  if (isFirstPayment) {
+    const settings = await getProgramSettings(db);
+    const percent = Number(settings.customer_discount_percent ?? 0);
+    if (Number.isSafeInteger(percent) && percent > 0 && stripeSecretKey) {
+      try {
+        couponId = await ensureCreatorDiscountCoupon(stripeSecretKey, percent);
+        discountPercent = percent;
+      } catch (error) {
+        // The purchase must not fail over the discount; the referral is still credited.
+        console.error("[Affiliate] Creator discount unavailable:", error instanceof Error ? error.message : error);
+      }
+    }
+  }
+  return { referral: { attributionId: attribution.id, affiliateId: attribution.affiliate_id, couponId }, discountPercent };
+}
+
 export async function handleAffiliateApiRequest(
   req: Request,
   pathname: string,
@@ -700,6 +903,12 @@ export async function handleAffiliateApiRequest(
   if (!pathname.startsWith("/affiliate")) return null;
 
   try {
+    if (pathname === "/affiliate/code" && req.method === "GET") {
+      return await lookupCreatorCode(req, deps);
+    }
+    if (pathname === "/affiliate/terms" && req.method === "GET") {
+      return json({ rules: publicRules(getEffectiveCreatorSettings(null, await getProgramSettings(deps.db))) });
+    }
     if (pathname === "/affiliate/click" && req.method === "POST") {
       const { error: retentionError } = await deps.db.rpc("affiliate_cleanup_retention");
       if (retentionError) console.warn("[Affiliate] Retention cleanup did not complete:", retentionError.message);

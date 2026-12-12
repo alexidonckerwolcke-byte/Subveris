@@ -63,7 +63,7 @@ export default function Privacy() {
               <ul className="mt-3 space-y-2 text-muted-foreground list-disc pl-6">
                 <li><strong>Contract performance:</strong> to create and maintain your account, provide subscription tracking and analytics, synchronize extension data, and deliver features you request.</li>
                 <li><strong>Consent:</strong> to scan Gmail after you authorize Google OAuth. You can withdraw that consent by disconnecting Gmail in Settings; this does not affect processing that occurred before withdrawal.</li>
-                <li><strong>Affiliate attribution:</strong> optional referral tracking is off until enabled in the Cookie Policy. When enabled, referral data is processed if you open a creator link. You can turn tracking off there; an attribution already locked to an account may remain in records needed to explain eligible payments and commissions.</li>
+                <li><strong>Affiliate attribution:</strong> optional referral tracking is off until enabled in the Cookie Policy. When enabled, referral data is processed if you open a creator link. You can turn tracking off there; an attribution already locked to an account may remain in records needed to explain eligible payments and commissions. Separately, if you enter a creator code at checkout, your account is linked to that creator when you start the checkout; no cookie is used for this.</li>
                 <li><strong>Legitimate interests:</strong> to secure the service, prevent abuse, troubleshoot errors, and improve Subveris, balanced against your privacy rights.</li>
                 <li><strong>Legal obligation:</strong> to retain or disclose information where required by tax, accounting, fraud-prevention, court, or other applicable legal requirements.</li>
               </ul>
@@ -84,7 +84,7 @@ export default function Privacy() {
                 user-facing subscription-detection and subscription-management features.
                 We may share the minimum data needed with service providers that operate Subveris, such as Supabase for database and authentication
                 services and Stripe for payment processing, solely to provide or improve Subveris features requested by you.
-                When referral tracking is enabled and you open a creator link, we use the referral event only to attribute an eligible new paying customer, calculate the configured commission, prevent duplicate or fraudulent credit, and maintain audit and payout records. Tracking is off by default and can be enabled or disabled on the Cookie Policy page. Affiliates receive only an anonymized referral reference and their own commission data, not your email, account credentials, payment method, or private subscription details.
+                When you use a creator code at checkout, or referral tracking is enabled and you open a creator link, we use the referral only to attribute an eligible new paying customer, calculate the configured commission, prevent duplicate or fraudulent credit, and maintain audit and payout records. Tracking is off by default and can be enabled or disabled on the Cookie Policy page. Affiliates receive only an anonymized referral reference and their own commission data, not your email, account credentials, payment method, or private subscription details.
               </p>
             </div>
 

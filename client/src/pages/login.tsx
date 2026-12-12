@@ -6,7 +6,9 @@ import { getSafeReturnTo } from "@/lib/auth-redirect";
 export default function Login() {
   const [, navigate] = useLocation();
   const { user, pendingMfaSession } = useAuth();
-  const returnTo = getSafeReturnTo(new URLSearchParams(window.location.search).get("next"));
+  const params = new URLSearchParams(window.location.search);
+  const returnTo = getSafeReturnTo(params.get("next"));
+  const defaultTab = params.get("tab") === "signup" ? "signup" : "signin";
 
   // Once signed in (including right after signing in here), continue to the
   // page the person was trying to open instead of showing the form again.
@@ -17,7 +19,7 @@ export default function Login() {
   return (
     <AuthModal
       open
-      defaultTab="signin"
+      defaultTab={defaultTab}
       onOpenChange={(open) => {
         if (!open) navigate(returnTo);
       }}

@@ -1,5 +1,7 @@
-export const DEFAULT_AFFILIATE_COMMISSION_RATE_BPS = 2_000;
+export const DEFAULT_AFFILIATE_COMMISSION_RATE_BPS = 3_000;
 export const DEFAULT_AFFILIATE_ATTRIBUTION_WINDOW_DAYS = 30;
+export const DEFAULT_AFFILIATE_COMMISSION_MONTHS = 12;
+export const DEFAULT_AFFILIATE_CUSTOMER_DISCOUNT_PERCENT = 20;
 
 export function normalizeAffiliateCode(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -73,8 +75,24 @@ export function calculateAffiliateCommissionCents(amountPaidCents: number, rateB
   return Number((amount * rate + 5_000n) / 10_000n);
 }
 
+/** Premium and Family payments both earn commission. */
 export function isCommissionablePlan(planType: string): boolean {
-  return planType === "premium";
+  return planType === "premium" || planType === "family";
+}
+
+/** Stripe coupon id for the referred customer's first-payment discount. */
+export function creatorDiscountCouponId(percent: number): string {
+  return `subveris-creator-${percent}-first-payment`;
+}
+
+/** Plain-language summary of a creator's terms. */
+export function describeAffiliateTerms(rules: { rateBps: number; commissionMonths: number; customerDiscountPercent: number }) {
+  const rate = Number((rules.rateBps / 100).toFixed(2));
+  const months = rules.commissionMonths;
+  return {
+    earn: `${rate}% of every payment for ${months} month${months === 1 ? "" : "s"}`,
+    followers: rules.customerDiscountPercent > 0 ? `${rules.customerDiscountPercent}% off their first payment` : null,
+  };
 }
 
 export function isCommissionablePayment(input: {
