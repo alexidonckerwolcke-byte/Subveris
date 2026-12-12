@@ -1,5 +1,5 @@
 import { ExternalLink, Loader2 } from "lucide-react";
-import { Link, useLocation } from "wouter";
+import { Link, useSearch } from "wouter";
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/queryClient";
 
@@ -8,8 +8,7 @@ function getQueryValue(search: string, key: string) {
 }
 
 export default function CancelCustomPage() {
-  const [location] = useLocation();
-  const search = location.split("?")[1] || "";
+  const search = useSearch();
   const name = getQueryValue(search, "name") || "This subscription";
   const providerUrl = getQueryValue(search, "url");
   const [scan, setScan] = useState<{ candidates?: Array<{ url: string; label: string; score: number; pageTitle?: string }>; scannedPages?: string[]; guideSteps?: Array<{ title: string; description: string }>; note?: string } | null>(null);

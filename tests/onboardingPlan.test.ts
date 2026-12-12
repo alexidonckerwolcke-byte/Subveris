@@ -7,36 +7,45 @@ const freePlanLimits = {
   maxCostPerUseSubscriptions: 2,
 };
 
+const text = (steps: ReturnType<typeof createTutorialSteps>) =>
+  steps.map((step) => renderToStaticMarkup(step.content)).join(" ");
+
 describe("plan-aware onboarding tutorial", () => {
-  it("keeps Free users on routes available to their plan", () => {
+  it("walks every plan through pay, use and change, ending on adding a subscription", () => {
+    for (const tier of ["free", "premium", "family"] as const) {
+      const steps = createTutorialSteps(tier, freePlanLimits);
+      const titles = steps.map((step) => step.title);
+      expect(titles.slice(0, 4)).toEqual(["Welcome to Subveris", "Know what you pay", "Know what you use", "Know what to change"]);
+      expect(steps.map((step) => step.route)).toEqual(expect.arrayContaining(["/", "/subscriptions", "/usage", "/savings-engine"]));
+      expect(steps.at(-1)?.action).toBe("Add my first subscription");
+    }
+  });
+
+  it("keeps Free users on pages their plan includes and explains manual logging", () => {
     const steps = createTutorialSteps("free", freePlanLimits);
     const routes = steps.map((step) => step.route);
 
-    expect(routes).toContain("/subscriptions");
-    expect(routes).toContain("/usage");
-    expect(routes).not.toContain("/detected-subscriptions");
-    expect(routes).not.toContain("/savings-engine");
+    expect(routes).not.toContain("/scores");
     expect(routes).not.toContain("/family-sharing");
-    expect(steps.at(-1)?.action).toBe("Add my first subscription");
-    expect(renderToStaticMarkup(steps[1].content)).toContain("Free plan: add up to 3 subscriptions");
-    expect(renderToStaticMarkup(steps[2].content)).toContain("log uses yourself");
+    expect(text(steps)).toContain("Free plan: up to 3 subscriptions");
+    expect(text(steps)).toContain("log uses yourself");
+    expect(text(steps)).toContain("top 3 savings");
   });
 
-  it("includes Premium features without Family Sharing", () => {
+  it("shows Premium the extension and the deeper features, without Family Sharing", () => {
     const steps = createTutorialSteps("premium", freePlanLimits);
     const routes = steps.map((step) => step.route);
 
-    expect(routes).toContain("/detected-subscriptions");
-    expect(routes).toContain("/savings-engine");
+    expect(routes).toContain("/scores");
     expect(routes).not.toContain("/family-sharing");
-    expect(renderToStaticMarkup(steps[1].content)).toContain("unlimited subscriptions");
+    expect(text(steps)).toContain("unlimited subscriptions");
+    expect(text(steps)).toContain("browser extension");
+    expect(text(steps)).toMatch(/Value Scores.*Price Watch.*Assistant/s);
   });
 
-  it("includes Family features for Family users", () => {
-    const routes = createTutorialSteps("family", freePlanLimits).map((step) => step.route);
-
-    expect(routes).toContain("/detected-subscriptions");
-    expect(routes).toContain("/savings-engine");
-    expect(routes).toContain("/family-sharing");
+  it("includes the household step for Family users", () => {
+    const steps = createTutorialSteps("family", freePlanLimits);
+    expect(steps.map((step) => step.route)).toContain("/family-sharing");
+    expect(text(steps)).toContain("Family Insights");
   });
 });

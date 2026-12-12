@@ -483,10 +483,7 @@ export default function Settings() {
               </div>
               <Button
                 variant="outline"
-                onClick={() => {
-                  localStorage.setItem('showTutorial', 'true');
-                  window.location.reload();
-                }}
+                onClick={() => window.dispatchEvent(new Event('subveris:open-tutorial'))}
               >
                 Retake Tutorial
               </Button>

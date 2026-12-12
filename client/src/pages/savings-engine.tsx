@@ -8,7 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useCurrency, type Currency } from "@/lib/currency-context";
 import { useSubscription } from "@/lib/subscription-context";
 import { formatDateLabel, useIntelligence, useRecommendationAction, type SavingsOpportunity } from "@/lib/intelligence";
-import { EmptyState, FeatureHeader, FeatureLink, LoadError, PageSkeleton } from "@/components/intelligence/feature-ui";
+import { AddSubscriptionAction, EmptyState, FeatureHeader, FeatureLink, LoadError, PageSkeleton } from "@/components/intelligence/feature-ui";
 import { OpportunityCard } from "@/components/intelligence/opportunity-card";
 import { GeminiAdvice } from "@/components/intelligence/gemini-advice";
 
@@ -97,11 +97,20 @@ export default function SavingsEnginePage() {
 
           <TabsContent value="todo" className="mt-4 space-y-3">
             {visible.length === 0 ? (
-              <EmptyState
-                id="savings"
-                title="Nothing to change right now"
-                body="Subveris checks your usage and prices every day. New savings show up here, and Smart Alerts tell you when they do."
-              />
+              overview.subscriptions.length === 0 ? (
+                <EmptyState
+                  id="savings"
+                  title="Add your subscriptions first"
+                  body="Savings come from your own subscriptions: overlaps and cheaper plans show up right away, unused services after 14 days of usage."
+                  action={<AddSubscriptionAction />}
+                />
+              ) : (
+                <EmptyState
+                  id="savings"
+                  title="Nothing to change right now"
+                  body="Subveris checks your usage and prices every day. New savings show up here, and Smart Alerts tell you when they do."
+                />
+              )
             ) : (
               visible.map((opportunity) => <OpportunityCard key={opportunity.key} opportunity={opportunity} />)
             )}

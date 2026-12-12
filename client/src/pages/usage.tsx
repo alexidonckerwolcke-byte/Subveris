@@ -26,6 +26,7 @@ import {
   SchemaNotice,
   TrackingBanner,
   TrendBadge,
+  AddSubscriptionAction,
 } from "@/components/intelligence/feature-ui";
 import { UsageHistoryChart } from "@/components/intelligence/usage-history-chart";
 
@@ -133,7 +134,7 @@ export default function UsagePage() {
             </Tabs>
 
             {overview.subscriptions.length === 0 ? (
-              <EmptyState id="usage" title="No subscriptions yet" body="Add your subscriptions to see how much you use each one." />
+              <EmptyState id="usage" title="No subscriptions yet" body="Add your subscriptions first. Then the browser extension or “Log a use” shows how often you really use each one." action={<AddSubscriptionAction />} />
             ) : rows.length === 0 ? (
               <p className="rounded-2xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Nothing in this view.</p>
             ) : (

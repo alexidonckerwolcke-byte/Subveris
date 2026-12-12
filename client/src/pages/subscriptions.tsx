@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from "react";
-import { Link, useLocation } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { useAuth } from "@/lib/auth-context";
 import { useSubscription } from "@/lib/subscription-context";
 import { useFamilyDataMode } from "@/hooks/use-family-data";
@@ -105,23 +105,25 @@ export default function Subscriptions() {
     },
   });
 
+  // wouter's location has no query string; read it with useSearch.
+  const search = useSearch();
   const tabFromUrl = useMemo(() => {
-    const params = new URLSearchParams(location.split("?")[1] || "");
+    const params = new URLSearchParams(search);
     return params.get("tab") || "all";
-  }, [location]);
+  }, [search]);
 
   useEffect(() => {
     setCurrentTab(tabFromUrl);
   }, [tabFromUrl]);
 
   useEffect(() => {
-    const params = new URLSearchParams(location.split("?")[1] || "");
+    const params = new URLSearchParams(search);
     if (params.get("onboarding") !== "add") return;
 
     setFirstRunAdd(true);
     setDialogOpen(true);
-    setLocation("/subscriptions");
-  }, [location, setLocation]);
+    setLocation("/subscriptions", { replace: true });
+  }, [search, setLocation]);
 
   // Ensure form is cleared when dialog closes to prevent accidental resubmissions
   useEffect(() => {
@@ -838,9 +840,27 @@ export default function Subscriptions() {
                 )}
               </>
             ) : (
-              <div className="col-span-full text-center py-12 text-muted-foreground">
-                <p>No subscriptions found.</p>
-              </div>
+              (subscriptions?.length ?? 0) === 0 && !searchQuery && categoryFilter === "all" ? (
+                <div className="col-span-full flex flex-col items-center gap-3 rounded-2xl border border-dashed px-6 py-12 text-center" data-testid="subscriptions-empty">
+                  <p className="font-semibold text-foreground">Start with what you pay</p>
+                  <p className="max-w-md text-sm text-muted-foreground">
+                    Add each subscription with its price and next billing date. Usage, savings and renewal reminders all build on this list.
+                  </p>
+                  <Button
+                    onClick={() => {
+                      setFirstRunAdd(true);
+                      setDialogOpen(true);
+                    }}
+                  >
+                    <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                    Add your first subscription
+                  </Button>
+                </div>
+              ) : (
+                <div className="col-span-full text-center py-12 text-muted-foreground">
+                  <p>No subscriptions match this view.</p>
+                </div>
+              )
             )}
           </TabsContent>
           <TabsContent value="active" className="mt-6">

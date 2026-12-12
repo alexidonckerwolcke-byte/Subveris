@@ -15,6 +15,7 @@ import { normalizeMonthlySpendingSeries } from "@/lib/utils";
 import { FEATURES, type FeatureId } from "@/lib/features";
 import { findSubscription, formatDateLabel, useIntelligence } from "@/lib/intelligence";
 import { FeatureIcon, FeatureLink, ScoreRing, TrackingBanner, TrendBadge } from "@/components/intelligence/feature-ui";
+import { GettingStarted, useGettingStarted } from "@/components/intelligence/getting-started";
 import { OpportunityCard } from "@/components/intelligence/opportunity-card";
 import { UsageHistoryChart } from "@/components/intelligence/usage-history-chart";
 import type { Subscription, MonthlySpending, SpendingByCategory } from "@shared/schema";
@@ -213,6 +214,7 @@ export default function Dashboard() {
     : 0;
   const intelligence = useIntelligence();
   const overview = intelligence.data;
+  const checklist = useGettingStarted(overview);
   // Personal view: the intelligence engine is the single source of truth, so
   // spend, usage and savings on this page always add up. Family view keeps the
   // family-aware spend (your share of shared subscriptions).
@@ -307,7 +309,18 @@ export default function Dashboard() {
           </div>
         </header>
 
-        {overview ? <TrackingBanner overview={overview} compact /> : null}
+        {checklist.visible ? (
+          <GettingStarted
+            checklist={checklist}
+            extra={
+              <Button type="button" size="sm" variant="ghost" className="hidden sm:inline-flex" onClick={() => window.dispatchEvent(new Event("subveris:open-tutorial"))}>
+                Take the tour
+              </Button>
+            }
+          />
+        ) : overview ? (
+          <TrackingBanner overview={overview} compact />
+        ) : null}
 
         <section aria-label="Key numbers" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {kpis.map((kpi) => {
@@ -359,7 +372,9 @@ export default function Dashboard() {
                   topOpportunities.map((opportunity) => <OpportunityCard key={opportunity.key} opportunity={opportunity} compact />)
                 ) : (
                   <p className="rounded-2xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
-                    No savings to act on right now. Subveris keeps checking usage and prices and will tell you when something changes.
+                    {overview && overview.subscriptions.length === 0
+                      ? "Add your subscriptions first. Subveris then shows here what to cancel, downgrade or switch, with the amount and the reason."
+                      : "No savings to act on right now. Subveris keeps checking usage and prices and will tell you when something changes."}
                   </p>
                 )}
                 <FeatureLink id="savings" label="All savings" className="sm:hidden" />

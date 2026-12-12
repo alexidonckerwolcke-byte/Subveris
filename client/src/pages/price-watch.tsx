@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCurrency, type Currency } from "@/lib/currency-context";
 import { cn } from "@/lib/utils";
 import { formatDateLabel, useIntelligence, type SubscriptionIntelligence } from "@/lib/intelligence";
-import { EmptyState, FeatureHeader, FeatureLink, FeaturePlanGate, LoadError, PageSkeleton } from "@/components/intelligence/feature-ui";
+import { AddSubscriptionAction, EmptyState, FeatureHeader, FeatureLink, FeaturePlanGate, LoadError, PageSkeleton } from "@/components/intelligence/feature-ui";
 
 export default function PriceWatchPage() {
   return (
@@ -34,7 +34,7 @@ function PriceWatchContent() {
   if (intelligence.isLoading) return <PageSkeleton />;
   if (intelligence.isError || !overview) return <LoadError onRetry={() => intelligence.refetch()} />;
   if (overview.subscriptions.length === 0) {
-    return <EmptyState id="prices" title="No subscriptions yet" body="Add subscriptions and Subveris watches their prices for you." />;
+    return <EmptyState id="prices" title="No subscriptions yet" body="Add your subscriptions and Subveris watches their prices, compares them with reference prices and looks for cheaper plans." action={<AddSubscriptionAction />} />;
   }
 
   const items = overview.subscriptions;

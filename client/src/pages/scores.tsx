@@ -15,6 +15,7 @@ import {
   LoadError,
   PageSkeleton,
   ScoreRing,
+  AddSubscriptionAction,
 } from "@/components/intelligence/feature-ui";
 
 /** Has real usage, but recorded for too few days to score yet. */
@@ -67,7 +68,7 @@ function ScoresContent() {
   const counts = Object.fromEntries(GRADE_BANDS.map((band) => [band.grade, scored.filter((item) => item.score.grade === band.grade).length]));
 
   if (overview.subscriptions.length === 0) {
-    return <EmptyState id="scores" title="No subscriptions yet" body="Add subscriptions and Subveris scores how much value each one gives you." />;
+    return <EmptyState id="scores" title="No subscriptions yet" body="Add your subscriptions. After 14 days of usage, each one gets a 0–100 score for the value it gives you." action={<AddSubscriptionAction />} />;
   }
 
   return (

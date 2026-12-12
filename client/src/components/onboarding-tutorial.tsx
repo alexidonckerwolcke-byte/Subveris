@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -16,7 +15,6 @@ import {
   BarChart3,
   Shield,
   CheckCircle2,
-  X,
   ChevronRight,
   ChevronLeft,
   Clock3,
@@ -26,8 +24,6 @@ import {
   TrendingDown,
   Globe,
   BookOpen,
-  Settings2,
-  SlidersHorizontal,
   Lightbulb,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
@@ -63,223 +59,157 @@ export function createTutorialSteps(
   tier: SubscriptionTier,
   limits: { maxSubscriptions: number; maxCostPerUseSubscriptions: number },
 ): TutorialStep[] {
-const tutorialSteps: TutorialStep[] = [
-  {
-    title: "Dashboard",
-    description: "Your starting point for spending and upcoming renewals",
-    route: "/",
-    action: "Open the Dashboard",
-    icon: BarChart3,
-    content: (
-      <div className="space-y-4">
-        <p>Keep a clear record of recurring services, compare their cost with the usage you record, and review renewals before they arrive. You do not need to connect a bank account.</p>
-        <p>The Dashboard summarizes the information you add. It becomes more useful as you enter subscriptions and keep their details current.</p>
-        <div className="space-y-3">
-          <TutorialFeature icon={BarChart3}>Review spending totals and trends based on your records</TutorialFeature>
-          <TutorialFeature icon={Clock3}>Check the upcoming renewals shown for your subscriptions</TutorialFeature>
-          <TutorialFeature icon={Lightbulb}>Use quick actions to reach subscription management and recommendations</TutorialFeature>
+  const paid = tier !== "free";
+  const planName = tier === "family" ? "Family" : "Premium";
+
+  const steps: TutorialStep[] = [
+    {
+      title: "Welcome to Subveris",
+      description: "Three questions, one place to answer them",
+      route: "/",
+      action: "Open the Dashboard",
+      icon: BarChart3,
+      content: (
+        <div className="space-y-4">
+          <p>Subveris answers three questions about your subscriptions. The menu on the left follows the same order.</p>
+          <div className="space-y-3">
+            <TutorialFeature icon={CreditCard}><b>Know what you pay</b> — Subscriptions, Calendar{paid ? ", Detected" : ""}</TutorialFeature>
+            <TutorialFeature icon={Lightbulb}><b>Know what you use</b> — Usage</TutorialFeature>
+            <TutorialFeature icon={PiggyBank}><b>Know what to change</b> — Savings Engine{paid ? ", Value Scores, Price Watch, Assistant" : ""}</TutorialFeature>
+          </div>
+          <p>The Dashboard shows all three on one screen, plus a <b>Get started</b> list that ticks itself off as you go. You never connect a bank account, and Subveris never cancels anything for you.</p>
         </div>
-      </div>
-    ),
-    features: ["Spend summary", "Renewals", "Quick actions"],
-  },
-  {
-    title: "Add your first subscription",
-    description: "A few accurate details are enough to get started",
-    route: "/subscriptions",
-    action: "Open Subscriptions",
-    icon: CreditCard,
-    content: (
-      <div className="space-y-4">
-        <p>On the Subscriptions page, choose <b>Add Subscription</b>. Use a recent provider receipt or account page to check the billing details.</p>
-        <div className="space-y-3">
-          <TutorialFeature icon={CirclePlus}>Service Name: enter a recognizable provider or plan name</TutorialFeature>
-          <TutorialFeature icon={SlidersHorizontal}>Category, Amount, and Billing Frequency: match the real service and price per billing period</TutorialFeature>
-          <TutorialFeature icon={Clock3}>Next Billing Date: enter the next expected charge date, not the signup date</TutorialFeature>
-          <TutorialFeature icon={Globe}>Website Domain and Provider Website URL are optional; never enter a password</TutorialFeature>
-          <TutorialFeature icon={TrendingDown}>After saving, Log Usage to see an estimated cost per use</TutorialFeature>
-          <TutorialFeature icon={CircleMinus}>Use Active, Unused, and To Cancel as tracking labels; cancel with the provider</TutorialFeature>
-          <TutorialFeature icon={CreditCard}>
-            {tier === "free"
-              ? `Free plan: add up to ${limits.maxSubscriptions} subscriptions`
-              : "Your plan includes unlimited subscriptions"}
-          </TutorialFeature>
+      ),
+      features: ["What you pay", "What you use", "What to change"],
+    },
+    {
+      title: "Know what you pay",
+      description: "Your subscriptions and their renewal dates",
+      route: "/subscriptions",
+      action: "Open Subscriptions",
+      icon: CreditCard,
+      content: (
+        <div className="space-y-4">
+          <p><b>Subscriptions</b> is your list: name, price, how often you pay and the next billing date. Check a receipt or the provider account; never enter a password.</p>
+          <div className="space-y-3">
+            <TutorialFeature icon={Clock3}><b>Calendar</b> shows every renewal, so no charge surprises you</TutorialFeature>
+            {paid && <TutorialFeature icon={Globe}><b>Detected</b> lists services the browser extension found; you confirm each one before it is added</TutorialFeature>}
+            <TutorialFeature icon={CircleMinus}>Mark a subscription To Cancel or Deleted after you cancel it with the provider</TutorialFeature>
+            <TutorialFeature icon={CreditCard}>
+              {tier === "free"
+                ? `Free plan: up to ${limits.maxSubscriptions} subscriptions`
+                : "Your plan includes unlimited subscriptions"}
+            </TutorialFeature>
+          </div>
         </div>
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          When you are ready to enter the details, select <b>Add my first subscription</b> below. The form will open for you.
-        </p>
-      </div>
-    ),
-    features: ["Name", "Price and frequency", "Next billing date"],
-  },
-  {
-    title: "Usage",
-    description: "See which subscriptions you actually use",
-    route: "/usage",
-    action: "Open Usage",
-    icon: Lightbulb,
-    content: (
-      <div className="space-y-4">
-        <p>Usage shows, per subscription, on how many days you really used it and what each day of use costs you.</p>
-        <div className="space-y-3">
-          <TutorialFeature icon={BarChart3}>Active days, time used and cost per active day</TutorialFeature>
-          <TutorialFeature icon={TrendingUp}>Spot subscriptions you use less than before</TutorialFeature>
+      ),
+      features: paid ? ["Subscriptions", "Calendar", "Detected"] : ["Subscriptions", "Calendar"],
+    },
+    {
+      title: "Know what you use",
+      description: "Usage: on how many days you really use each one",
+      route: "/usage",
+      action: "Open Usage",
+      icon: Lightbulb,
+      content: (
+        <div className="space-y-4">
+          <p><b>Usage</b> shows per subscription the active days, time used and what each day of real use costs you.</p>
+          <p className="rounded-lg border border-border bg-muted/40 p-3 text-sm leading-relaxed">
+            {paid
+              ? "Install the browser extension (menu: Browser extension). It measures real, active use on the websites of your subscriptions only. For apps on your phone or TV, press “Log a use”."
+              : "On the Free plan you log uses yourself with “Log a use”: one tap per day you use a service. Premium measures it automatically with the browser extension."}
+          </p>
+          <TutorialFeature icon={Clock3}>Subveris waits for 14 days of usage before it calls anything unused, so suggestions are fair</TutorialFeature>
         </div>
-        <p className="rounded-lg border border-border bg-muted/40 p-3 text-sm leading-relaxed">
-          {tier === "free"
-            ? "On the Free plan you log uses yourself with “Log a use”. Premium and Family measure usage automatically with the browser extension."
-            : "Your plan measures usage automatically with the browser extension. For apps on your phone or TV, use “Log a use”."}
-        </p>
-      </div>
-    ),
-    features: tier === "free"
-      ? ["Log uses yourself", "Cost per active day", "Premium tracks automatically"]
-      : ["Automatic tracking", "Cost per active day", "Usage trends"],
-  },
-  {
-    title: "Savings",
-    description: "Track recorded savings and set a monthly goal",
-    route: "/savings",
-    action: "Open Savings",
-    icon: PiggyBank,
-    content: (
-      <div className="space-y-4">
-        <p>Use Savings to review savings recorded in Subveris, spending summaries, and your monthly savings goal.</p>
-        <div className="space-y-3">
-          <TutorialFeature icon={PiggyBank}>Set a goal that fits your own plans</TutorialFeature>
-          <TutorialFeature icon={BarChart3}>Use the charts to understand recorded spending over time</TutorialFeature>
-          {tier !== "free" && <TutorialFeature icon={TrendingUp}>Your {tier === "family" ? "Family" : "Premium"} plan also includes savings projections</TutorialFeature>}
+      ),
+      features: paid ? ["Browser extension", "Log a use", "Cost per active day"] : ["Log a use", "Cost per active day", "14-day rule"],
+    },
+    {
+      title: "Know what to change",
+      description: "Savings Engine: what to cancel, downgrade or switch",
+      route: "/savings-engine",
+      action: "Open Savings Engine",
+      icon: PiggyBank,
+      content: (
+        <div className="space-y-4">
+          <p>The <b>Savings Engine</b> lists concrete changes, each with the amount and the reason: unused services, overlapping ones, cheaper plans and yearly billing.</p>
+          <div className="space-y-3">
+            <TutorialFeature icon={CheckCircle2}>Cancel or switch with the provider, then press <b>I did this</b>; Subveris tracks what you saved</TutorialFeature>
+            <TutorialFeature icon={Shield}>Each subscription counts once in the total, at its biggest saving</TutorialFeature>
+            <TutorialFeature icon={TrendingUp}><b>Savings goals</b> sets a monthly target and follows your progress</TutorialFeature>
+            {paid
+              ? <TutorialFeature icon={Lightbulb}>Press <b>Get AI advice</b> for a written review by Gemini</TutorialFeature>
+              : <TutorialFeature icon={Lightbulb}>Free shows your top 3 savings; Premium shows every saving plus AI advice</TutorialFeature>}
+          </div>
         </div>
-        {tier === "free" && <p className="text-sm text-muted-foreground">Savings projections are included with Premium and Family. Any projection depends on your recorded details and is not guaranteed.</p>}
-      </div>
-    ),
-    features: tier === "free"
-      ? ["Savings history", "Spending summaries", "Monthly goal"]
-      : ["Savings history", "Monthly goal", "Savings projections"],
-  },
-  {
-    title: "Calendar",
-    description: "Keep upcoming renewal dates in view",
-    route: "/calendar",
-    action: "Open Calendar",
-    icon: Clock3,
-    content: (
-      <div className="space-y-4">
-        <p>The Calendar shows renewal dates from the subscription details you have entered. Use it to plan when to review a service.</p>
-        <div className="space-y-3">
-          <TutorialFeature icon={Clock3}>Review upcoming renewals and the subscriptions scheduled around them</TutorialFeature>
-          <TutorialFeature icon={SlidersHorizontal}>If a date is wrong, update the subscription record or use the calendar date control</TutorialFeature>
-          <TutorialFeature icon={Shield}>A calendar change in Subveris does not change your provider's billing schedule</TutorialFeature>
+      ),
+      features: tier === "free" ? ["Top 3 savings", "I did this", "Savings goals"] : ["Every saving", "AI advice", "Savings goals"],
+    },
+  ];
+
+  if (paid) {
+    steps.push({
+      title: "Dig deeper",
+      description: `Included in your ${planName} plan`,
+      route: "/scores",
+      action: "Open Value Scores",
+      icon: TrendingDown,
+      content: (
+        <div className="space-y-4">
+          <div className="space-y-3">
+            <TutorialFeature icon={BarChart3}><b>Value Scores</b> — is each subscription worth its price? A 0–100 score with every factor shown</TutorialFeature>
+            <TutorialFeature icon={TrendingUp}><b>Price Watch</b> — am I paying too much? Price increases, your price history and cheaper plans</TutorialFeature>
+            <TutorialFeature icon={BookOpen}><b>Assistant</b> — ask in your own words, like “What can I cancel?”, and get answers with the numbers</TutorialFeature>
+          </div>
         </div>
-      </div>
-    ),
-    features: ["Upcoming dates", "Plan a review", "Provider billing stays separate"],
-  },
-  {
-    title: "Settings",
-    description: "Manage account preferences and security",
-    route: "/settings",
-    action: "Open Settings",
-    icon: Settings2,
-    content: (
-      <div className="space-y-4">
-        <p>Settings is where you can adjust your Subveris account after getting started.</p>
-        <div className="space-y-3">
-          <TutorialFeature icon={Globe}>Change currency, time zone, and theme</TutorialFeature>
-          <TutorialFeature icon={Shield}>Review account security and notification options</TutorialFeature>
-          <TutorialFeature icon={SlidersHorizontal}>Manage connected services and export your data</TutorialFeature>
-          <TutorialFeature icon={BookOpen}>Retake this tutorial later from Settings</TutorialFeature>
+      ),
+      features: ["Value Scores", "Price Watch", "Assistant"],
+    });
+  }
+
+  if (tier === "family") {
+    steps.push({
+      title: "Your household",
+      description: "Family Sharing and Family Insights",
+      route: "/family-sharing",
+      action: "Open Family Sharing",
+      icon: Shield,
+      content: (
+        <div className="space-y-4">
+          <div className="space-y-3">
+            <TutorialFeature icon={CirclePlus}><b>Family Sharing</b> — invite household members and choose which subscriptions you share</TutorialFeature>
+            <TutorialFeature icon={BarChart3}><b>Family Insights</b> — spend per member, duplicate subscriptions and family-plan savings</TutorialFeature>
+            <TutorialFeature icon={Shield}>Each member decides what the family can see</TutorialFeature>
+          </div>
         </div>
-      </div>
-    ),
-    features: ["Preferences", "Security", "Connected services"],
-  },
-  {
+      ),
+      features: ["Invite members", "Shared subscriptions", "Family Insights"],
+    });
+  }
+
+  steps.push({
     title: "Ready to add your first subscription?",
-    description: "Open the form and enter the details you checked",
+    description: "Start with what you pay",
     route: "/subscriptions",
     action: "Add my first subscription",
     icon: CirclePlus,
     content: (
       <div className="space-y-4">
-        <p>Before opening the form, have these details ready:</p>
+        <p>Have these ready, from a receipt or the provider account:</p>
         <div className="space-y-3">
-          <TutorialFeature icon={CreditCard}>Service name, category, and price per billing period</TutorialFeature>
-          <TutorialFeature icon={Clock3}>Billing frequency and the next expected charge date</TutorialFeature>
-          <TutorialFeature icon={Globe}>Optional provider domain or public website URL; no account password</TutorialFeature>
+          <TutorialFeature icon={CreditCard}>Service name, category and price per billing period</TutorialFeature>
+          <TutorialFeature icon={Clock3}>How often you pay and the next charge date</TutorialFeature>
+          <TutorialFeature icon={Globe}>Optional: the provider's website, so usage can be matched</TutorialFeature>
         </div>
         <p className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm leading-relaxed">
-          After saving, check the subscription card. You can edit any detail later, log usage, and review the service again before its next renewal.
+          Next: {paid ? "install the browser extension" : "log a use when you use a service"}. The Get started list on the Dashboard shows what is left. Change currency and time zone in Settings, where you can also replay this tour.
         </p>
       </div>
     ),
-    features: ["You stay in control", "No bank connection required", "Edit anytime"],
-  },
-];
-
-if (tier !== "free") {
-  tutorialSteps.splice(2, 0, {
-    title: "Detected subscriptions",
-    description: "Review optional extension discoveries",
-    route: "/detected-subscriptions",
-    action: "View Detected",
-    icon: Globe,
-    content: (
-      <div className="space-y-4">
-        <p>Your {tier === "family" ? "Family" : "Premium"} plan includes optional extension tracking. After installing and enabling the extension, review recognized services here before adding them.</p>
-        <div className="space-y-3">
-          <TutorialFeature icon={Shield}>Check each detected service and its details before approving it</TutorialFeature>
-          <TutorialFeature icon={CirclePlus}>Add a missing price when prompted, then confirm the record</TutorialFeature>
-          <TutorialFeature icon={CreditCard}>You can always add or correct a service manually</TutorialFeature>
-        </div>
-      </div>
-    ),
-    features: ["Optional extension", "Review before adding", "Manual alternative"],
+    features: ["You stay in control", "No bank connection", "Edit anytime"],
   });
 
-  tutorialSteps.splice(4, 0, {
-    title: "Savings Engine",
-    description: "Concrete savings, with the reason behind each one",
-    route: "/savings-engine",
-    action: "Open Savings Engine",
-    icon: Lightbulb,
-    content: (
-      <div className="space-y-4">
-        <p>The Savings Engine lists what you could change, how much each change saves and why, based on your prices and usage. Ask for AI advice there for a written review by Gemini.</p>
-        <div className="space-y-3">
-          <TutorialFeature icon={PiggyBank}>Each subscription counts once in the savings total</TutorialFeature>
-          <TutorialFeature icon={Shield}>Check the service and your provider account before acting on a suggestion</TutorialFeature>
-          <TutorialFeature icon={CheckCircle2}>Subveris does not cancel subscriptions or change provider billing</TutorialFeature>
-        </div>
-      </div>
-    ),
-    features: ["Calculated savings", "AI advice", "You decide"],
-  });
-}
-
-if (tier === "family") {
-  const settingsIndex = tutorialSteps.findIndex((step) => step.route === "/settings");
-  tutorialSteps.splice(settingsIndex, 0, {
-    title: "Family Sharing",
-    description: "Coordinate subscriptions with your household",
-    route: "/family-sharing",
-    action: "Open Family Sharing",
-    icon: Shield,
-    content: (
-      <div className="space-y-4">
-        <p>Your Family plan includes family tools. Follow the prompts on this page to manage your group, invitations, and shared subscriptions.</p>
-        <div className="space-y-3">
-          <TutorialFeature icon={CreditCard}>Choose which subscriptions to share</TutorialFeature>
-          <TutorialFeature icon={CirclePlus}>Invite household members to your group</TutorialFeature>
-          <TutorialFeature icon={Shield}>Review who can see shared subscription information</TutorialFeature>
-        </div>
-      </div>
-    ),
-    features: ["Family group", "Shared subscriptions", "Member access"],
-  });
-}
-
-return tutorialSteps;
+  return steps;
 }
 
 export function OnboardingTutorial() {
@@ -309,6 +239,16 @@ export function OnboardingTutorial() {
       localStorage.removeItem('showTutorial');
     }
   }, [planLoading]);
+
+  // "Take the tour" buttons elsewhere in the app reopen the tutorial from the start.
+  useEffect(() => {
+    const open = () => {
+      setCurrentStep(0);
+      setIsOpen(true);
+    };
+    window.addEventListener("subveris:open-tutorial", open);
+    return () => window.removeEventListener("subveris:open-tutorial", open);
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -353,11 +293,11 @@ export function OnboardingTutorial() {
   const Icon = step.icon;
 
   return (
-    <Dialog open={isOpen} onOpenChange={setIsOpen}>
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) handleSkip(); }}>
       <DialogContent className="w-full max-w-[min(calc(100vw-2rem),40rem)] max-h-[calc(100dvh-1rem)] overflow-y-auto" aria-describedby="onboarding-tutorial-desc">
         <DialogHeader>
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 pr-6">
               <div className="h-10 w-10 bg-primary/10 rounded-full flex items-center justify-center">
                 <Icon className="h-5 w-5 text-primary" />
               </div>
@@ -366,14 +306,6 @@ export function OnboardingTutorial() {
                 <DialogDescription id="onboarding-tutorial-desc">{step.description}</DialogDescription>
               </div>
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={handleSkip}
-              className="h-8 w-8"
-            >
-              <X className="h-4 w-4" />
-            </Button>
           </div>
         </DialogHeader>
 

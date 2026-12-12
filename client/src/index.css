@@ -213,7 +213,7 @@
   *,
   *::before,
   *::after {
-    border-color: hsl(var(--border) / <alpha-value>);
+    border-color: hsl(var(--border));
   }
 }
 

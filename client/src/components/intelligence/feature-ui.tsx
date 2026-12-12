@@ -153,7 +153,7 @@ export function TrackingBanner({ overview, compact = false }: { overview: Pick<I
   const paid = plan === "premium" || plan === "family";
   const title = tracking.status === "stale" ? "Usage tracking paused" : "Usage is not being measured yet";
   const body = !paid
-    ? "Automatic usage tracking with the browser extension is part of Premium. You can still log uses yourself on the Subscriptions page."
+    ? "Automatic usage tracking with the browser extension is part of Premium. You can still log uses yourself with “Log a use” on the Usage page."
     : tracking.message;
   return (
     <div className={cn("flex flex-col gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100 sm:flex-row sm:items-center sm:justify-between", compact && "p-3")}>
@@ -216,6 +216,15 @@ export function EmptyState({ id, title, body, action }: { id: FeatureId; title: 
       <p className="max-w-md text-sm text-muted-foreground">{body}</p>
       {action}
     </div>
+  );
+}
+
+/** The next step on an empty page: open the add-subscription form. */
+export function AddSubscriptionAction({ label = "Add a subscription" }: { label?: string }) {
+  return (
+    <Button asChild>
+      <Link href="/subscriptions?onboarding=add">{label}</Link>
+    </Button>
   );
 }
 

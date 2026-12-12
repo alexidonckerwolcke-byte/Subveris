@@ -1,16 +1,16 @@
 import { useEffect, useState } from "react";
-import { useLocation } from "wouter";
+import { useSearch } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { FamilyPlanGate } from "@/components/family-plan-gate";
 import { FamilyInvitations, FamilySharing } from "@/components/family-sharing";
 
 export default function FamilySharingPage() {
-  const [location] = useLocation();
+  const search = useSearch();
   const { toast } = useToast();
   const [showDowngradeMsg, setShowDowngradeMsg] = useState(false);
 
   useEffect(() => {
-    const searchParams = new URLSearchParams(location.split("?")[1] ?? "");
+    const searchParams = new URLSearchParams(search);
     const downgrade = searchParams.get("downgrade");
 
     if (downgrade === "1" || sessionStorage.getItem("downgradeRedirect") === "1") {
@@ -22,13 +22,13 @@ export default function FamilySharingPage() {
         variant: "destructive",
       });
     }
-  }, [location, toast]);
+  }, [search, toast]);
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <div className="flex items-center justify-between space-y-2">
         <div>
-          <h2 className="text-3xl font-bold tracking-tight">Family Sharing</h2>
+          <h1 className="text-3xl font-bold tracking-tight">Family Sharing</h1>
           <p className="text-muted-foreground">Share subscriptions with family members and optimize shared spending</p>
         </div>
       </div>
