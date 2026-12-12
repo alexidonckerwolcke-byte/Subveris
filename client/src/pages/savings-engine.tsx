@@ -7,7 +7,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { useCurrency, type Currency } from "@/lib/currency-context";
 import { useSubscription } from "@/lib/subscription-context";
+import { cn } from "@/lib/utils";
 import { formatDateLabel, useIntelligence, useRecommendationAction, type SavingsOpportunity } from "@/lib/intelligence";
+import { explainSubscriptionsWithoutSuggestion } from "@/lib/no-suggestion";
 import { AddSubscriptionAction, EmptyState, FeatureHeader, FeatureLink, LoadError, PageSkeleton } from "@/components/intelligence/feature-ui";
 import { OpportunityCard } from "@/components/intelligence/opportunity-card";
 import { GeminiAdvice } from "@/components/intelligence/gemini-advice";
@@ -51,6 +53,7 @@ export default function SavingsEnginePage() {
   const inProgress = savings.results.filter((result) => result.status === "in-progress");
   const achieved = savings.results.filter((result) => result.status === "achieved");
   const parked = [...savings.snoozed, ...savings.dismissed];
+  const withoutSuggestion = explainSubscriptionsWithoutSuggestion(overview, (amount, currency) => formatAmount(amount, currency as Currency));
 
   return (
     <div className="flex-1 overflow-auto">
@@ -130,6 +133,36 @@ export default function SavingsEnginePage() {
                   <Button asChild><Link href="/pricing">See Premium</Link></Button>
                 </CardContent>
               </Card>
+            ) : null}
+            {withoutSuggestion.length > 0 ? (
+              <section aria-labelledby="no-suggestion-title" className="rounded-2xl border bg-card p-5" data-testid="no-suggestion">
+                <h2 id="no-suggestion-title" className="font-semibold text-foreground">
+                  No suggestion for {withoutSuggestion.length === 1 ? "this subscription" : `these ${withoutSuggestion.length} subscriptions`}
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  The tabs only hold suggestions. A subscription gets one when there is something to change; here is why these have none.
+                </p>
+                <ul className="mt-4 divide-y">
+                  {withoutSuggestion.map((item) => (
+                    <li key={item.subscriptionId} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+                      <div className="min-w-0">
+                        <p className="font-medium text-foreground">{item.name}</p>
+                        <p className="text-sm text-muted-foreground">{item.reason}</p>
+                      </div>
+                      <span
+                        className={cn(
+                          "shrink-0 self-start whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                          item.kind === "fine"
+                            ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+                            : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200",
+                        )}
+                      >
+                        {item.kind === "fine" ? "Good value" : item.judgeFrom ? `Checked from ${formatDateLabel(item.judgeFrom)}` : "Needs usage"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ) : null}
           </TabsContent>
 
