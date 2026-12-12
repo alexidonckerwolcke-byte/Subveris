@@ -5,6 +5,9 @@ import { isApprovedSubscription } from "./savings.ts";
 import { buildTrackingContext, summarizeUsage } from "./usage.ts";
 import type { DailyUsageRow, IntelSubscription } from "./types.ts";
 
+/** Keeps sub-cent precision so converting back to another currency does not drift by a cent. */
+const roundPrecise = (value: number) => Math.round(value * 1e6) / 1e6;
+
 export interface FamilyMemberInput {
   userId: string;
   label: string;
@@ -146,7 +149,10 @@ export function buildFamilyIntelligence(input: {
     const owners = new Set(group.map((sub) => sub.userId));
     if (group.length < 2 || owners.size < 2) continue;
     const service = matchCatalogService(group[0].name, group[0].websiteDomain);
-    const combinedMonthlyUSD = round2(group.reduce((sum, sub) => sum + toUSD(subscriptionMonthlyCost(sub), sub.currency), 0));
+    // Savings are worked out on unrounded amounts: rounding to cents in USD first and converting
+    // back to the user's currency later made e.g. a EUR 11.99 saving show as EUR 12.00.
+    const combinedRawUSD = group.reduce((sum, sub) => sum + toUSD(subscriptionMonthlyCost(sub), sub.currency), 0);
+    const combinedMonthlyUSD = round2(combinedRawUSD);
     const currency = group[0].currency;
     const familyPlanDef = service?.plans
       ?.filter((plan) => (plan.kind === "family" || plan.kind === "duo") && plan.seats >= owners.size)
@@ -160,7 +166,7 @@ export function buildFamilyIntelligence(input: {
     const names = [...owners].map(labelOf);
     if (familyPlanDef) {
       const planUSD = toUSD(familyPlanDef.price, currency);
-      monthlySavingsUSD = round2(Math.max(0, combinedMonthlyUSD - planUSD));
+      monthlySavingsUSD = roundPrecise(Math.max(0, combinedRawUSD - planUSD));
       familyPlan = { name: familyPlanDef.plan.name, monthlyPrice: round2(familyPlanDef.price), currency, seats: familyPlanDef.plan.seats };
       recommendation = `${names.join(" and ")} each pay for ${service?.name ?? group[0].name}. One ${service?.name ?? ""} ${familyPlanDef.plan.name} plan (~${formatMoney(familyPlanDef.price, currency)}/mo, up to ${familyPlanDef.plan.seats} people, estimated price) covers everyone.`;
       if (monthlySavingsUSD > 0.5) {
@@ -179,7 +185,7 @@ export function buildFamilyIntelligence(input: {
       // Conservative: keep the most expensive (most complete) plan and drop the others,
       // so nobody loses screens or features they pay for today.
       const mostExpensive = Math.max(...group.map((sub) => toUSD(subscriptionMonthlyCost(sub), sub.currency)));
-      monthlySavingsUSD = round2(combinedMonthlyUSD - mostExpensive);
+      monthlySavingsUSD = roundPrecise(combinedRawUSD - mostExpensive);
       recommendation = `${names.join(" and ")} each pay for ${service?.name ?? group[0].name}. Check whether the provider allows sharing one account or offers a household plan.`;
     }
 
@@ -211,7 +217,7 @@ export function buildFamilyIntelligence(input: {
   });
 
   const monthlyUSD = round2(memberTotals.reduce((sum, member) => sum + member.monthlyUSD, 0));
-  const potentialMonthlyUSD = round2(
+  const potentialMonthlyUSD = roundPrecise(
     duplicates.reduce((sum, duplicate) => sum + duplicate.monthlySavingsUSD, 0) +
     unused.filter((item) => !duplicates.some((duplicate) => duplicate.subscriptionIds.includes(item.subscriptionId))).reduce((sum, item) => sum + item.monthlyUSD, 0),
   );
@@ -224,7 +230,7 @@ export function buildFamilyIntelligence(input: {
     duplicates: duplicates.sort((a, b) => b.monthlySavingsUSD - a.monthlySavingsUSD),
     unused: unused.sort((a, b) => b.monthlyUSD - a.monthlyUSD),
     familyPlanSuggestions,
-    savings: { potentialMonthlyUSD, potentialAnnualUSD: round2(potentialMonthlyUSD * 12) },
+    savings: { potentialMonthlyUSD, potentialAnnualUSD: roundPrecise(potentialMonthlyUSD * 12) },
     hiddenMemberCount: memberTotals.filter((member) => !member.sharesSubscriptions).length,
   };
 }

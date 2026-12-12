@@ -43,89 +43,55 @@ function Reveal({ children, className, ...props }: React.ComponentProps<typeof m
   );
 }
 
-// Example account shown in the hero. Prices are typical EUR list prices, and the numbers are
-// worked out the way the app does it: cost per active day = monthly price / active days.
-type PreviewRow = { name: string; price: number; days: number | null; note: string; flag?: string };
-
-const PREVIEW_ROWS: PreviewRow[] = [
-  { name: "Netflix Standard", price: 13.99, days: 22, note: "€0.64 per active day" },
-  { name: "Spotify Premium", price: 11.99, days: 28, note: "€0.43 per active day" },
-  { name: "Adobe Photography", price: 12.09, days: 3, note: "€4.03 per active day", flag: "Low use" },
-  { name: "Disney+ Standard", price: 9.99, days: 0, note: "Last opened 41 days ago", flag: "Unused" },
-  { name: "iCloud+ 200 GB", price: 2.99, days: null, note: "Runs in the background" },
-];
-
 const euro = (value: number) =>
   new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" }).format(value);
 
-function ProductPreview() {
-  const total = PREVIEW_ROWS.reduce((sum, row) => sum + row.price, 0);
-  const review = PREVIEW_ROWS.filter((row) => row.flag);
-  const reviewTotal = review.reduce((sum, row) => sum + row.price, 0);
+// Screenshots of the real app (client/public/images/app), taken from an example account so
+// no personal data is shown. Width and height are the image's pixel size (2x) for layout.
+const SHOWCASE: Array<{ id: FeatureId; image: string; width: number; height: number; alt: string; points: string[] }> = [
+  {
+    id: "usage",
+    image: "/images/app/usage.webp",
+    width: 1984,
+    height: 940,
+    alt: "Usage page: 6 of 9 subscriptions used in the last 30 days, Disney+ marked as not used in 30 days.",
+    points: ["Active days and time per subscription", "Cost per active day", "Spots usage that is dropping"],
+  },
+  {
+    id: "savings",
+    image: "/images/app/savings-engine.webp",
+    width: 1984,
+    height: 1320,
+    alt: "Savings Engine: €31.77 a month you could save, AI advice card, and a suggestion to drop Claude Pro because ChatGPT Plus does the same job.",
+    points: ["Each saving with its reason and amount", "Mark what you did and track what you saved", "Written advice from Gemini on Premium"],
+  },
+  {
+    id: "scores",
+    image: "/images/app/scores.webp",
+    width: 1984,
+    height: 1032,
+    alt: "Value Scores: average score 62, Disney+ scored 14 (poor value), The New York Times 50, ChatGPT Plus 93.",
+    points: ["A score from 0 to 100 per subscription", "The main reason behind each score", "Compared with typical use for that category"],
+  },
+  {
+    id: "assistant",
+    image: "/images/app/assistant.webp",
+    width: 1728,
+    height: 1088,
+    alt: "Assistant answering “Which subscriptions do I use the least?” with a table of active days, last use and monthly cost.",
+    points: ["Answers from your own data, with a table", "Says which data is missing", "Suggests the next question"],
+  },
+  {
+    id: "family",
+    image: "/images/app/family-insights.webp",
+    width: 1984,
+    height: 1112,
+    alt: "Family Insights: the household pays €80.95 a month; Spotify and Netflix are each paid twice by different members.",
+    points: ["Spend per family member", "Subscriptions the family pays for twice", "Each member controls what they share"],
+  },
+];
 
-  return (
-    <figure className="home-preview">
-      <div className="flex items-end justify-between gap-4 border-b border-[var(--home-line)] px-5 py-4">
-        <div>
-          <p className="text-sm text-[var(--home-muted)]">December</p>
-          <p className="mt-0.5 text-2xl font-semibold tabular-nums tracking-tight">
-            {euro(total)}
-            <span className="text-base font-normal text-[var(--home-muted)]"> / month</span>
-          </p>
-        </div>
-        <p className="pb-1 text-sm text-[var(--home-muted)]">{PREVIEW_ROWS.length} subscriptions</p>
-      </div>
-
-      <ul className="divide-y divide-[var(--home-line)]">
-        {PREVIEW_ROWS.map((row) => (
-          <li key={row.name} className="space-y-1.5 px-5 py-3">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="truncate font-medium">{row.name}</span>
-                {row.flag && (
-                  <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900">
-                    {row.flag}
-                  </span>
-                )}
-              </div>
-              <span className="shrink-0 tabular-nums">{euro(row.price)}</span>
-            </div>
-            <div className="flex items-center justify-between gap-4 text-xs text-[var(--home-muted)]">
-              <div className="flex shrink-0 items-center gap-3">
-                <span className="home-usage-track" aria-hidden="true">
-                  {row.days !== null && (
-                    <span
-                      className={row.days < 5 ? "home-usage-fill home-usage-fill--low" : "home-usage-fill"}
-                      style={{ width: `${(Math.max(row.days, 0.5) / 30) * 100}%` }}
-                    />
-                  )}
-                </span>
-                <span className="whitespace-nowrap tabular-nums">
-                  {row.days === null ? "Not measured" : `${row.days} of 30 days`}
-                </span>
-              </div>
-              <span className="min-w-0 text-right">{row.note}</span>
-            </div>
-          </li>
-        ))}
-      </ul>
-
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-[var(--home-line)] bg-[var(--home-save-soft)] px-5 py-4">
-        <p className="text-sm">
-          <span className="font-medium">{review.length} to review</span>
-          <span className="text-[var(--home-muted)]"> · Disney+ and Adobe</span>
-        </p>
-        <p className="text-sm font-semibold tabular-nums text-[var(--home-save)]">
-          Save up to {euro(reviewTotal)}/mo
-        </p>
-      </div>
-      <figcaption className="sr-only">
-        Example of the Subveris dashboard: five subscriptions costing {euro(total)} a month. Disney+ is
-        unused and Adobe is barely used, together {euro(reviewTotal)} a month.
-      </figcaption>
-    </figure>
-  );
-}
+const PLAN_LABEL = { free: "Free", premium: "Premium", family: "Family" } as const;
 
 const STEPS = [
   {
@@ -142,9 +108,6 @@ const STEPS = [
   },
 ];
 
-const FEATURE_ORDER: FeatureId[] = ["usage", "savings", "scores", "prices", "assistant", "alerts", "family"];
-
-const PLAN_LABEL = { free: "Free", premium: "Premium", family: "Family" } as const;
 
 const PLANS = [
   {
@@ -278,26 +241,43 @@ export default function HomePage() {
       </header>
 
       <main id="main-content">
-        <section className="home-container grid items-center gap-12 pb-20 pt-12 md:pt-20 lg:grid-cols-[1.05fr_1fr] lg:gap-16 lg:pb-28">
-          <div>
+        <section className="home-container pb-20 pt-12 md:pt-20 lg:pb-28">
+          <div className="grid gap-8 lg:grid-cols-[1.25fr_1fr] lg:items-end lg:gap-16">
             <h1 className="home-h1">Know what you pay. Know what you use. Know what to change.</h1>
-            <p className="mt-6 max-w-xl text-lg leading-relaxed text-[var(--home-muted)]">
-              Subveris puts each subscription next to how often you really use it, so the ones you've
-              stopped using stand out. Every suggestion shows the reason and what you'd save.
-            </p>
-            <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4">
-              <Button size="lg" className="h-12 px-6 text-base" onClick={() => openAuth("signup")}>
-                Start free
-                <ArrowRight className="ml-1 h-4 w-4" aria-hidden="true" />
-              </Button>
-              <a href="#pricing" className="home-link text-[15px] font-medium text-[var(--home-ink)]">
-                See plans
-              </a>
+            <div>
+              <p className="text-lg leading-relaxed text-[var(--home-muted)]">
+                Subveris puts each subscription next to how often you really use it, so the ones you've
+                stopped using stand out. Every suggestion shows the reason and what you'd save.
+              </p>
+              <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4">
+                <Button size="lg" className="h-12 px-6 text-base" onClick={() => openAuth("signup")}>
+                  Start free
+                  <ArrowRight className="ml-1 h-4 w-4" aria-hidden="true" />
+                </Button>
+                <a href="#pricing" className="home-link text-[15px] font-medium text-[var(--home-ink)]">
+                  See plans
+                </a>
+              </div>
+              <p className="mt-5 text-sm text-[var(--home-muted)]">Free for up to 3 subscriptions. No card needed.</p>
             </div>
-            <p className="mt-6 text-sm text-[var(--home-muted)]">Free for up to 3 subscriptions. No card needed.</p>
           </div>
 
-          <ProductPreview />
+          <figure className="mt-14 lg:mt-16">
+            <div className="home-shot">
+              <img
+                src="/images/app/dashboard.webp"
+                width={2560}
+                height={1424}
+                alt="The Subveris dashboard: €178.31 a month across 9 subscriptions, 6 used in the last 30 days, €31.77 a month to save, with suggestions to drop Claude Pro and cancel Disney+, and upcoming renewals."
+                {...{ fetchpriority: "high" }}
+                decoding="async"
+                className="block h-auto w-full"
+              />
+            </div>
+            <figcaption className="mt-3 text-sm text-[var(--home-muted)]">
+              The dashboard, shown with an example account.
+            </figcaption>
+          </figure>
         </section>
 
         <Reveal id="how-it-works" className="home-band">
@@ -315,40 +295,81 @@ export default function HomePage() {
           </div>
         </Reveal>
 
-        <Reveal id="features" className="home-container py-20 lg:py-28">
-          <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] lg:gap-20">
-            <div className="lg:sticky lg:top-28 lg:self-start">
-              <h2 className="home-h2">One question per feature</h2>
-              <p className="mt-4 max-w-md leading-relaxed text-[var(--home-muted)]">
-                Each part of Subveris answers one thing you'd want to know about your subscriptions,
-                using your own prices and usage.
-              </p>
-            </div>
-            <ul className="divide-y divide-[var(--home-line)] border-y border-[var(--home-line)]">
-              {FEATURE_ORDER.map((id) => {
-                const feature = FEATURES[id];
-                const Icon = feature.icon;
-                return (
-                  <li key={id} className="grid grid-cols-[auto_1fr] gap-x-4 py-6">
-                    <span className={`mt-0.5 flex h-9 w-9 items-center justify-center rounded-lg ${feature.tone.soft} ${feature.tone.text}`}>
-                      <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
-                    </span>
-                    <div>
-                      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                        <h3 className="text-lg font-semibold tracking-tight">{feature.question}</h3>
-                        <span className="text-sm text-[var(--home-muted)]">
-                          {feature.name}
-                          {feature.plan !== "free" && ` · ${PLAN_LABEL[feature.plan]}`}
-                        </span>
-                      </div>
-                      <p className="mt-1.5 leading-relaxed text-[var(--home-muted)]">{feature.description}</p>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+        <section id="features" className="home-container py-20 lg:py-28">
+          <h2 className="home-h2 max-w-2xl">Each feature answers one question</h2>
+          <p className="mt-4 max-w-2xl leading-relaxed text-[var(--home-muted)]">
+            These are screenshots of the app itself, with an example account. Every number comes from
+            the subscriptions, prices and usage in that account.
+          </p>
+
+          <div className="mt-16 space-y-20 lg:space-y-28">
+            {SHOWCASE.map((item, index) => {
+              const feature = FEATURES[item.id];
+              const Icon = feature.icon;
+              return (
+                <Reveal
+                  key={item.id}
+                  aria-labelledby={`feature-${item.id}`}
+                  className={`grid items-center gap-8 lg:gap-14 ${index % 2 === 1 ? "lg:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)]" : "lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.4fr)]"}`}
+                >
+                  <div className={index % 2 === 1 ? "lg:order-2" : undefined}>
+                    <p className={`flex items-center gap-2 text-sm font-medium ${feature.tone.text}`}>
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                      {feature.name}
+                      {feature.plan !== "free" && (
+                        <span className="font-normal text-[var(--home-muted)]">· {PLAN_LABEL[feature.plan]}</span>
+                      )}
+                    </p>
+                    <h3 id={`feature-${item.id}`} className="mt-3 text-2xl font-semibold tracking-tight md:text-[1.75rem] md:leading-tight">
+                      {feature.question}
+                    </h3>
+                    <p className="mt-3 leading-relaxed text-[var(--home-muted)]">{feature.description}</p>
+                    <ul className="mt-5 space-y-2 text-[15px]">
+                      {item.points.map((point) => (
+                        <li key={point} className="flex gap-2.5">
+                          <Check className="mt-1 h-4 w-4 shrink-0 text-[var(--home-save)]" aria-hidden="true" />
+                          <span>{point}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className={`home-shot ${index % 2 === 1 ? "lg:order-1" : ""}`}>
+                    <img
+                      src={item.image}
+                      width={item.width}
+                      height={item.height}
+                      alt={item.alt}
+                      loading="lazy"
+                      decoding="async"
+                      className="block h-auto w-full"
+                    />
+                  </div>
+                </Reveal>
+              );
+            })}
           </div>
-        </Reveal>
+
+          <div className="mt-20 grid gap-8 border-t border-[var(--home-line)] pt-10 md:grid-cols-2 lg:mt-28">
+            {(["prices", "alerts"] as const).map((id) => {
+              const feature = FEATURES[id];
+              const Icon = feature.icon;
+              return (
+                <div key={id} className="flex gap-4">
+                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${feature.tone.soft} ${feature.tone.text}`}>
+                    <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h3 className="text-lg font-semibold tracking-tight">{feature.question}</h3>
+                    <p className="mt-0.5 text-sm text-[var(--home-muted)]">
+                      {feature.name} · {PLAN_LABEL[feature.plan]}
+                    </p>
+                    <p className="mt-2 leading-relaxed text-[var(--home-muted)]">{feature.description}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
 
         <Reveal id="pricing" className="home-band">
           <div className="home-container py-20 lg:py-24">

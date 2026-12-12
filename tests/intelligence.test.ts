@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   answerQuestion,
   buildFamilyIntelligence,
+  fromUSD,
   buildPortfolioIntelligence,
   buildPriceIntelligence,
   calculateIntelligenceScore,
@@ -414,5 +415,27 @@ describe("family intelligence", () => {
     // Keep the bigger plan, drop the cheaper one.
     expect(netflix?.monthlySavingsUSD).toBeCloseTo(11.99, 2);
     expect(family.familyPlanSuggestions).toHaveLength(0);
+  });
+
+  it("keeps EUR duplicate savings exact after converting back from USD", () => {
+    const family = buildFamilyIntelligence({
+      members: [
+        { userId: "owner", label: "You", role: "owner" },
+        { userId: "sam", label: "Sam", role: "member" },
+      ],
+      subscriptions: [
+        sub({ id: "s1", user_id: "owner", name: "Spotify Premium", website_domain: "spotify.com", amount: 11.99, currency: "EUR" }),
+        sub({ id: "s2", user_id: "sam", name: "Spotify Premium", website_domain: "spotify.com", amount: 11.99, currency: "EUR" }),
+      ],
+      shared: [],
+      usageRows: [],
+      privacy: new Map(),
+      viewerUserId: "owner",
+      now: NOW,
+    });
+
+    const spotify = family.duplicates.find((item) => item.serviceName === "Spotify");
+    // Used to come out as EUR 12.00 because the total was rounded in USD first.
+    expect(Math.round(fromUSD(spotify!.monthlySavingsUSD, "EUR") * 100) / 100).toBe(11.99);
   });
 });

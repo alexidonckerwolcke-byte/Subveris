@@ -66,41 +66,13 @@
   outline-offset: 3px;
 }
 
-/* Hero product preview */
-.home-page .home-preview {
+/* Screenshots of the real app */
+.home-page .home-shot {
   overflow: hidden;
   border: 1px solid var(--home-line);
-  border-radius: 14px;
+  border-radius: 12px;
   background: #fff;
-  box-shadow: 0 1px 2px rgba(18, 22, 31, 0.04), 0 12px 32px -12px rgba(18, 22, 31, 0.14);
-}
-
-.home-page .home-usage-track {
-  position: relative;
-  display: block;
-  width: 5rem;
-  height: 6px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: #ecece7;
-}
-
-@media (min-width: 640px) {
-  .home-page .home-usage-track {
-    width: 8rem;
-  }
-}
-
-.home-page .home-usage-fill {
-  position: absolute;
-  inset-block: 0;
-  left: 0;
-  border-radius: 999px;
-  background: hsl(var(--primary));
-}
-
-.home-page .home-usage-fill--low {
-  background: #d97706;
+  box-shadow: 0 1px 2px rgba(18, 22, 31, 0.04), 0 16px 40px -16px rgba(18, 22, 31, 0.18);
 }
 
 /* FAQ disclosure: hide the native marker in every browser */
