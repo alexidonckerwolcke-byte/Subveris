@@ -185,6 +185,11 @@ describe('family-sharing helpers', () => {
     expect(groups.map((group) => group.id)).toEqual(['owner-group', 'member-group']);
   });
 
+  it('ignores family group responses that are not lists instead of crashing', () => {
+    expect(mergeFamilyGroupsForUser({} as any, null as any)).toEqual([]);
+    expect(mergeFamilyGroupsForUser({ error: 'x' } as any, [{ id: 'g1', role: 'member' }])).toHaveLength(1);
+  });
+
   it('resolves family member user ids for usage tracking', async () => {
     const userIds = await getFamilyTrackableUserIds('owner123', makeFakeClient());
 

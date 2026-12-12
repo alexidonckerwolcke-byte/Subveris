@@ -213,6 +213,9 @@ function Router({ user }: { user: any }) {
     <Route key="cancel-custom" path="/cancel-custom" component={CancelCustomPage} />,
     <Route key="auth-callback" path="/auth/callback" component={AuthCallback} />,
     <Route key="auth-callback-trailing" path="/auth/callback/" component={AuthCallback} />,
+    ...APP_ONLY_PATHS.map((path) => (
+      <Route key={`login-required-${path}`} path={path} component={LoginRequiredRedirect} />
+    )),
     <Route key="not-found" path="*" component={NotFound} />,
   ];
 
@@ -221,6 +224,35 @@ function Router({ user }: { user: any }) {
       <Switch>{user ? authRoutes : publicRoutes}</Switch>
     </Suspense>
   );
+}
+
+
+// Pages that only exist for signed-in users. Opening one while signed out
+// (an email link, a bookmark, another device) goes to the login page and
+// comes back here after signing in, instead of showing a 404.
+const APP_ONLY_PATHS = [
+  "/dashboard",
+  "/subscriptions",
+  "/detected-subscriptions",
+  "/insights",
+  "/cost-optimizer",
+  "/savings",
+  "/usage",
+  "/savings-engine",
+  "/scores",
+  "/price-watch",
+  "/assistant",
+  "/family-insights",
+  "/calendar",
+  "/family-sharing",
+  "/family-calendar",
+  "/settings",
+  "/files",
+];
+
+function LoginRequiredRedirect() {
+  const next = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  return <Redirect to={`/login?next=${encodeURIComponent(next)}`} replace />;
 }
 
 

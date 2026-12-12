@@ -459,14 +459,14 @@ export function SubscriptionCard({
         </div>
 
         <div className="mt-4 pt-4 border-t border-border">
-          <div className="flex items-center justify-between text-sm">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
+            <div className="flex items-center gap-2 whitespace-nowrap">
               <span className="text-muted-foreground">Active days:</span>
               <span className="font-medium">{monthlyUsageCount} this month</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 whitespace-nowrap">
               <span className="text-muted-foreground">Cost/active day:</span>
-              <span className={`font-medium ${
+              <span className={`font-medium tabular-nums ${
                 valueRating === "excellent" || valueRating === "good" 
                   ? "text-chart-2" 
                   : valueRating === "fair" 

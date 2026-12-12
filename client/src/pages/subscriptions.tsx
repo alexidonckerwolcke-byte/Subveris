@@ -33,9 +33,8 @@ import { PER_PAGE } from "@/lib/constants";
 import { useToast } from "@/hooks/use-toast";
 import { Lock, Plus, Search, Filter } from "lucide-react";
 import type { Subscription, SubscriptionStatus, SubscriptionCategory, BillingFrequency } from "@shared/schema";
-import { useForm } from "react-hook-form";
+import { useForm, type Resolver } from "react-hook-form";
 import { SubscriptionNameAssist } from "@/components/intelligence/subscription-name-assist";
-import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
   Form,
@@ -57,6 +56,20 @@ const addSubscriptionSchema = z.object({
 });
 
 type AddSubscriptionForm = z.infer<typeof addSubscriptionSchema>;
+
+// Validates with zod 4 directly. @hookform/resolvers 3.x only understands
+// zod 3 errors and throws on zod 4 ones, which left the form silent when a
+// field was missing.
+const addSubscriptionResolver: Resolver<AddSubscriptionForm> = async (values) => {
+  const result = addSubscriptionSchema.safeParse(values);
+  if (result.success) return { values: result.data, errors: {} };
+  const errors: Record<string, { type: string; message: string }> = {};
+  for (const issue of result.error.issues) {
+    const field = String(issue.path[0] ?? "root");
+    if (!errors[field]) errors[field] = { type: issue.code, message: issue.message };
+  }
+  return { values: {}, errors: errors as any };
+};
 
 export default function Subscriptions() {
   const { toast } = useToast();
@@ -81,7 +94,7 @@ export default function Subscriptions() {
 
   // Declare form early so it can be used in useEffect
   const form = useForm<AddSubscriptionForm>({
-    resolver: zodResolver(addSubscriptionSchema),
+    resolver: addSubscriptionResolver,
     defaultValues: {
       name: "",
       category: "",

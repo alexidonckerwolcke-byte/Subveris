@@ -45,11 +45,11 @@ export function CurrencySelector() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="outline" size="sm" className="gap-2">
-          <CurrentIcon className="h-4 w-4" />
-          {currentCurrency?.symbol}
+          <CurrentIcon className="h-4 w-4" aria-hidden="true" />
+          <span>{currentCurrency ? `${currentCurrency.code} · ${currentCurrency.name}` : currency}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="start" className="max-h-80 overflow-y-auto">
         {currencyOptions.map((option) => (
           <DropdownMenuItem
             key={option.code}
@@ -58,7 +58,7 @@ export function CurrencySelector() {
           >
             <option.icon className="h-4 w-4" />
             <span>{option.name}</span>
-            <span className="ml-auto text-muted-foreground">{option.symbol}</span>
+            <span className="ml-auto pl-4 text-muted-foreground">{option.code}</span>
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

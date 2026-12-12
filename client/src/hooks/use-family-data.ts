@@ -7,7 +7,8 @@ import { useSubscription } from "@/lib/subscription-context";
 export function mergeFamilyGroupsForUser(ownerGroups: any[] = [], membershipGroups: any[] = []) {
   const merged = new Map<string, any>();
 
-  for (const group of [...(ownerGroups || []), ...(membershipGroups || [])]) {
+  const asList = (value: unknown) => (Array.isArray(value) ? value : []);
+  for (const group of [...asList(ownerGroups), ...asList(membershipGroups)]) {
     if (!group || !group.id) continue;
 
     const normalized = {

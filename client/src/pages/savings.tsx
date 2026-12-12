@@ -721,7 +721,7 @@ export default function Savings() {
                   <Calendar className="h-5 w-5 text-chart-4" />
                 </div>
                 <span className="text-sm font-medium text-muted-foreground">
-                  Yearly Projection
+                  Yearly goal
                 </span>
               </div>
               {metricsLoading ? (
@@ -731,6 +731,7 @@ export default function Savings() {
                   {formatAmount(projectedAnnualSavings, currency)}
                 </span>
               )}
+              <p className="mt-1 text-xs text-muted-foreground">Your monthly goal × 12</p>
             </CardContent>
           </Card>
 
