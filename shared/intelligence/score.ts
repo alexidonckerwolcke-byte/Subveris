@@ -70,6 +70,17 @@ export const GRADE_LABELS: Record<ScoreGrade, string> = {
   poor: "Poor value",
 };
 
+/**
+ * 0-100 value of one active day's cost (USD-equivalent): $1 or less is 100,
+ * $10 or more is 0, log scale in between. Shared by the Value Score and the
+ * cost-per-use bars on the Usage page so both always agree.
+ */
+export function costPerUseScore(costPerActiveDayUSD: number): number {
+  const cpd = costPerActiveDayUSD;
+  const score = cpd <= 1 ? 100 : cpd >= 10 ? 0 : 100 * (1 - Math.log10(cpd));
+  return Math.round(Math.max(0, Math.min(100, score)));
+}
+
 export function gradeForScore(score: number): ScoreGrade {
   if (score >= 75) return "great";
   if (score >= 55) return "good";
@@ -108,10 +119,8 @@ export function calculateIntelligenceScore(
 
   // 2. Cost per use: $1 (USD-equivalent) per active day or less is excellent, $10+ is poor (log scale in between).
   if (hasEvidence && usage.costPerActiveDayUSD !== null) {
-    const cpd = usage.costPerActiveDayUSD;
-    const score = cpd <= 1 ? 100 : cpd >= 10 ? 0 : 100 * (1 - Math.log10(cpd));
     factors.push({
-      id: "costPerUse", label: "Cost per use", weight: SCORE_WEIGHTS.costPerUse, score: clamp(score), available: true,
+      id: "costPerUse", label: "Cost per use", weight: SCORE_WEIGHTS.costPerUse, score: costPerUseScore(usage.costPerActiveDayUSD), available: true,
       explanation: `Costs about ${formatMoney(usage.costPerActiveDay ?? 0, usage.currency)} per day you actually use it.`,
     });
   } else if (hasEvidence && usage.activeDays30 === 0) {

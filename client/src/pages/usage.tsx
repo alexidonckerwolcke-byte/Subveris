@@ -29,6 +29,7 @@ import {
   AddSubscriptionAction,
 } from "@/components/intelligence/feature-ui";
 import { UsageHistoryChart } from "@/components/intelligence/usage-history-chart";
+import { CostPerUseCard } from "@/components/intelligence/cost-per-use-card";
 import { announceTourEvent } from "@/lib/tour-events";
 
 type UsageFilter = "all" | "unused" | "declining" | "unknown";
@@ -119,6 +120,8 @@ export default function UsagePage() {
             detail={`${totals.measuredCount} measured · ${totals.selfReportedCount} logged by you · ${totals.notMeasurableCount + totals.noDataCount} without data`}
           />
         </section>
+
+        {overview.subscriptions.length > 0 ? <CostPerUseCard items={overview.subscriptions} /> : null}
 
         <Card className="rounded-2xl">
           <CardHeader className="pb-2">
