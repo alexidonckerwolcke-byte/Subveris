@@ -42,6 +42,8 @@ const SUPABASE_URL = runtimeDeno?.env?.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = runtimeDeno?.env?.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const SUPABASE_ANON_KEY = runtimeDeno?.env?.get("SUPABASE_ANON_KEY") ?? "";
 const GEMINI_API_KEY = runtimeDeno?.env?.get("GEMINI_API_KEY")?.trim() ?? "";
+// Optional: overrides the Gemini model without a code change (Supabase secret GEMINI_MODEL).
+const GEMINI_MODEL = runtimeDeno?.env?.get("GEMINI_MODEL")?.trim() || GEMINI_RECOMMENDATION_MODEL;
 
 // Google OAuth credentials
 const GOOGLE_CLIENT_ID = (runtimeDeno?.env?.get("GOOGLE_CLIENT_ID") || runtimeDeno?.env?.get("GOOGLE_OAUTH_CLIENT_ID") || "").trim();
@@ -2108,7 +2110,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
         ? async (prompt: string) => {
             const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
             const interaction = await (client as any).interactions.create({
-              model: GEMINI_RECOMMENDATION_MODEL,
+              model: GEMINI_MODEL,
               input: prompt,
               store: false,
             });
@@ -4733,10 +4735,19 @@ runtimeDeno?.serve?.(async (req: Request) => {
           client,
           new Date(),
           getRequestTimeZone(url) || "UTC",
+          GEMINI_MODEL,
         );
         return sendJson(recommendations);
       } catch (error) {
-        console.error("Gemini recommendation generation failed:", error?.status || error?.name || "provider error");
+        // The provider's message (e.g. an unknown model or an invalid key) goes to the function
+        // logs only; it never contains the key itself. Users get a generic message.
+        const failure = (error ?? {}) as { status?: unknown; name?: string; message?: string };
+        console.error(
+          "Gemini recommendation generation failed:",
+          failure.status || failure.name || "provider error",
+          `model=${GEMINI_MODEL}`,
+          String(failure.message || "").slice(0, 300),
+        );
         return sendJson(
           { error: "Gemini recommendations are temporarily unavailable" },
           { status: 502 }

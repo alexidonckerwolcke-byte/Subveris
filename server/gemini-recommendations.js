@@ -144,7 +144,7 @@ function buildModelInput(subscriptions, now, timeZone) {
   return { context, subscriptionsByKey };
 }
 
-export async function generateGeminiRecommendations(subscriptions, client, now = new Date(), timeZone = "UTC") {
+export async function generateGeminiRecommendations(subscriptions, client, now = new Date(), timeZone = "UTC", model = GEMINI_RECOMMENDATION_MODEL) {
   const { context, subscriptionsByKey } = buildModelInput(subscriptions, now, timeZone);
   if (context.length === 0) return [];
 
@@ -166,7 +166,7 @@ export async function generateGeminiRecommendations(subscriptions, client, now =
   ].join("\n\n");
 
   const interaction = await client.interactions.create({
-    model: GEMINI_RECOMMENDATION_MODEL,
+    model: model || GEMINI_RECOMMENDATION_MODEL,
     input: prompt,
     store: false,
     response_format: {
