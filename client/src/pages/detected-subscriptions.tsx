@@ -289,7 +289,7 @@ export default function DetectedSubscriptions() {
               <p className="text-slate-600 dark:text-slate-400">
                 The Subveris extension detects subscriptions as you visit service websites. Detection works by identifying when you're on a known subscription service's site (like Netflix, Spotify, etc.).
               </p>
-              <div className="rounded-lg bg-slate-50 dark:bg-slate-950/50 p-4 space-y-2 text-sm text-slate-600 dark:text-slate-400">
+              <div className="rounded-lg bg-slate-50 dark:bg-background p-4 space-y-2 text-sm text-slate-600 dark:text-slate-400">
                 <p className="font-semibold text-slate-900 dark:text-white">To get detections:</p>
                 <ul className="list-disc list-inside space-y-1">
                   <li>Visit the websites or apps where you have subscriptions</li>
@@ -373,7 +373,7 @@ export default function DetectedSubscriptions() {
                           Approved
                         </div>
                       ) : actionState[sub.id]?.status === ACTION_DISMISSED ? (
-                        <div className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        <div className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:border-border dark:bg-muted dark:text-slate-300">
                           Dismissed for 24h
                         </div>
                       ) : null}
@@ -439,7 +439,7 @@ export default function DetectedSubscriptions() {
                 <li>Services that require extra authentication or aren't recognized</li>
               </ul>
             </div>
-            <div className="rounded-lg bg-slate-100 dark:bg-slate-800/50 p-3 space-y-1">
+            <div className="rounded-lg bg-slate-100 dark:bg-muted p-3 space-y-1">
               <p className="font-semibold text-slate-900 dark:text-white">Best practice:</p>
               <p>
                 Use detected subscriptions as a starting point. For a complete picture, add any subscriptions you know about manually in the Subscriptions section, especially older ones or services you manage through different platforms.

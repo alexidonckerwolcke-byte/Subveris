@@ -765,7 +765,7 @@ export default function Savings() {
                   onChange={handleGoalChange}
                   onFocus={handleInputFocus}
                   onBlur={handleInputBlur}
-                  className="w-24 px-2 py-1 border rounded text-right font-mono text-base focus:outline-none focus:ring-2 focus:ring-primary bg-background dark:bg-slate-800 dark:text-white"
+                  className="w-24 px-2 py-1 border rounded text-right font-mono text-base focus:outline-none focus:ring-2 focus:ring-primary bg-background dark:bg-muted dark:text-white"
                   aria-label="Edit savings goal"
                 />
                 <span className="text-muted-foreground text-sm">/mo</span>

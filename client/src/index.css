@@ -90,47 +90,51 @@
 }
 
 .dark {
+  /* Neutral, slightly cool greys with small steps between layers (page, card,
+     popover), like GitHub or Linear. Colour is kept for meaning: the brand
+     blue, status colours and feature icons. */
   --button-outline: rgba(255,255,255, .10);
-  --badge-outline: rgba(255,255,255, .05);
-  --opaque-button-border-intensity: 9;
+  --badge-outline: rgba(255,255,255, .08);
+  --opaque-button-border-intensity: 6;
   --elevate-1: rgba(255,255,255, .04);
-  --elevate-2: rgba(255,255,255, .09);
-  --background: 0 0% 0%;
-  --foreground: 210 35% 95%;
-  --surface: 216 30% 16%;
-  --surface-border: 217 33% 24%;
-  --border: 217 33% 24%;
-  --card: 216 28% 18%;
-  --card-foreground: 210 35% 95%;
-  --card-border: 217 33% 26%;
-  --sidebar: 216 30% 16%;
-  --sidebar-foreground: 210 35% 95%;
-  --sidebar-border: 217 33% 24%;
-  --sidebar-primary: 205 100% 62%;
-  --sidebar-primary-foreground: 0 0% 98%;
-  --sidebar-accent: 217 35% 24%;
-  --sidebar-accent-foreground: 210 35% 95%;
-  --sidebar-ring: 205 100% 62%;
-  --popover: 217 33% 20%;
-  --popover-foreground: 210 35% 95%;
-  --popover-border: 217 33% 24%;
-  --primary: 205 100% 62%;
-  --primary-foreground: 0 0% 98%;
-  --secondary: 213 24% 20%;
-  --secondary-foreground: 210 35% 95%;
-  --muted: 217 32% 23%;
-  --muted-foreground: 217 20% 74%;
-  --accent: 205 95% 38%;
-  --accent-foreground: 0 0% 98%;
-  --destructive: 0 84% 60%;
+  --elevate-2: rgba(255,255,255, .08);
+  --background: 220 10% 7%;
+  --foreground: 220 14% 93%;
+  --surface: 220 9% 10%;
+  --surface-border: 220 8% 18%;
+  --border: 220 8% 18%;
+  --card: 220 9% 10%;
+  --card-foreground: 220 14% 93%;
+  --card-border: 220 8% 17%;
+  --sidebar: 220 10% 8.5%;
+  --sidebar-foreground: 220 12% 88%;
+  --sidebar-border: 220 8% 16%;
+  --sidebar-primary: 211 90% 62%;
+  --sidebar-primary-foreground: 220 10% 7%;
+  --sidebar-accent: 220 8% 14%;
+  --sidebar-accent-foreground: 220 14% 95%;
+  --sidebar-ring: 211 90% 62%;
+  --popover: 220 9% 12%;
+  --popover-foreground: 220 14% 93%;
+  --popover-border: 220 8% 20%;
+  /* Light blue with dark text: readable (6:1) as a button and as link text. */
+  --primary: 211 90% 62%;
+  --primary-foreground: 220 10% 7%;
+  --secondary: 220 8% 15%;
+  --secondary-foreground: 220 14% 93%;
+  --muted: 220 8% 15%;
+  --muted-foreground: 220 9% 65%;
+  --accent: 220 8% 16%;
+  --accent-foreground: 220 14% 95%;
+  --destructive: 0 72% 51%;
   --destructive-foreground: 0 0% 98%;
-  --input: 217 33% 24%;
-  --ring: 205 100% 62%;
-  --chart-1: 217 91% 70%;
-  --chart-2: 142 76% 55%;
-  --chart-3: 271 91% 75%;
-  --chart-4: 38 92% 65%;
-  --chart-5: 4 90% 68%;
+  --input: 220 8% 22%;
+  --ring: 211 90% 62%;
+  --chart-1: 211 85% 62%;
+  --chart-2: 152 55% 48%;
+  --chart-3: 190 60% 50%;
+  --chart-4: 38 85% 58%;
+  --chart-5: 4 75% 62%;
   --shadow-2xs: 0px 2px 0px 0px hsl(220 14% 4% / 0.00);
   --shadow-xs: 0px 2px 0px 0px hsl(220 14% 4% / 0.00);
   --shadow-sm: 0px 2px 0px 0px hsl(220 14% 4% / 0.00), 0px 1px 2px -1px hsl(220 14% 4% / 0.00);
@@ -204,11 +208,9 @@
   .dark .card,
   .dark .panel,
   .dark .section {
-    border: 1px solid hsl(var(--card-border) / 0.65);
-    background: hsl(var(--card) / 0.60);
-    backdrop-filter: blur(12px);
+    border: 1px solid hsl(var(--card-border));
+    background: hsl(var(--card));
     border-radius: 1rem;
-    box-shadow: 0 12px 30px rgba(2,6,23,0.55);
   }
   *,
   *::before,

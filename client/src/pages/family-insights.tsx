@@ -128,7 +128,7 @@ function FamilyContent({ familyGroupId }: { familyGroupId: string }) {
               <p className="text-sm text-muted-foreground">No duplicate subscriptions in your family.</p>
             ) : null}
             {data.duplicates.map((duplicate) => (
-              <div key={duplicate.key} className="rounded-xl border border-rose-200 p-3 dark:border-rose-900">
+              <div key={duplicate.key} className="rounded-xl border border-rose-200 p-3 dark:border-border">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="flex items-center gap-2 font-semibold"><Copy className="h-4 w-4 text-rose-600" aria-hidden="true" />{duplicate.serviceName}</p>
@@ -192,7 +192,7 @@ function FamilyContent({ familyGroupId }: { familyGroupId: string }) {
       </Card>
 
       {data.unused.length > 0 ? (
-        <Card className="rounded-2xl border-rose-200 dark:border-rose-900">
+        <Card className="rounded-2xl border-rose-200 dark:border-border">
           <CardHeader className="pb-2">
             <CardTitle className="text-lg">Unused across the family</CardTitle>
           </CardHeader>
@@ -219,7 +219,7 @@ function FamilyContent({ familyGroupId }: { familyGroupId: string }) {
 
 function Stat({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
-    <div className="rounded-2xl border border-rose-200 bg-card p-4 shadow-sm dark:border-rose-900">
+    <div className="rounded-2xl border border-rose-200 bg-card p-4 shadow-sm dark:border-border">
       <p className="text-xs font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-300">{label}</p>
       <p className="mt-2 text-2xl font-semibold tabular-nums">{value}</p>
       <p className="mt-1 text-xs text-muted-foreground">{detail}</p>

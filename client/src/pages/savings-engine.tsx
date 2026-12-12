@@ -71,7 +71,7 @@ export default function SavingsEnginePage() {
             </p>
             <p className="mt-1 text-xs text-emerald-100">Each subscription counted once, at its biggest saving.</p>
           </div>
-          <div className="rounded-2xl border border-emerald-200 bg-card p-5 shadow-sm dark:border-emerald-900">
+          <div className="rounded-2xl border border-emerald-200 bg-card p-5 shadow-sm dark:border-border">
             <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Already saved</p>
             <p className="mt-2 text-3xl font-semibold tabular-nums">{formatAmount(savings.totals.achievedMonthlyUSD)}<span className="text-base font-normal text-muted-foreground">/mo</span></p>
             <p className="mt-1 text-sm text-muted-foreground">
@@ -118,7 +118,7 @@ export default function SavingsEnginePage() {
               visible.map((opportunity) => <OpportunityCard key={opportunity.key} opportunity={opportunity} />)
             )}
             {locked.length > 0 ? (
-              <Card className="border-dashed border-emerald-300 dark:border-emerald-800">
+              <Card className="border-dashed border-emerald-300 dark:border-border">
                 <CardContent className="flex flex-col items-start gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-start gap-3">
                     <Lock className="mt-0.5 h-5 w-5 text-emerald-700" aria-hidden="true" />
@@ -154,7 +154,7 @@ export default function SavingsEnginePage() {
                           "shrink-0 self-start whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold",
                           item.kind === "fine"
                             ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
-                            : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200",
+                            : "bg-slate-100 text-slate-700 dark:bg-muted dark:text-slate-200",
                         )}
                       >
                         {item.kind === "fine" ? "Good value" : item.judgeFrom ? `Checked from ${formatDateLabel(item.judgeFrom)}` : "Needs usage"}

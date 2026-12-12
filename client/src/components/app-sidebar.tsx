@@ -350,7 +350,7 @@ export function AppSidebar({ disabled = false }: { disabled?: boolean }) {
         </SidebarGroup>
       </SidebarContent>
       <SidebarFooter className="border-t border-sidebar-border/70 p-4">
-        <div className={`rounded-xl border border-slate-200 bg-white/80 p-3 shadow-sm dark:border-slate-700 dark:bg-slate-900/80 ${disabled ? 'opacity-50' : ''}`}>
+        <div className={`rounded-xl border border-slate-200 bg-white/80 p-3 shadow-sm dark:border-border dark:bg-card ${disabled ? 'opacity-50' : ''}`}>
           <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
               <PiggyBank className="h-4 w-4" />

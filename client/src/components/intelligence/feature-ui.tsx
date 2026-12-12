@@ -65,9 +65,9 @@ export function FeatureLink({ id, label, className }: { id: FeatureId; label?: s
 const COVERAGE_STYLE: Record<CoverageStatus, { label: string; className: string }> = {
   measured: { label: "Measured", className: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950/50 dark:text-sky-200" },
   partial: { label: "Partly measured", className: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200" },
-  manual: { label: "Logged by you", className: "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200" },
-  "not-measurable": { label: "App only", className: "border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300" },
-  "no-data": { label: "No data", className: "border-dashed border-slate-300 bg-transparent text-slate-500 dark:border-slate-600 dark:text-slate-400" },
+  manual: { label: "Logged by you", className: "border-slate-200 bg-slate-50 text-slate-700 dark:border-border dark:bg-card dark:text-slate-200" },
+  "not-measurable": { label: "App only", className: "border-slate-200 bg-white text-slate-600 dark:border-border dark:bg-background dark:text-slate-300" },
+  "no-data": { label: "No data", className: "border-dashed border-slate-300 bg-transparent text-slate-500 dark:border-input dark:text-slate-400" },
 };
 
 /** Says where a usage number comes from, so missing data is never shown as "not used". */
@@ -141,7 +141,7 @@ export function ConfidenceBadge({ confidence }: { confidence: "high" | "medium" 
   const className = confidence === "high"
     ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
     : confidence === "medium"
-      ? "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+      ? "bg-slate-100 text-slate-700 dark:bg-muted dark:text-slate-200"
       : "bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200";
   return <span className={cn("inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold", className)}>{label}</span>;
 }

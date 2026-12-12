@@ -128,7 +128,7 @@ function priority(item: SubscriptionIntelligence) {
 
 function Stat({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
-    <div className="rounded-2xl border border-amber-200 bg-card p-4 shadow-sm dark:border-amber-900">
+    <div className="rounded-2xl border border-amber-200 bg-card p-4 shadow-sm dark:border-border">
       <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">{label}</p>
       <p className="mt-2 text-2xl font-semibold tabular-nums">{value}</p>
       <p className="mt-1 text-xs text-muted-foreground">{detail}</p>

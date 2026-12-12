@@ -110,7 +110,7 @@ export function BehavioralInsights({
             .map((insight) => (
             <div
               key={insight.subscriptionId}
-              className="p-3 rounded-xl border border-border bg-white/80 shadow-sm dark:bg-slate-900/70"
+              className="p-3 rounded-xl border border-border bg-white/80 shadow-sm dark:bg-card"
               data-testid={`insight-${insight.subscriptionId}`}
             >
               <div className="mb-2 flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1">

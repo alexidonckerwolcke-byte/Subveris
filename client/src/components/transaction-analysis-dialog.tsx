@@ -134,7 +134,7 @@ export function TransactionAnalysisDialog({ onAnalysisComplete, isLoading = fals
 
         {!analysisResult ? (
           <div className="space-y-4">
-            <div className="bg-slate-50 dark:bg-slate-900 p-4 rounded-lg">
+            <div className="bg-slate-50 dark:bg-card p-4 rounded-lg">
               <p className="text-sm font-medium mb-2 text-slate-900 dark:text-slate-100">Format:</p>
               <code className="text-xs text-slate-600 dark:text-slate-400">
                 merchant,description,amount,date
@@ -186,7 +186,7 @@ export function TransactionAnalysisDialog({ onAnalysisComplete, isLoading = fals
                   </h3>
                   <div className="space-y-3">
                     {analysisResult.detected.map((charge, i) => (
-                      <div key={i} className="bg-white dark:bg-slate-800 p-3 rounded border border-blue-200 dark:border-blue-800">
+                      <div key={i} className="bg-white dark:bg-muted p-3 rounded border border-blue-200 dark:border-blue-800">
                         <div className="flex justify-between items-start mb-1">
                           <span className="font-medium text-blue-900 dark:text-blue-200">
                             {charge.merchant}

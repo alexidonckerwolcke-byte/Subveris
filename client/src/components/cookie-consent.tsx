@@ -175,17 +175,17 @@ function CookieConsentBanner({
       className="ph-no-capture fixed inset-x-0 bottom-0 z-[100] p-3 sm:p-5"
       data-testid="cookie-consent-banner"
     >
-      <div className="mx-auto max-w-5xl rounded-xl border border-slate-200 bg-white p-5 text-slate-900 shadow-[0_12px_48px_rgba(15,23,42,0.18)] sm:p-6">
+      <div className="mx-auto max-w-5xl rounded-xl border border-slate-200 bg-white p-5 text-slate-900 shadow-[0_12px_48px_rgba(15,23,42,0.18)] dark:border-border dark:bg-popover dark:text-popover-foreground dark:shadow-[0_12px_48px_rgba(0,0,0,0.5)] sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="max-w-2xl">
             <h2 className="text-lg font-semibold">Your privacy choices</h2>
-            <p className="mt-1 text-sm leading-6 text-slate-600">
+            <p className="mt-1 text-sm leading-6 text-slate-600 dark:text-muted-foreground">
               Necessary storage supports core functions. Analytics and referral tracking are optional.
             </p>
           </div>
           <button
             type="button"
-            className="self-start text-sm font-medium text-[#1769d2] underline underline-offset-4"
+            className="self-start text-sm font-medium text-[#1769d2] underline underline-offset-4 dark:text-primary"
             onClick={onOpenSettings}
           >
             Settings
@@ -193,13 +193,13 @@ function CookieConsentBanner({
         </div>
 
         {settingsOpen && (
-          <div className="mt-5 grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-3">
-            <div className="rounded-lg border border-slate-200 p-3">
+          <div className="mt-5 grid gap-3 border-t border-slate-200 pt-4 dark:border-border sm:grid-cols-3">
+            <div className="rounded-lg border border-slate-200 p-3 dark:border-border">
               <p className="text-sm font-semibold">Necessary</p>
-              <p className="mt-1 text-xs leading-5 text-slate-600">Always on for authentication and security.</p>
-              <span className="mt-2 inline-block text-xs font-medium text-slate-700">Always active</span>
+              <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-muted-foreground">Always on for authentication and security.</p>
+              <span className="mt-2 inline-block text-xs font-medium text-slate-700 dark:text-foreground">Always active</span>
             </div>
-            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3">
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 dark:border-border">
               <input
                 type="checkbox"
                 checked={analyticsChoice}
@@ -208,10 +208,10 @@ function CookieConsentBanner({
               />
               <span>
                 <span className="block text-sm font-semibold">Analytics</span>
-                <span className="mt-1 block text-xs leading-5 text-slate-600">Product analytics with PostHog (EU), A/B guide variants and first-party event reporting.</span>
+                <span className="mt-1 block text-xs leading-5 text-slate-600 dark:text-muted-foreground">Product analytics with PostHog (EU), A/B guide variants and first-party event reporting.</span>
               </span>
             </label>
-            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3">
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 dark:border-border">
               <input
                 type="checkbox"
                 checked={marketingChoice}
@@ -220,7 +220,7 @@ function CookieConsentBanner({
               />
               <span>
                 <span className="block text-sm font-semibold">Marketing</span>
-                <span className="mt-1 block text-xs leading-5 text-slate-600">First-party affiliate referral attribution.</span>
+                <span className="mt-1 block text-xs leading-5 text-slate-600 dark:text-muted-foreground">First-party affiliate referral attribution.</span>
               </span>
             </label>
           </div>
@@ -245,7 +245,7 @@ function CookieConsentBanner({
             <button
               type="button"
               onClick={onSave}
-              className="min-h-11 flex-1 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50"
+              className="min-h-11 flex-1 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50 dark:border-input dark:bg-transparent dark:text-foreground dark:hover:bg-accent"
             >
               Save choices
             </button>
@@ -253,7 +253,7 @@ function CookieConsentBanner({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="min-h-11 flex-1 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50"
+              className="min-h-11 flex-1 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50 dark:border-input dark:bg-transparent dark:text-foreground dark:hover:bg-accent"
             >
               Settings
             </button>

@@ -68,7 +68,7 @@ export function OpportunityCard({
     <article
       className={cn(
         "rounded-2xl border bg-card p-4 shadow-sm transition",
-        opportunity.countsTowardTotal ? "border-emerald-200 dark:border-emerald-900" : "border-border",
+        opportunity.countsTowardTotal ? "border-emerald-200 dark:border-border" : "border-border",
       )}
       data-testid={`opportunity-${opportunity.key}`}
     >

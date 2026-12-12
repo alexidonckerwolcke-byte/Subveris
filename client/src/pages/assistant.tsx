@@ -86,7 +86,7 @@ function AssistantChat() {
   return (
     <div className="space-y-4">
       {turns.length === 0 ? (
-        <Card className="rounded-2xl border-indigo-200 dark:border-indigo-900">
+        <Card className="rounded-2xl border-indigo-200 dark:border-border">
           <CardContent className="space-y-4 p-5">
             <div className="flex items-start gap-3">
               <FeatureIcon id="assistant" />

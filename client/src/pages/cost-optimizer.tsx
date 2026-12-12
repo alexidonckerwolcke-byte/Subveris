@@ -566,7 +566,7 @@ export default function CostOptimizer() {
           <PremiumGate feature="AI Optimization" showBlurred={false} />
         ) : (
           <>
-            <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 p-6 text-slate-900 shadow-sm dark:border-slate-700 dark:from-slate-950 dark:via-slate-900 dark:to-slate-800 dark:text-white">
+            <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 p-6 text-slate-900 shadow-sm dark:border-border dark:bg-none dark:bg-card dark:text-white">
               <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
                 <div className="max-w-2xl">
                   <div className="inline-flex items-center gap-2 rounded-full border border-slate-300/70 bg-white/70 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-700 dark:border-white/15 dark:bg-white/10 dark:text-slate-200">
@@ -640,7 +640,7 @@ export default function CostOptimizer() {
             </div>
 
             {priorityActions[0] && (
-              <Card className="border-emerald-200 bg-emerald-50/80 shadow-sm dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-slate-100">
+              <Card className="border-emerald-200 bg-emerald-50/80 shadow-sm dark:border-border dark:bg-card dark:text-slate-100">
                 <CardContent className="p-5">
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div>
@@ -648,7 +648,7 @@ export default function CostOptimizer() {
                       <h3 className="mt-1 text-lg font-semibold text-slate-900 dark:text-white">{priorityActions[0].title}</h3>
                       <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{priorityActions[0].recommendation}</p>
                     </div>
-                    <div className="rounded-lg border border-emerald-200 bg-white/80 px-4 py-3 text-sm dark:border-emerald-700 dark:bg-slate-900/80">
+                    <div className="rounded-lg border border-emerald-200 bg-white/80 px-4 py-3 text-sm dark:border-border dark:bg-card">
                       <p className="font-semibold text-emerald-700 dark:text-emerald-300">
                         {priorityActions[0].savingsEstimateAvailable ? "Potential impact if completed" : "Savings estimate"}
                       </p>
@@ -703,7 +703,7 @@ export default function CostOptimizer() {
                   </p>
                 )}
                 <div className="mb-4 grid gap-3 md:grid-cols-3">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-700 dark:bg-slate-950/50">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-border dark:bg-background">
                     <p className="text-xs font-medium text-muted-foreground">Recorded uses this month</p>
                     <p className="mt-1 text-lg font-semibold dark:text-white">
                       {usageSnapshot.usageCount ?? 0}
@@ -712,11 +712,11 @@ export default function CostOptimizer() {
                       data for {usageSnapshot.subscriptionsWithUsageData} subscriptions
                     </p>
                   </div>
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-700 dark:bg-slate-950/50">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-border dark:bg-background">
                     <p className="text-xs font-medium text-muted-foreground">Active subscriptions</p>
                     <p className="mt-1 text-lg font-semibold dark:text-white">{usageSnapshot.activeSubscriptions}</p>
                   </div>
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-700 dark:bg-slate-950/50">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-border dark:bg-background">
                     <p className="text-xs font-medium text-muted-foreground">Used recently</p>
                     <p className="mt-1 text-lg font-semibold dark:text-white">{usageSnapshot.recentlyUsed}</p>
                   </div>
@@ -782,7 +782,7 @@ export default function CostOptimizer() {
                               </Badge>
                             </div>
 
-                            <div className="bg-white/70 rounded p-3 border border-current/10 dark:bg-slate-900/70 dark:border-slate-700/20">
+                            <div className="bg-white/70 rounded p-3 border border-current/10 dark:bg-card dark:border-border">
                               <p className="text-sm leading-relaxed font-medium text-foreground dark:text-slate-100">
                                 {action.recommendation}
                               </p>

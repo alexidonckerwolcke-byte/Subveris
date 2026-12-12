@@ -46,7 +46,7 @@ export function GeminiAdvice({ overview, paid }: { overview: IntelligenceOvervie
   const hasResult = query.data !== undefined;
 
   return (
-    <Card className="rounded-2xl border-indigo-200 dark:border-indigo-900" data-testid="gemini-advice">
+    <Card className="rounded-2xl border-indigo-200 dark:border-border" data-testid="gemini-advice">
       <CardHeader className="flex flex-col gap-3 pb-2 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex items-start gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white">
