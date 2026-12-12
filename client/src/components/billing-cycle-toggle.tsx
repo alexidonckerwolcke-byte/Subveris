@@ -29,7 +29,10 @@ export function BillingCycleToggle({
         >
           {billingCycle === "yearly" ? (
             <>
-              Yearly <span className="ml-1 text-blue-600 dark:text-blue-400">Save 17%</span>
+              Yearly{" "}
+              <span className={value === "yearly" ? "ml-1 text-primary-foreground/85" : "ml-1 text-blue-700 dark:text-blue-400"}>
+                Save 17%
+              </span>
             </>
           ) : (
             billingCycle
