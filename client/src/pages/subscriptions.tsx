@@ -73,6 +73,22 @@ const addSubscriptionResolver: Resolver<AddSubscriptionForm> = async (values) =>
   return { values: {}, errors: errors as any };
 };
 
+// Every field starts as a string, so no input switches from uncontrolled to
+// controlled when the name assist fills in the category or website domain.
+function emptySubscriptionForm(): AddSubscriptionForm {
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return {
+    name: "",
+    category: "",
+    amount: "" as any,
+    frequency: "monthly",
+    nextBillingDate: today,
+    websiteDomain: "",
+    websiteUrl: "",
+  };
+}
+
 export default function Subscriptions() {
   const { toast } = useToast();
   const { user } = useAuth();
@@ -97,14 +113,7 @@ export default function Subscriptions() {
   // Declare form early so it can be used in useEffect
   const form = useForm<AddSubscriptionForm>({
     resolver: addSubscriptionResolver,
-    defaultValues: {
-      name: "",
-      category: "",
-      amount: "" as any,
-      frequency: "monthly",
-      nextBillingDate: new Date().toISOString().split("T")[0],
-      websiteUrl: "",
-    },
+    defaultValues: emptySubscriptionForm(),
   });
 
   // wouter's location has no query string; read it with useSearch.
@@ -131,7 +140,7 @@ export default function Subscriptions() {
   useEffect(() => {
     if (!dialogOpen) {
       // Clear form and submission flag when dialog closes
-      form.reset();
+      form.reset(emptySubscriptionForm());
       submissionInFlightRef.current = false;
       console.log('[Subscriptions] Dialog closed, form cleared and submission flag reset');
     }
@@ -271,7 +280,7 @@ export default function Subscriptions() {
       }
       setDialogOpen(false);
       setFirstRunAdd(false);
-      form.reset();
+      form.reset(emptySubscriptionForm());
       toast({
         title: "Subscription added",
         description: "Your subscription has been added successfully.",
