@@ -1262,6 +1262,52 @@ function postUsageEvent(apiUrl, token, timeZone, event) {
   });
 }
 
+// Pure (exported for tests): what to do with a usage heartbeat after the
+// server answered, and the line to log, so a failure is never silent.
+function describeUsageSyncOutcome(status, body, event) {
+  const minutes = Math.round((Number(event?.activeSeconds) || 0) / 6) / 10;
+  const label = `${event?.serviceName || event?.domain || 'subscription'} (${event?.usageDate || 'today'})`;
+  const serverError = typeof body?.error === 'string' ? body.error : '';
+  if (status >= 200 && status < 300) {
+    if (body?.dailyUsageRecorded === false) {
+      return {
+        action: 'done',
+        level: 'warn',
+        message: `Usage sent for ${label}, but Subveris could not store the daily total. Apply the latest database migrations (supabase db push).`,
+      };
+    }
+    const dayTotal = Number.isFinite(Number(body?.dayActiveSeconds)) && body?.dayActiveSeconds !== null
+      ? `, ${Math.round(Number(body.dayActiveSeconds) / 60)} min today`
+      : '';
+    return { action: 'done', level: 'info', message: `Usage saved: ${label}, ${minutes} min active${dayTotal}.` };
+  }
+  if (status === 404 && serverError === 'Not found') {
+    // An older Subveris server without the usage endpoint. Keep the time (up
+    // to 7 days, without using up retries) and send it once the server is updated.
+    return {
+      action: 'wait',
+      level: 'warn',
+      message: 'The Subveris server does not have the usage endpoint yet (deploy the api function). Usage is kept and sent again later.',
+    };
+  }
+  if (status === 404) {
+    return { action: 'done', level: 'info', message: `Usage not saved: ${serverError || `no subscription matches ${label}`}` };
+  }
+  if (status === 403) {
+    return { action: 'done', level: 'info', message: `Usage not saved: ${serverError || 'your plan does not include usage tracking'}` };
+  }
+  if (status === 400) {
+    return { action: 'done', level: 'warn', message: `Usage not saved (rejected): ${serverError || 'invalid request'}` };
+  }
+  if (status === 401) {
+    return { action: 'stop', level: 'info', message: 'Usage kept: the extension is signed out. Open Subveris to sign in again.' };
+  }
+  return { action: 'retry', level: 'warn', message: `Usage kept for a retry: the server answered ${status}${serverError ? ` (${serverError})` : ''}.` };
+}
+
+globalThis.describeUsageSyncOutcome = describeUsageSyncOutcome;
+globalThis.flushUsageQueue = (...args) => flushUsageQueue(...args);
+
 // Sends queued heartbeats one by one. Delivered, duplicate or permanently
 // rejected events leave the queue; network and server errors keep them for
 // the next alarm (at most USAGE_EVENT_MAX_ATTEMPTS tries within 7 days).
@@ -1308,13 +1354,15 @@ async function flushUsageQueue() {
         break;
       }
 
-      if (response.ok || response.status === 404 || response.status === 403 || response.status === 400) {
-        // 404: the site is no longer one of the user's subscriptions.
-        // 403: the plan no longer includes tracking. 400: malformed (never retried).
+      const body = await response.clone().json().catch(() => ({}));
+      const outcome = describeUsageSyncOutcome(response.status, body, event);
+      if (outcome.level === 'warn') console.warn(`[Background] ${outcome.message}`);
+      else console.info(`[Background] ${outcome.message}`);
+      if (outcome.action === 'done') {
         done.add(event.eventId);
         continue;
       }
-      if (response.status === 401) break;
+      if (outcome.action === 'stop' || outcome.action === 'wait') break;
       failed.add(event.eventId);
       break;
     }

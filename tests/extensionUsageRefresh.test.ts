@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 const store: Record<string, any> = {};
 const fetchCalls: string[] = [];
 let serverSubscriptions: any[] = [];
+let usageSyncAnswer: { status: number; body: any } = { status: 200, body: { success: true } };
 
 beforeAll(async () => {
   globalThis.setInterval = (() => 0) as any;
@@ -40,6 +41,12 @@ beforeAll(async () => {
   vi.stubGlobal('chrome', globalThis.browser);
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     fetchCalls.push(String(url));
+    if (String(url).includes('/api/extension/usage-sync')) {
+      const { status, body } = usageSyncAnswer;
+      const response = { ok: status >= 200 && status < 300, status, json: async () => body } as any;
+      response.clone = () => response;
+      return response;
+    }
     if (String(url).includes('/api/subscriptions')) {
       return { ok: true, status: 200, json: async () => serverSubscriptions } as any;
     }
@@ -103,5 +110,64 @@ describe('usage tracking on a subscription added after the last refresh', () => 
 
     expect(target).toMatchObject({ track: false, reason: 'plan' });
     expect(fetchCalls.length).toBe(before);
+  });
+});
+
+describe('sending measured usage to Subveris', () => {
+  const event = {
+    eventId: 'evt-12345678',
+    subscriptionId: 'sub-netflix',
+    serviceName: 'Netflix',
+    domain: 'netflix.com',
+    usageDate: '2026-12-13',
+    activeSeconds: 120,
+    idleSeconds: 0,
+    backgroundSeconds: 0,
+    newSession: true,
+    createdAt: Date.now(),
+    attempts: 0,
+  };
+
+  async function flushWith(status: number, body: any) {
+    usageSyncAnswer = { status, body };
+    Object.assign(store, { authToken: 'sxs1.payload.sig', subscription_status: 'premium', usageQueue: [{ ...event }] });
+    await (globalThis as any).flushUsageQueue();
+    return store.usageQueue as any[];
+  }
+
+  it('removes the event from the queue and logs it once the server saved it', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const queue = await flushWith(200, { success: true, dailyUsageRecorded: true, dayActiveSeconds: 300 });
+    expect(queue).toEqual([]);
+    expect(info.mock.calls.flat().join(' ')).toContain('Usage saved: Netflix (2026-12-13), 2 min active, 5 min today.');
+  });
+
+  it('keeps the time, without using up retries, when the server has no usage endpoint yet', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const queue = await flushWith(404, { error: 'Not found' });
+    expect(queue).toHaveLength(1);
+    expect(queue[0]).toMatchObject({ eventId: 'evt-12345678', attempts: 0 });
+    expect(warn.mock.calls.flat().join(' ')).toContain('deploy the api function');
+  });
+
+  it('warns when the server could not store the daily total (migration missing)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const queue = await flushWith(200, { success: true, dailyUsageRecorded: false });
+    expect(queue).toEqual([]);
+    expect(warn.mock.calls.flat().join(' ')).toContain('supabase db push');
+  });
+
+  it('drops the event with a reason when no subscription matches', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const queue = await flushWith(404, { error: 'No subscription matched domain netflix.com', domain: 'netflix.com' });
+    expect(queue).toEqual([]);
+    expect(info.mock.calls.flat().join(' ')).toContain('Usage not saved: No subscription matched domain netflix.com');
+  });
+
+  it('counts a retry on a server error', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const queue = await flushWith(500, { error: 'Failed to process extension sync' });
+    expect(queue).toHaveLength(1);
+    expect(queue[0].attempts).toBe(1);
   });
 });

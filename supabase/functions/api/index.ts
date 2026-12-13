@@ -4194,6 +4194,10 @@ runtimeDeno?.serve?.(async (req: Request) => {
         let duplicateEvent = false;
         let countedActiveDay = false;
         let usageDateKey: string | null = null;
+        // Whether the per-day usage row was written; false means the intelligence
+        // migration is missing, which the extension reports in its console.
+        let dailyUsageRecorded = false;
+        let dayActiveSecondsTotal: number | null = null;
         if (matchingSubscription) {
           const timeZone = getRequestTimeZone(url) || "UTC";
           const toSeconds = (value: unknown, max: number) => {
@@ -4235,8 +4239,11 @@ runtimeDeno?.serve?.(async (req: Request) => {
             console.warn("[Extension Sync] Daily usage could not be recorded (is the intelligence migration applied?):", recordError.code || recordError.message);
           } else if (Number(recordedTotal) === -1) {
             duplicateEvent = true;
+            dailyUsageRecorded = true;
           } else {
             dayActiveTotal = Number(recordedTotal);
+            dailyUsageRecorded = hasUsage;
+            dayActiveSecondsTotal = hasUsage ? dayActiveTotal : null;
           }
           await supabase.rpc("touch_usage_tracking", {
             p_user_id: userId,
@@ -4245,7 +4252,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
           }).then(() => undefined, () => undefined);
 
           if (duplicateEvent) {
-            return sendJson({ success: true, duplicate: true, updatedSubscriptionId: matchingSubscription.id });
+            return sendJson({ success: true, duplicate: true, dailyUsageRecorded: true, updatedSubscriptionId: matchingSubscription.id });
           }
 
           // An "active day" starts once a day reaches 60 seconds of real foreground use.
@@ -4342,6 +4349,8 @@ runtimeDeno?.serve?.(async (req: Request) => {
           zeroUsageTriggered,
           countedActiveDay,
           usageDate: usageDateKey,
+          dailyUsageRecorded,
+          dayActiveSeconds: dayActiveSecondsTotal,
           costPerUse: Number(costPerUse.toFixed(2)),
         });
       } catch (error) {
