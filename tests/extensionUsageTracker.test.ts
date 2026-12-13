@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-// Exercises extension/content.js in jsdom: only real foreground interaction
-// counts as active time, an untouched tab is idle, and a hidden tab is
-// background time that never counts as use.
+// Exercises extension/content.js in jsdom: being on the page in a focused
+// window counts as active time (up to 15 minutes without input), a forgotten
+// tab is idle, and a hidden tab is background time that never counts as use.
 const sent: any[] = [];
 let visibility: 'visible' | 'hidden' = 'visible';
 let focused = true;
@@ -81,16 +81,39 @@ describe('content script activity tracker', () => {
     expect(first.eventId).toMatch(/^[A-Za-z0-9:_-]{8,128}$/);
   });
 
-  it('counts an untouched visible tab as idle after 60 seconds', () => {
+  it('counts being on the page as active without touching it, up to 15 minutes', () => {
     sent.length = 0;
     vi.advanceTimersByTime(3 * 60 * 1000);
     const events = heartbeats();
     const active = events.reduce((sum, event) => sum + event.activeSeconds, 0);
     const idle = events.reduce((sum, event) => sum + event.idleSeconds, 0);
-    expect(active).toBeLessThanOrEqual(60);
-    expect(idle).toBeGreaterThanOrEqual(115);
+    expect(active).toBeGreaterThanOrEqual(175);
+    expect(idle).toBe(0);
     // Every report with active time goes to the background, which decides when a visit counts as a use.
     expect(events.every((event) => event.sessionCandidate === event.activeSeconds > 0)).toBe(true);
+  });
+
+  it('counts a tab left open and untouched for over 15 minutes as idle', () => {
+    sent.length = 0;
+    vi.advanceTimersByTime(15 * 60 * 1000);
+    const events = heartbeats();
+    const active = events.reduce((sum, event) => sum + event.activeSeconds, 0);
+    const idle = events.reduce((sum, event) => sum + event.idleSeconds, 0);
+    // 3 of the 15 minutes were used above: 12 more count, the rest is idle.
+    expect(active).toBeGreaterThanOrEqual(12 * 60 - 10);
+    expect(active).toBeLessThanOrEqual(12 * 60 + 10);
+    expect(idle).toBeGreaterThanOrEqual(3 * 60 - 10);
+  });
+
+  it('counts a visible page in a window that is not focused as idle a minute after the last input', () => {
+    interactFor(5);
+    focused = false;
+    sent.length = 0;
+    vi.advanceTimersByTime(3 * 60 * 1000);
+    const events = heartbeats();
+    expect(events.reduce((sum, event) => sum + event.activeSeconds, 0)).toBeLessThanOrEqual(60);
+    expect(events.reduce((sum, event) => sum + event.idleSeconds, 0)).toBeGreaterThanOrEqual(115);
+    focused = true;
   });
 
   it('never counts a hidden, silent tab as use', () => {
@@ -138,9 +161,9 @@ describe('content script activity tracker', () => {
     vi.advanceTimersByTime(2 * 60 * 1000);
     window.dispatchEvent(new Event('pagehide'));
     const active = heartbeats().reduce((sum, event) => sum + event.activeSeconds, 0);
-    // Coming back counts as a minute of attention at most, never the 4 s spent away.
-    expect(active).toBeGreaterThanOrEqual(55);
-    expect(active).toBeLessThanOrEqual(65);
+    // The 2 minutes back on the page count, reading included; the 4 s spent away do not.
+    expect(active).toBeGreaterThanOrEqual(115);
+    expect(active).toBeLessThanOrEqual(120);
     visibility = 'visible';
   });
 

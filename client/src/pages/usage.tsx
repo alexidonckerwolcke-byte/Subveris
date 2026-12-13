@@ -210,8 +210,8 @@ export default function UsagePage() {
               <CardTitle className="flex items-center gap-2 text-lg"><Info className="h-4 w-4" aria-hidden="true" />How usage is measured</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
-              <p><span className="font-semibold text-foreground">Active day:</span> at least one minute of real use — the tab is in front, the window is focused and you scroll, type or click, or audio/video is playing.</p>
-              <p><span className="font-semibold text-foreground">Not counted:</span> a tab left open in the background, or a page left untouched for more than a minute (shown as idle time).</p>
+              <p><span className="font-semibold text-foreground">Active day:</span> at least one minute of real use — the tab is in front and the window is focused (just reading or watching counts too), or audio/video is playing.</p>
+              <p><span className="font-semibold text-foreground">Not counted:</span> a tab left open in the background, or a page left untouched for more than 15 minutes (shown as idle time).</p>
               <p><span className="font-semibold text-foreground">Apps on phone or TV</span> cannot be seen by the browser extension. For those, use “Log a use”, or Subveris shows the usage as unknown rather than unused.</p>
               <p><span className="font-semibold text-foreground">Trends</span> need about two months of data before Subveris calls usage rising or dropping.</p>
               <div className="flex flex-wrap gap-2 pt-1">

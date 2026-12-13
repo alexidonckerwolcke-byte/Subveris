@@ -344,16 +344,21 @@ function getAuthToken() {
 //
 // Only runs on sites that belong to a subscription the user tracks in
 // Subveris. Every 5 seconds the current state is classified:
-//   active     - tab visible + window focused + mouse/keyboard/scroll/touch input
-//                in the last 60 s, or audible media playing (music in a
+//   active     - tab in front of a focused window: being on the page is use,
+//                even without scrolling or clicking (reading, watching), for
+//                up to 15 minutes after the last mouse/keyboard/scroll/touch
+//                input; tab visible in a window that is not focused: 60 s
+//                after the last input; or audible media playing (music in a
 //                background tab is real use of a music service)
-//   idle       - tab visible but nobody touched it for over 60 s and nothing plays
+//   idle       - tab visible past those limits with nothing playing (a tab
+//                left open and forgotten)
 //   background - tab hidden and silent (never counted as use)
 // Time is reported once a minute and when the tab is hidden or closed.
 // ---------------------------------------------------------------------------
 const USAGE_TICK_MS = 5000;
 const USAGE_FLUSH_MS = 60 * 1000;
 const USAGE_INPUT_WINDOW_MS = 60 * 1000;
+const USAGE_PRESENCE_WINDOW_MS = 15 * 60 * 1000;
 const USAGE_MAX_TICK_GAP_MS = 15 * 1000;
 
 const usageTracker = {
@@ -366,6 +371,7 @@ const usageTracker = {
   idleMs: 0,
   backgroundMs: 0,
   lastVisible: null,
+  lastFocused: null,
   tickTimer: null,
   stopped: false,
 };
@@ -394,9 +400,15 @@ function isAudibleMediaPlaying() {
 function classifyUsageState(now) {
   if (isAudibleMediaPlaying()) return 'active';
   if (document.visibilityState !== 'visible') return 'background';
-  const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
-  if (focused && now - usageTracker.lastInputAt <= USAGE_INPUT_WINDOW_MS) return 'active';
-  return 'idle';
+  return isPresentOnPage(now) ? 'active' : 'idle';
+}
+
+// Is someone on this visible page? In front of a focused window, being there
+// counts without touching anything; otherwise only right after input.
+function isPresentOnPage(now, wasFocused = null) {
+  const focused = wasFocused ?? (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
+  const limit = focused ? USAGE_PRESENCE_WINDOW_MS : USAGE_INPUT_WINDOW_MS;
+  return now - usageTracker.lastInputAt <= limit;
 }
 
 function accumulateUsage(now = Date.now()) {
@@ -413,14 +425,16 @@ function accumulateUsage(now = Date.now()) {
   usageTracker.dayKey = today;
   const visibleNow = document.visibilityState === 'visible';
   const wasVisible = usageTracker.lastVisible;
+  const wasFocused = usageTracker.lastFocused;
   usageTracker.lastVisible = visibleNow;
+  usageTracker.lastFocused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
   let state = classifyUsageState(now);
   // The slice since the last tick happened before a tab switch, so judge it
   // by how the tab was then: coming back must not count the time away as use,
   // and leaving must not turn the last seconds spent here into background.
   if (wasVisible === false && visibleNow && !isAudibleMediaPlaying()) state = 'background';
   if (wasVisible === true && !visibleNow && state === 'background') {
-    state = now - usageTracker.lastInputAt <= USAGE_INPUT_WINDOW_MS ? 'active' : 'idle';
+    state = isPresentOnPage(now, wasFocused) ? 'active' : 'idle';
   }
   if (state === 'active') usageTracker.activeMs += elapsed;
   else if (state === 'idle') usageTracker.idleMs += elapsed;
