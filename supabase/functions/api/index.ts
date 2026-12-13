@@ -8,7 +8,7 @@ import {
   getZonedMonthBounds,
   isValidTimeZone,
 } from "../../../shared/month-boundary.ts";
-import { getAdvancedRenewalDateKey, getZonedDateKey } from "../../../shared/renewal-date.js";
+import { getAdvancedRenewalDateKey, getZonedDateKey, renewalKeyOnOrAfter } from "../../../shared/renewal-date.js";
 import { handleAffiliateApiRequest, resolveCheckoutReferral } from "./affiliate.ts";
 import { isAdminRequest } from "./admin-auth.ts";
 import { getStripePlanPriceIds, resolveStripeCheckoutPrice } from "./stripe-price.ts";
@@ -869,16 +869,31 @@ function formatSubscriptionReminderLine(sub: any): string {
   return `<li><strong>${String(sub.name || "Subscription").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</strong>: ${amountText} (${frequencyText}) - Renews on ${humanDate}</li>`;
 }
 
-function shouldSendRenewalReminder(sub: any, daysAhead = 5, now = new Date()): boolean {
+/**
+ * The date a subscription charges next, on or after today, following its own
+ * billing schedule. The stored date may still be in the past when the owner
+ * has not opened the app since it passed, so reminders must not rely on it.
+ */
+export function effectiveRenewalKey(sub: any, now = new Date(), timeZone = "UTC"): string | null {
+  const stored = normalizeSubscriptionDate(sub);
+  const storedKey = stored ? String(stored).match(/^(\d{4}-\d{2}-\d{2})/)?.[1] : null;
+  if (!storedKey) return null;
+  return renewalKeyOnOrAfter(storedKey, String(sub?.frequency || "monthly"), getZonedDateKey(now, timeZone));
+}
+
+// Named apart from the imported shouldSendRenewalReminder (email
+// preferences): a local function with the same name used to hide it, so the
+// preference check always failed and no reminder emails were sent.
+export function isRenewalDueForReminder(sub: any, daysAhead = 5, now = new Date()): boolean {
+  if (!sub || isPendingDetectedSubscription(sub) || sub.deleted_at || sub.deletedAt) return false;
   const status = normalizeSubscriptionStatus(sub.status);
-  if (status === "deleted" || status === "canceled") return false;
   if (!(status === "active" || status === "unused" || status === "to-cancel")) return false;
 
-  const renewalDateStr = normalizeSubscriptionDate(sub);
-  const renewalDate = renewalDateStr ? toDateOnlyLocal(renewalDateStr) : null;
-  if (!renewalDate) return false;
-
-  return isDateInDaysFromNow(renewalDate, daysAhead, now);
+  const renewalKey = effectiveRenewalKey(sub, now);
+  if (!renewalKey) return false;
+  const target = new Date(`${getZonedDateKey(now, "UTC")}T00:00:00Z`);
+  target.setUTCDate(target.getUTCDate() + daysAhead);
+  return renewalKey === target.toISOString().slice(0, 10);
 }
 
 async function loadAllSubscriptionsForRenewal(): Promise<any[]> {
@@ -898,11 +913,12 @@ async function buildRenewalReminderBatches(daysAhead = 5, now = new Date()) {
   const batches: Record<string, any[]> = {};
 
   (subscriptions || []).forEach((sub: any) => {
-    if (!shouldSendRenewalReminder(sub, daysAhead, now)) return;
+    if (!isRenewalDueForReminder(sub, daysAhead, now)) return;
     const userId = sub.user_id;
     if (!userId) return;
     batches[userId] = batches[userId] || [];
-    batches[userId].push(sub);
+    // Show the real upcoming charge date in the email, not a stale stored one.
+    batches[userId].push({ ...sub, next_billing_at: effectiveRenewalKey(sub, now) || sub.next_billing_at });
   });
 
   return batches;
@@ -924,7 +940,7 @@ async function sendRenewalReminders(daysAhead = 5): Promise<{ success: boolean; 
   if (preferencesError) {
     throw new Error(`Could not load renewal email preferences: ${preferencesError.message}`);
   }
-  const preferenceByUserId = new Map(
+  const preferenceByUserId = new Map<string, { user_id: string; email_notifications: boolean | null }>(
     (preferences ?? []).map((preference: { user_id: string; email_notifications: boolean | null }) => [
       preference.user_id,
       preference,
@@ -1438,43 +1454,61 @@ function normalizeSubscriptionRow(sub: any) {
   };
 }
 
-async function advanceOverdueRenewalDates(userId: string, timeZone: string): Promise<void> {
-  const { data: subscriptions, error } = await supabase
-    .from("subscriptions")
-    .select("id, frequency, next_billing_at, status")
-    .eq("user_id", userId)
-    .eq("is_detected", false)
-    .in("status", ["active", "unused", "to-cancel"]);
+// Moves every renewal date that has passed to the next charge date on the
+// subscription's own schedule. It runs on every endpoint that serves renewal
+// dates, so the calendar, dashboard and lists all see the same date no matter
+// which page is opened first. It never throws: a failed update is logged and
+// retried on the next request instead of failing the page.
+async function advanceOverdueRenewalDates(userIds: string | string[], timeZone: string): Promise<void> {
+  const ids = Array.from(new Set((Array.isArray(userIds) ? userIds : [userIds]).filter(Boolean).map(String)));
+  if (!supabase || ids.length === 0) return;
+  const validTimeZone = isValidTimeZone(timeZone) ? timeZone : "UTC";
 
-  if (error) {
-    throw error;
-  }
-
-  const now = new Date();
-  const todayKey = getZonedDateKey(now, timeZone);
-  const currentBillingMonth = todayKey.slice(0, 7);
-  for (const subscription of subscriptions || []) {
-    const nextBillingDate = getAdvancedRenewalDateKey(
-      subscription.next_billing_at,
-      subscription.frequency,
-      now,
-      timeZone,
-    );
-    if (!nextBillingDate) continue;
-
-    const { error: updateError } = await supabase
+  try {
+    const { data: subscriptions, error } = await supabase
       .from("subscriptions")
-      .update({
-        next_billing_at: nextBillingDate,
-        billing_month: currentBillingMonth,
-        updated_at: now.toISOString(),
-      })
-      .eq("id", subscription.id)
-      .eq("user_id", userId);
+      .select("id, user_id, frequency, next_billing_at, status")
+      .in("user_id", ids)
+      .eq("is_detected", false)
+      .is("deleted_at", null)
+      .in("status", ["active", "unused", "to-cancel"]);
 
-    if (updateError) {
-      throw updateError;
+    if (error) {
+      console.warn("[Renewals] Could not load subscriptions to advance:", error.message || error);
+      return;
     }
+
+    const now = new Date();
+    const todayKey = getZonedDateKey(now, validTimeZone);
+    const currentBillingMonth = todayKey.slice(0, 7);
+    for (const subscription of subscriptions || []) {
+      const nextBillingDate = getAdvancedRenewalDateKey(
+        subscription.next_billing_at,
+        subscription.frequency,
+        now,
+        validTimeZone,
+      );
+      if (!nextBillingDate) continue;
+
+      // Only update the row if it still holds the date we read, so two
+      // requests at the same time cannot move it forward twice.
+      const { error: updateError } = await supabase
+        .from("subscriptions")
+        .update({
+          next_billing_at: nextBillingDate,
+          billing_month: currentBillingMonth,
+          updated_at: now.toISOString(),
+        })
+        .eq("id", subscription.id)
+        .eq("user_id", subscription.user_id)
+        .eq("next_billing_at", subscription.next_billing_at);
+
+      if (updateError) {
+        console.warn("[Renewals] Could not advance renewal date", subscription.id, updateError.message || updateError);
+      }
+    }
+  } catch (err) {
+    console.warn("[Renewals] Advancing renewal dates failed:", err);
   }
 }
 
@@ -4785,6 +4819,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
     // Metrics
     if (pathname === "/metrics" && req.method === "GET") {
       const userId = await extractUserId(req);
+      if (userId) await advanceOverdueRenewalDates(userId, getRequestTimeZone(url) || "UTC");
       // If no user, return empty for dev purposes
       if (!userId) {
         return sendJson({
@@ -6957,6 +6992,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     if (pathname === "/spending/monthly" && req.method === "GET") {
       const userId = await extractUserId(req);
+      if (userId) await advanceOverdueRenewalDates(userId, getRequestTimeZone(url) || "UTC");
       if (!userId) {
         console.warn("[spending/monthly] No userId found");
         return sendJson([]);
@@ -7473,6 +7509,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
         }
       } else {
         // Personal mode: get user's subscriptions
+        await advanceOverdueRenewalDates(userId, getRequestTimeZone(url) || "UTC");
         const { subscriptions: userSubs } = await loadSubscriptions(userId);
         subscriptions = userSubs;
       }
@@ -7671,6 +7708,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
         return sendJson([]);
       }
 
+      await advanceOverdueRenewalDates(userId, getRequestTimeZone(url) || "UTC");
       const { subscriptions } = await loadSubscriptions(userId);
       return sendJson(buildCalendarEvents(subscriptions));
     }
@@ -7812,11 +7850,12 @@ runtimeDeno?.serve?.(async (req: Request) => {
         console.warn("[Family Data] Could not load family owner timezone; using UTC.", error);
       }
       url.searchParams.set("timeZone", familyTimeZone);
+      await advanceOverdueRenewalDates(showFamilyData ? memberIds : [userId], familyTimeZone);
 
       if (!showFamilyData && isOwner) {
         const { data: personalSubscriptions, error: personalSubsError } = await supabase
           .from("subscriptions")
-          .select("id, user_id, name, category, amount, currency, frequency, next_billing_at, billing_month, status, usage_count, monthly_usage_count, usage_month, total_active_seconds, last_used_at, logo_url, description, is_detected, scheduled_cancellation_date, cancellation_url, cancellation_confirmed_at, estimated_monthly_savings, estimated_annual_savings, deleted_at, website_domain, website_url")
+          .select("id, user_id, name, category, amount, currency, frequency, next_billing_at, billing_month, status, usage_count, monthly_usage_count, usage_month, total_active_seconds, last_used_at, logo_url, description, is_detected, scheduled_cancellation_date, cancellation_url, cancellation_confirmed_at, estimated_monthly_savings, estimated_annual_savings, deleted_at, website_domain, website_url, created_at")
           .eq("user_id", userId);
 
         if (personalSubsError) {
@@ -7976,7 +8015,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
       const includeDetected = url.searchParams.get("includeDetected") === "true";
       let allSubscriptionsQuery = supabase
         .from("subscriptions")
-          .select("id, user_id, name, category, amount, currency, frequency, next_billing_at, billing_month, status, usage_count, monthly_usage_count, usage_month, total_active_seconds, last_used_at, logo_url, description, is_detected, scheduled_cancellation_date, cancellation_url, cancellation_confirmed_at, estimated_monthly_savings, estimated_annual_savings, deleted_at, website_domain, website_url")
+          .select("id, user_id, name, category, amount, currency, frequency, next_billing_at, billing_month, status, usage_count, monthly_usage_count, usage_month, total_active_seconds, last_used_at, logo_url, description, is_detected, scheduled_cancellation_date, cancellation_url, cancellation_confirmed_at, estimated_monthly_savings, estimated_annual_savings, deleted_at, website_domain, website_url, created_at")
         .in("user_id", memberIds);
       if (!includeDetected) {
         allSubscriptionsQuery = allSubscriptionsQuery.eq("is_detected", false);
@@ -8307,6 +8346,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
     if (pathname === "/spending/category" && req.method === "GET") {
       const userId = await extractUserId(req);
+      if (userId) await advanceOverdueRenewalDates(userId, getRequestTimeZone(url) || "UTC");
       if (!userId) {
         return sendJson([]);
       }

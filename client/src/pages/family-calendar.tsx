@@ -10,7 +10,7 @@ import { useFamilyDataMode } from "@/hooks/use-family-data";
 import { getVisibleFamilySubscriptions } from "@/lib/family-data";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch } from "@/lib/api";
-import { dedupeById, formatDateLocal, isSubscriptionDeleted, parseDateOnlyLocal } from "@/lib/utils";
+import { dedupeById, isSubscriptionDeleted } from "@/lib/utils";
 import type { Subscription, CalendarEvent } from "@shared/schema";
 
 export default function FamilyCalendarPage() {
@@ -84,38 +84,14 @@ export default function FamilyCalendarPage() {
 
   const loading = subsLoading || eventsLoading;
 
+  // Renewals are drawn by the calendar from each subscription's schedule;
+  // stored events only add other event types.
   const familyCalendarEvents = useMemo(() => {
     const approvedSubscriptionIds = new Set(normalizedSubscriptions.map((subscription) => String(subscription.id)));
-    const approvedCalendarEvents = calendarEvents.filter((event) =>
+    return calendarEvents.filter((event) =>
       !event.subscriptionId || approvedSubscriptionIds.has(String(event.subscriptionId))
     );
-
-    if (showFamilyData === true) {
-      const renewalEvents = normalizedSubscriptions
-        .filter((sub) => sub && !isSubscriptionDeleted(sub) && sub.isDetected !== true && (sub as any).is_detected !== true && (sub.status === 'active' || sub.status === 'unused') && sub.nextBillingDate)
-        .map((sub) => {
-          const eventDate = typeof sub.nextBillingDate === 'string'
-            ? sub.nextBillingDate.split('T')[0]
-            : formatDateLocal(new Date(sub.nextBillingDate));
-
-          return {
-            id: `renewal-${sub.id}`,
-            subscriptionId: sub.id,
-            eventDate,
-            title: `${sub.name} Renewal`,
-            eventType: 'renewal',
-            amount: sub.amount,
-            userId: sub.userId,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          } as CalendarEvent;
-        });
-
-      const merged = [...renewalEvents, ...approvedCalendarEvents];
-      return dedupeById(merged);
-    }
-    return approvedCalendarEvents;
-  }, [showFamilyData, normalizedSubscriptions, calendarEvents]);
+  }, [normalizedSubscriptions, calendarEvents]);
 
   return (
     <div className="flex-1 overflow-auto">
@@ -148,7 +124,7 @@ export default function FamilyCalendarPage() {
               </Card>
             ) : (
               <SubscriptionCalendar
-                subscriptions={subscriptions}
+                subscriptions={normalizedSubscriptions}
                 calendarEvents={familyCalendarEvents}
               />
             )}

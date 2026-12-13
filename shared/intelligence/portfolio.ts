@@ -1,3 +1,4 @@
+import { renewalKeyOnOrAfter } from "../renewal-date.js";
 import { buildAlerts, DEFAULT_ALERT_PREFERENCES, type AlertPreferences, type IntelligenceAlert, type UpcomingRenewal } from "./alerts.ts";
 import { matchCatalogService } from "./catalog.ts";
 import { normalizeCurrency, normalizeFrequency, round2, subscriptionMonthlyCost, toUSD } from "./money.ts";
@@ -92,36 +93,12 @@ export function toRecommendationAction(row: any): RecommendationAction {
 
 // ---------- Renewals ----------
 
-function addPeriod(date: Date, frequency: string): Date {
-  const next = new Date(date.getTime());
-  switch (frequency) {
-    case "weekly":
-      next.setUTCDate(next.getUTCDate() + 7);
-      break;
-    case "quarterly":
-      next.setUTCMonth(next.getUTCMonth() + 3);
-      break;
-    case "yearly":
-      next.setUTCFullYear(next.getUTCFullYear() + 1);
-      break;
-    default:
-      next.setUTCMonth(next.getUTCMonth() + 1);
-  }
-  return next;
-}
-
-/** Next charge date on or after today (advancing stale dates by the billing period). */
+/** Next charge date on or after today (advancing stale dates by the billing period, without month-end drift). */
 export function nextRenewalKey(sub: IntelSubscription, todayKey: string): string | null {
   if (!sub.nextBillingAt) return null;
-  const match = String(sub.nextBillingAt).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const match = String(sub.nextBillingAt).match(/^(\d{4}-\d{2}-\d{2})/);
   if (!match) return null;
-  let date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-  let guard = 0;
-  while (date.toISOString().slice(0, 10) < todayKey && guard < 600) {
-    date = addPeriod(date, sub.frequency);
-    guard += 1;
-  }
-  return date.toISOString().slice(0, 10);
+  return renewalKeyOnOrAfter(match[1], sub.frequency, todayKey);
 }
 
 export function upcomingRenewals(subs: IntelSubscription[], todayKey: string, withinDays = 30): UpcomingRenewal[] {

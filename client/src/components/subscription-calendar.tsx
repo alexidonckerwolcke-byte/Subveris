@@ -1,11 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Calendar, ChevronLeft, ChevronRight, Edit2 } from 'lucide-react';
 import type { CalendarEvent, Subscription } from '@shared/schema';
 import { useCurrency, type Currency } from '@/lib/currency-context';
-import { advanceDateByFrequency, dedupeById, formatDate, parseDateOnlyLocal } from '@/lib/utils';
+import { dedupeById, formatDate } from '@/lib/utils';
+import {
+  accountTodayKey,
+  addDaysToKey,
+  buildRenewalEvents,
+  nextRenewalKeyFor,
+} from '@/lib/renewal-calendar';
 import {
   Dialog,
   DialogContent,
@@ -17,123 +23,116 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-function formatDateLocal(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const UPCOMING_DAYS = 60;
+
+function monthKeyRange(year: number, monthIndex: number) {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  return {
+    fromKey: `${year}-${pad(monthIndex + 1)}-01`,
+    toKey: `${year}-${pad(monthIndex + 1)}-${pad(lastDay)}`,
+  };
 }
 
 interface SubscriptionCalendarProps {
   subscriptions?: Subscription[];
+  /** Extra events (trial ends, custom). Renewals are generated from `subscriptions`. */
   calendarEvents?: CalendarEvent[];
+  /** @deprecated The calendar always opens on the current month. */
   initialDate?: string;
   onEventCreate?: (event: Partial<CalendarEvent>) => void;
   onEventDelete?: (eventId: string) => void;
   onRenewalDateChange?: (subscriptionId: string, newDate: string) => void;
+  /** Whether the viewer may change this subscription's renewal date (only its owner can). */
+  canEditSubscription?: (subscription: Subscription) => boolean;
 }
 
 export function SubscriptionCalendar({
   subscriptions = [],
   calendarEvents = [],
-  initialDate,
-  onEventCreate,
   onEventDelete,
   onRenewalDateChange,
+  canEditSubscription,
 }: SubscriptionCalendarProps) {
   const { formatAmount } = useCurrency();
-  const [currentDate, setCurrentDate] = useState(parseDateOnlyLocal(initialDate) ?? new Date());
-  const [monthView, setMonthView] = useState<CalendarEvent[][]>([]);
-  const [editingEvent, setEditingEvent] = useState<{ event: CalendarEvent; subscription: Subscription } | null>(null);
+  const todayKey = accountTodayKey();
+  const [currentDate, setCurrentDate] = useState(() => {
+    const [year, month] = todayKey.split('-').map(Number);
+    return new Date(year, month - 1, 1);
+  });
+  const [editingSubscription, setEditingSubscription] = useState<Subscription | null>(null);
   const [newDate, setNewDate] = useState('');
 
-  // Debug: Log what we're receiving
-  console.log('[SubscriptionCalendar] Component received:', {
-    eventCount: calendarEvents.length,
-    events: calendarEvents.map(e => ({ id: e.id, title: e.title, eventDate: e.eventDate, type: e.eventType })),
-  });
+  const subscriptionById = useMemo(
+    () => new Map(subscriptions.map((subscription) => [String(subscription.id), subscription])),
+    [subscriptions],
+  );
 
-  // Generate calendar grid for current month
-  useEffect(() => {
-    const year = currentDate.getFullYear();
-    const month = currentDate.getMonth();
+  // Stored renewal events are replaced by the generated schedule; keep only
+  // other event types, or renewals of subscriptions we cannot see.
+  const otherEvents = useMemo(
+    () => dedupeById(calendarEvents).filter((event) =>
+      event.eventType !== 'renewal' || !event.subscriptionId || !subscriptionById.has(String(event.subscriptionId))
+    ).map((event) => ({ ...event, eventDate: String(event.eventDate).slice(0, 10) })),
+    [calendarEvents, subscriptionById],
+  );
 
-    // Create events map for easy lookup
-    const eventMap = new Map<string, CalendarEvent[]>();
-    calendarEvents.forEach((event) => {
-      const dateKey = event.eventDate;
-      if (!eventMap.has(dateKey)) {
-        eventMap.set(dateKey, []);
-      }
-      eventMap.get(dateKey)?.push(event);
-    });
+  const year = currentDate.getFullYear();
+  const monthIndex = currentDate.getMonth();
+  const { fromKey, toKey } = monthKeyRange(year, monthIndex);
 
-    console.log('[SubscriptionCalendar] Event map created:', {
-      eventMapSize: eventMap.size,
-      dateKeys: Array.from(eventMap.keys()),
-      mappedEvents: Array.from(eventMap.entries()).map(([date, events]) => ({ date, count: events.length, titles: events.map(e => e.title) })),
-    });
+  const monthEvents = useMemo(() => {
+    const generated = buildRenewalEvents(subscriptions, fromKey, toKey);
+    const extra = otherEvents.filter((event) => event.eventDate >= fromKey && event.eventDate <= toKey);
+    return [...generated, ...extra];
+  }, [subscriptions, otherEvents, fromKey, toKey]);
 
-    // Generate calendar grid
-    const firstDay = new Date(year, month, 1);
-    const lastDay = new Date(year, month + 1, 0);
-    const startDate = new Date(firstDay);
-    startDate.setDate(startDate.getDate() - firstDay.getDay());
-
-    const grid: CalendarEvent[][] = [];
-    let currentGrid: CalendarEvent[] = [];
-
-    for (let i = 0; i < 42; i++) {
-      const dateStr = formatDateLocal(startDate);
-      const dayEvents = eventMap.get(dateStr) || [];
-      currentGrid.push(...dayEvents);
-
-      if (currentGrid.length > 0 && (i + 1) % 7 === 0) {
-        grid.push(currentGrid);
-        currentGrid = [];
-      }
-      startDate.setDate(startDate.getDate() + 1);
+  const eventsByDay = useMemo(() => {
+    const map = new Map<string, CalendarEvent[]>();
+    for (const event of monthEvents) {
+      const list = map.get(event.eventDate) ?? [];
+      list.push(event);
+      map.set(event.eventDate, list);
     }
+    return map;
+  }, [monthEvents]);
 
-    setMonthView(grid);
-  }, [currentDate, calendarEvents]);
+  const upcomingEvents = useMemo(() => {
+    const untilKey = addDaysToKey(todayKey, UPCOMING_DAYS);
+    const generated = buildRenewalEvents(subscriptions, todayKey, untilKey);
+    const extra = otherEvents.filter((event) => event.eventDate >= todayKey && event.eventDate <= untilKey);
+    return [...generated, ...extra]
+      .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.title.localeCompare(b.title))
+      .slice(0, 5);
+  }, [subscriptions, otherEvents, todayKey]);
 
-  const getDaysInMonth = () => {
-    return new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate();
+  const getDaysInMonth = () => new Date(year, monthIndex + 1, 0).getDate();
+  const getFirstDayOfMonth = () => new Date(year, monthIndex, 1).getDay();
+
+  const handlePrevMonth = () => setCurrentDate(new Date(year, monthIndex - 1, 1));
+  const handleNextMonth = () => setCurrentDate(new Date(year, monthIndex + 1, 1));
+  const handleToday = () => {
+    const [todayYear, todayMonth] = todayKey.split('-').map(Number);
+    setCurrentDate(new Date(todayYear, todayMonth - 1, 1));
   };
+  const isViewingCurrentMonth = todayKey.slice(0, 7) === fromKey.slice(0, 7);
 
-  const getFirstDayOfMonth = () => {
-    return new Date(currentDate.getFullYear(), currentDate.getMonth(), 1).getDay();
-  };
-
-  const handlePrevMonth = () => {
-    setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() - 1));
-  };
-
-  const handleNextMonth = () => {
-    setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() + 1));
-  };
+  const canEdit = (subscription: Subscription | undefined): subscription is Subscription =>
+    Boolean(subscription && onRenewalDateChange && (!canEditSubscription || canEditSubscription(subscription)));
 
   const handleEditRenewalDate = (event: CalendarEvent) => {
-    if (event.id.startsWith('renewal-')) {
-      const subscriptionId = event.id.replace('renewal-', '');
-      const subscription = subscriptions.find(s => s.id === subscriptionId);
-      if (subscription) {
-        // Auto-advance renewal date if it's in the past
-        let renewalDate = parseDateOnlyLocal(event.eventDate) ?? parseDateOnlyLocal(new Date()) ?? new Date(event.eventDate);
-        const today = parseDateOnlyLocal(new Date()) ?? new Date();
-        if (event.eventType === 'renewal' && renewalDate < today) {
-          while (renewalDate < today) {
-            renewalDate = advanceDateByFrequency(renewalDate, subscription.frequency || 'monthly');
-          }
-        }
-        setEditingEvent({ event, subscription });
-        setNewDate(formatDateLocal(renewalDate));
-      }
-    }
+    if (event.eventType !== 'renewal') return;
+    const subscription = subscriptionById.get(String(event.subscriptionId));
+    if (!canEdit(subscription)) return;
+    // The dialog edits the next charge; every later charge follows it.
+    setEditingSubscription(subscription);
+    setNewDate(nextRenewalKeyFor(subscription, todayKey) ?? event.eventDate);
   };
 
   const handleSaveRenewalDate = () => {
-    if (editingEvent && onRenewalDateChange && newDate) {
-      onRenewalDateChange(editingEvent.subscription.id, newDate);
-      setEditingEvent(null);
+    if (editingSubscription && onRenewalDateChange && /^\d{4}-\d{2}-\d{2}$/.test(newDate)) {
+      onRenewalDateChange(String(editingSubscription.id), newDate);
+      setEditingSubscription(null);
       setNewDate('');
     }
   };
@@ -167,14 +166,8 @@ export function SubscriptionCalendar({
   const daysInMonth = getDaysInMonth();
   for (let day = 1; day <= daysInMonth; day++) {
     // Create date string in YYYY-MM-DD format without timezone issues
-    const month = String(currentDate.getMonth() + 1).padStart(2, '0');
-    const dayStr = String(day).padStart(2, '0');
-    const dateStr = `${currentDate.getFullYear()}-${month}-${dayStr}`;
-    const dayEvents = calendarEvents.filter((e) => {
-      // Normalize event date to YYYY-MM-DD format
-      const eventDateStr = e.eventDate.includes('T') ? e.eventDate.split('T')[0] : e.eventDate;
-      return eventDateStr === dateStr;
-    });
+    const dateStr = `${fromKey.slice(0, 8)}${String(day).padStart(2, '0')}`;
+    const dayEvents = eventsByDay.get(dateStr) ?? [];
 
     // Push all events for the day (or null if no events)
     week.push(dayEvents.length > 0 ? dayEvents : null);
@@ -202,7 +195,13 @@ export function SubscriptionCalendar({
             Renewal Calendar
           </CardTitle>
           <div className="flex items-center justify-between gap-2 sm:justify-end">
+            {!isViewingCurrentMonth && (
+              <Button variant="outline" size="sm" onClick={handleToday} className="h-8">
+                Today
+              </Button>
+            )}
             <Button
+              aria-label="Previous month"
               variant="outline"
               size="sm"
               onClick={handlePrevMonth}
@@ -212,6 +211,7 @@ export function SubscriptionCalendar({
             </Button>
             <span className="min-w-32 text-center font-medium text-sm sm:min-w-40">{monthName}</span>
             <Button
+              aria-label="Next month"
               variant="outline"
               size="sm"
               onClick={handleNextMonth}
@@ -243,11 +243,9 @@ export function SubscriptionCalendar({
                 {week.map((dayEvents, dayIdx) => {
                   const dayOfMonth = weekIdx * 7 + dayIdx - getFirstDayOfMonth() + 1;
                   const isCurrentMonth = dayOfMonth > 0 && dayOfMonth <= daysInMonth;
-                  const isToday =
-                    isCurrentMonth &&
-                    dayOfMonth === new Date().getDate() &&
-                    currentDate.getMonth() === new Date().getMonth() &&
-                    currentDate.getFullYear() === new Date().getFullYear();
+                  const dayKey = `${fromKey.slice(0, 8)}${String(dayOfMonth).padStart(2, '0')}`;
+                  const isToday = isCurrentMonth && dayKey === todayKey;
+                  const isPast = isCurrentMonth && dayKey < todayKey;
 
                   return (
                     <div
@@ -263,25 +261,30 @@ export function SubscriptionCalendar({
                           </div>
                           {dayEvents && dayEvents.length > 0 && (
                             <div className="space-y-1 flex flex-col gap-1">
-                              {dayEvents.map((event) => (
-                                <div 
+                              {dayEvents.map((event) => {
+                                const eventSubscription = subscriptionById.get(String(event.subscriptionId));
+                                const editable = event.eventType === 'renewal' && canEdit(eventSubscription);
+                                return (
+                                <div
                                   key={event.id}
-                                  className="cursor-pointer group"
-                                  onClick={() => handleEditRenewalDate(event)}
+                                  className={`group ${editable ? 'cursor-pointer' : ''} ${isPast ? 'opacity-60' : ''}`}
+                                  title={isPast ? 'Already charged' : undefined}
+                                  onClick={editable ? () => handleEditRenewalDate(event) : undefined}
                                 >
                                   <Badge className={`block max-w-full whitespace-normal break-words text-left text-xs leading-tight py-0 px-1 ${getEventColor(event.eventType)}`}>
                                     {event.title}
                                   </Badge>
-                                  {event.amount && (
+                                  {event.amount ? (
                                     <div className="text-xs text-muted-foreground mt-0.5">
-                                      {formatAmount(event.amount, subscriptions?.find(s => s.id === event.subscriptionId)?.currency as Currency)}
+                                      {formatAmount(event.amount, eventSubscription?.currency as Currency)}
                                     </div>
-                                  )}
-                                  {event.eventType === 'renewal' && (
+                                  ) : null}
+                                  {editable && (
                                     <Button
+                                      aria-label={`Change the renewal date of ${eventSubscription?.name ?? 'this subscription'}`}
                                       variant="ghost"
                                       size="sm"
-                                      className="h-5 w-5 p-0 opacity-0 group-hover:opacity-100 mt-0.5"
+                                      className="h-5 w-5 p-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 mt-0.5"
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         handleEditRenewalDate(event);
@@ -291,7 +294,8 @@ export function SubscriptionCalendar({
                                     </Button>
                                   )}
                                 </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -306,54 +310,51 @@ export function SubscriptionCalendar({
 
           {/* Events Summary */}
           <div className="space-y-2">
-            <h3 className="text-sm font-semibold">Upcoming Events</h3>
+            <h3 className="text-sm font-semibold">Upcoming charges</h3>
             <div className="space-y-2 max-h-48 overflow-y-auto">
-                {dedupeById(calendarEvents).length === 0 ? (
-                <p className="text-sm text-muted-foreground">No events scheduled</p>
+              {upcomingEvents.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No charges in the next {UPCOMING_DAYS} days</p>
               ) : (
-                  dedupeById(calendarEvents)
-                  .sort((a, b) => {
-                    const aDate = parseDateOnlyLocal(a.eventDate) ?? new Date(a.eventDate);
-                    const bDate = parseDateOnlyLocal(b.eventDate) ?? new Date(b.eventDate);
-                    return aDate.getTime() - bDate.getTime();
-                  })
-                  .slice(0, 5)
-                  .map((event) => {
-                    const subscription = subscriptions.find((s) => s.id === event.subscriptionId);
-                    return (
-                      <div key={event.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded border border-border bg-muted/5 p-2 text-sm">
-                        <div className="min-w-0 flex-1">
-                          <div className="break-words font-medium text-foreground">{event.title}</div>
-                          <div className="break-words text-xs text-muted-foreground">
-                            {formatDate(event.eventDate)} • <span className="font-semibold text-foreground">{subscription?.name}</span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {event.amount && <span className="font-medium text-foreground">{formatAmount(event.amount, subscription?.currency as Currency)}</span>}
-                          {event.eventType === 'renewal' && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleEditRenewalDate(event)}
-                              className="h-6 w-6 p-0 text-foreground hover:bg-muted"
-                            >
-                              <Edit2 className="h-4 w-4" />
-                            </Button>
-                          )}
-                          {onEventDelete && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => onEventDelete(event.id)}
-                              className="h-6 w-6 p-0"
-                            >
-                              ×
-                            </Button>
-                          )}
+                upcomingEvents.map((event) => {
+                  const subscription = subscriptionById.get(String(event.subscriptionId));
+                  const editable = event.eventType === 'renewal' && canEdit(subscription);
+                  return (
+                    <div key={event.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded border border-border bg-muted/5 p-2 text-sm">
+                      <div className="min-w-0 flex-1">
+                        <div className="break-words font-medium text-foreground">{event.title}</div>
+                        <div className="break-words text-xs text-muted-foreground">
+                          {formatDate(event.eventDate)}
+                          {subscription?.name ? <> • <span className="font-semibold text-foreground">{subscription.name}</span></> : null}
                         </div>
                       </div>
-                    );
-                  })
+                      <div className="flex items-center gap-2">
+                        {event.amount ? <span className="font-medium text-foreground">{formatAmount(event.amount, subscription?.currency as Currency)}</span> : null}
+                        {editable && (
+                          <Button
+                            aria-label={`Change the renewal date of ${subscription?.name ?? 'this subscription'}`}
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleEditRenewalDate(event)}
+                            className="h-6 w-6 p-0 text-foreground hover:bg-muted"
+                          >
+                            <Edit2 className="h-4 w-4" />
+                          </Button>
+                        )}
+                        {onEventDelete && event.eventType !== 'renewal' && (
+                          <Button
+                            aria-label="Delete event"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => onEventDelete(event.id)}
+                            className="h-6 w-6 p-0"
+                          >
+                            ×
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
@@ -361,17 +362,17 @@ export function SubscriptionCalendar({
       </CardContent>
 
       {/* Edit Renewal Date Dialog */}
-      <Dialog open={!!editingEvent} onOpenChange={(open) => !open && setEditingEvent(null)}>
+      <Dialog open={!!editingSubscription} onOpenChange={(open) => !open && setEditingSubscription(null)}>
         <DialogContent aria-describedby="edit-renewal-desc">
           <DialogHeader>
-            <DialogTitle>Edit Renewal Date</DialogTitle>
+            <DialogTitle>Change the next renewal date</DialogTitle>
             <DialogDescription id="edit-renewal-desc">
-              Update the renewal date for {editingEvent?.subscription.name}
+              Next charge of {editingSubscription?.name}. Every later charge follows this date.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label htmlFor="renewal-date">Renewal Date</Label>
+              <Label htmlFor="renewal-date">Next renewal date</Label>
               <Input
                 id="renewal-date"
                 type="date"
@@ -379,18 +380,18 @@ export function SubscriptionCalendar({
                 onChange={(e) => setNewDate(e.target.value)}
               />
             </div>
-            {editingEvent && (
+            {editingSubscription && (
               <div className="text-sm text-muted-foreground">
-                <p>Amount: {formatAmount(editingEvent.event.amount || editingEvent.subscription.amount, editingEvent.subscription.currency as Currency)}</p>
-                <p>Billing Frequency: {editingEvent.subscription.frequency}</p>
+                <p>Amount: {formatAmount(editingSubscription.amount, editingSubscription.currency as Currency)}</p>
+                <p>Billing frequency: {editingSubscription.frequency}</p>
               </div>
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEditingEvent(null)}>
+            <Button variant="outline" onClick={() => setEditingSubscription(null)}>
               Cancel
             </Button>
-            <Button onClick={handleSaveRenewalDate}>Save Changes</Button>
+            <Button onClick={handleSaveRenewalDate} disabled={!/^\d{4}-\d{2}-\d{2}$/.test(newDate)}>Save date</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

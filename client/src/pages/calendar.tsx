@@ -2,16 +2,16 @@ import { SubscriptionCalendar } from "@/components/subscription-calendar";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useFamilyDataMode } from "@/hooks/use-family-data";
 import type { Subscription, CalendarEvent } from "@shared/schema";
-import { useMemo, useEffect, useRef } from "react";
+import { useMemo } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch } from "@/lib/api";
 import { apiRequest } from "@/lib/queryClient";
 import { getVisibleFamilySubscriptions, isSubscriptionOwnedByUser } from "@/lib/family-data";
-import { advanceDateByFrequency, dedupeById, formatDateLocal, getAdvancedRenewalDateIfNeeded, isSubscriptionDeleted, parseDateOnlyLocal } from "@/lib/utils";
+import { dedupeById, isSubscriptionDeleted } from "@/lib/utils";
+import { accountTodayKey, addDaysToKey, buildRenewalEvents } from "@/lib/renewal-calendar";
 
 export default function Calendar() {
   const queryClient = useQueryClient();
-  const autoAdvanceInProgress = useRef(false);
   const { user } = useAuth();
   const { familyGroupId, showFamilyData } = useFamilyDataMode();
 
@@ -80,7 +80,6 @@ export default function Calendar() {
     },
     // Optimistic update so UI reflects change immediately
     onMutate: async ({ subscriptionId, newDate }: { subscriptionId: string; newDate: string; autoAdvanced?: boolean }) => {
-      console.log('[calendar] onMutate', { subscriptionId, newDate });
       await queryClient.cancelQueries({ queryKey: ["/api/subscriptions"] });
       const previous = queryClient.getQueryData<Subscription[]>(["/api/subscriptions"]);
       queryClient.setQueryData(["/api/subscriptions"], (old?: Subscription[]) => {
@@ -95,8 +94,7 @@ export default function Calendar() {
         queryClient.setQueryData(["/api/subscriptions"], context.previous);
       }
     },
-    onSuccess: (data) => {
-      console.log('[calendar] update success', data);
+    onSuccess: () => {
       // invalidate both normal and paginated subscriptions queries
       queryClient.invalidateQueries({ queryKey: ["/api/subscriptions"], exact: false });
       queryClient.invalidateQueries({ queryKey: ["/api/calendar-events"] });
@@ -112,182 +110,15 @@ export default function Calendar() {
     },
   });
 
-  // Automatically advance nextBillingDate for subscriptions whose date is in the past.
-  useEffect(() => {
-    if (!subscriptions.length || autoAdvanceInProgress.current) return;
-
-    const today = parseDateOnlyLocal(new Date());
-    if (!today) return;
-
-    // Process the currently visible subscriptions, including family member
-    // subscriptions when family mode is active. Only the account that owns
-    // each subscription can update its renewal date.
-    autoAdvanceInProgress.current = true;
-    (async () => {
-      let didAdvance = false;
-      try {
-        for (const sub of subscriptions) {
-          try {
-            if (!isSubscriptionOwnedByUser(sub, user?.id)) continue;
-
-            const billingDateField = (sub as any).nextBillingDate || (sub as any).next_billing_date || (sub as any).next_billing_at || (sub as any).next_billing || (sub as any).next_billingDate;
-            if (!billingDateField) continue;
-            const renewalDate = parseDateOnlyLocal(billingDateField);
-            if (!renewalDate) continue;
-            const raw = typeof billingDateField === 'string' ? billingDateField.split('T')[0] : formatDateLocal(renewalDate);
-
-            // Subscriptions marked to cancel may still renew until cancellation completes.
-            if (!(sub.status === 'active' || sub.status === 'unused' || sub.status === 'to-cancel')) continue;
-
-            const nextAdvanceDate = getAdvancedRenewalDateIfNeeded(billingDateField, sub.frequency || 'monthly', today);
-            if (!nextAdvanceDate) continue;
-
-            const newDateStr = formatDateLocal(nextAdvanceDate);
-            if (newDateStr !== raw) {
-              console.log('[calendar] auto-advancing', sub.id, raw, '->', newDateStr);
-              await updateRenewalDateMutation.mutateAsync({
-                subscriptionId: sub.id,
-                newDate: newDateStr,
-                autoAdvanced: true,
-              });
-              didAdvance = true;
-            }
-          } catch (err) {
-            console.error('[calendar] auto-advance failed', sub.id, err);
-          }
-        }
-      } finally {
-        autoAdvanceInProgress.current = false;
-        if (didAdvance) {
-          queryClient.invalidateQueries({ queryKey: ["/api/subscriptions"] });
-          queryClient.invalidateQueries({ queryKey: ["/api/calendar-events"] });
-          if (familyGroupId) {
-            queryClient.invalidateQueries({ queryKey: ["/api/family-groups", familyGroupId, "family-data"] });
-          }
-        }
-      }
-    })();
-
-  }, [subscriptions, updateRenewalDateMutation, queryClient, familyGroupId, user?.id]);
-
-  // Combine calendar events with subscription renewal dates using useMemo
-  const calendarEventsWithRenewals = useMemo(() => {
-    console.log('[calendar] Creating renewal events from subscriptions:', {
-      totalSubscriptions: subscriptions.length,
-      subscriptionsWithDates: subscriptions.filter(s => s.nextBillingDate).length,
-      subscriptions: subscriptions.map(s => ({
-        id: s.id,
-        name: s.name,
-        status: s.status,
-        nextBillingDate: s.nextBillingDate,
-        allKeys: Object.keys(s),
-      })),
-    });
-    
-    // Debug: show what fields the subscription actually has
-    if (subscriptions.length > 0 && !subscriptions[0].nextBillingDate) {
-      console.log('[calendar] FIRST SUBSCRIPTION HAS NO nextBillingDate', subscriptions[0]);
-    }
-
-    const renewalEvents: CalendarEvent[] = subscriptions.reduce<CalendarEvent[]>((acc, sub) => {
-      if (!(sub.status === 'active' || sub.status === 'unused' || sub.status === 'to-cancel') || !sub.nextBillingDate) {
-        return acc;
-      }
-
-      let dateOnly: string;
-      if (typeof sub.nextBillingDate === 'string') {
-        dateOnly = sub.nextBillingDate.split('T')[0];
-      } else {
-        const date = new Date(sub.nextBillingDate);
-        if (isNaN(date.getTime())) {
-          console.warn('[calendar] Invalid date for subscription', sub.id, sub.nextBillingDate);
-          return acc;
-        }
-        dateOnly = formatDateLocal(date);
-      }
-
-      acc.push({
-        id: `renewal-${sub.id}`,
-        subscriptionId: sub.id,
-        eventDate: dateOnly,
-        title: `${sub.name} Renewal`,
-        eventType: 'renewal',
-        amount: sub.amount,
-        userId: '',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      });
-      return acc;
-    }, []);
-
-    console.log('[calendar] Renewal events generated:', renewalEvents);
-
-    // Merge events giving priority to generated renewal events so UI reflects
-    // immediate subscription changes even if stored calendar events are stale.
-    const mergedMap = new Map<string, CalendarEvent[]>();
-
-    // First add renewal events keyed by date + subscriptionId so they take precedence
-    for (const ev of renewalEvents) {
-      const key = ev.eventDate;
-      const arr = mergedMap.get(key) || [];
-      arr.push(ev);
-      mergedMap.set(key, arr);
-    }
-
-    // Then add stored calendar events but avoid showing stale renewal events when
-    // we have a generated renewal event for the same subscription.
-    for (const ev of calendarEvents) {
-      if (ev.eventType === 'renewal' && ev.subscriptionId) {
-        const generated = renewalEvents.find(r => r.subscriptionId === ev.subscriptionId);
-        if (generated) continue;
-      }
-      const key = ev.eventDate;
-      const arr = mergedMap.get(key) || [];
-      arr.push(ev);
-      mergedMap.set(key, arr);
-    }
-
-    // Flatten map preserving order (renewals first)
-    const merged: CalendarEvent[] = [];
-    for (const events of mergedMap.values()) {
-      merged.push(...events);
-    }
-
-    console.log('[calendar] Final merged calendar events:', merged);
-    return merged;
-  }, [subscriptions, calendarEvents]);
-
-  // Choose an initial calendar month that contains the next upcoming event
-  const initialCalendarDate = useMemo(() => {
-    const today = parseDateOnlyLocal(new Date());
-    const upcoming = [...calendarEventsWithRenewals]
-      .map(e => ({ ...e, dateOnly: e.eventDate.includes('T') ? e.eventDate.split('T')[0] : e.eventDate }))
-      .filter(e => {
-        const date = parseDateOnlyLocal(e.dateOnly);
-        return date && today ? date >= today : false;
-      })
-      .sort((a, b) => {
-        const aDate = parseDateOnlyLocal(a.dateOnly);
-        const bDate = parseDateOnlyLocal(b.dateOnly);
-        return (aDate?.getTime() ?? 0) - (bDate?.getTime() ?? 0);
-      })[0];
-
-    if (upcoming) return upcoming.dateOnly;
-    return undefined;
-  }, [calendarEventsWithRenewals]);
-
+  // Past renewal dates are moved forward by the server whenever subscriptions
+  // load, and the calendar draws every charge on each subscription's own
+  // schedule, so nothing here needs to write dates on page open.
   const upcomingRenewalCount = useMemo(() => {
-    const today = parseDateOnlyLocal(new Date());
-    if (!today) return 0;
-    return calendarEventsWithRenewals.filter((ev) => {
-      const dateOnly = ev.eventDate.includes("T") ? ev.eventDate.split("T")[0] : ev.eventDate;
-      const date = parseDateOnlyLocal(dateOnly);
-      return date ? date >= today : false;
-    }).length;
-  }, [calendarEventsWithRenewals]);
+    const todayKey = accountTodayKey();
+    return buildRenewalEvents(subscriptions, todayKey, addDaysToKey(todayKey, 29)).length;
+  }, [subscriptions]);
 
   const handleRenewalDateChange = (subscriptionId: string, newDate: string) => {
-    console.log('[calendar] handleRenewalDateChange', { subscriptionId, newDate });
     updateRenewalDateMutation.mutate({ subscriptionId, newDate });
   };
 
@@ -304,7 +135,7 @@ export default function Calendar() {
         <div className="rounded-3xl border border-border bg-card p-6 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Upcoming renewals</p>
           <p className="mt-4 text-4xl font-bold">{upcomingRenewalCount}</p>
-          <p className="mt-2 text-sm text-muted-foreground">Renewals scheduled from today onward</p>
+          <p className="mt-2 text-sm text-muted-foreground">Charges in the next 30 days</p>
         </div>
         <div className="rounded-3xl border border-border bg-card p-6 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Subscriptions visible</p>
@@ -313,11 +144,11 @@ export default function Calendar() {
         </div>
       </div>
 
-      <SubscriptionCalendar 
-        subscriptions={subscriptions} 
-        calendarEvents={calendarEventsWithRenewals}
-        initialDate={initialCalendarDate}
+      <SubscriptionCalendar
+        subscriptions={subscriptions}
+        calendarEvents={calendarEvents}
         onRenewalDateChange={handleRenewalDateChange}
+        canEditSubscription={(subscription) => isSubscriptionOwnedByUser(subscription, user?.id)}
       />
     </div>
   );
