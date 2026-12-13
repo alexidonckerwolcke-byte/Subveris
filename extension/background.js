@@ -1215,23 +1215,40 @@ const USAGE_SESSION_GAP_MS = 30 * 60 * 1000;
 const USAGE_SESSION_MIN_ACTIVE_SECONDS = 60;
 let usageSessionLock = Promise.resolve();
 
+// Resolves { newSession, visitActiveSeconds, visitCounted }: whether this
+// report makes the visit count as a use, and the visit's own active time so
+// far (not the day's total, which also holds earlier visits).
 function markUsageSession(event) {
-  if (typeof event?.sessionCandidate !== 'boolean') return Promise.resolve(event?.newSession === true);
+  if (typeof event?.sessionCandidate !== 'boolean') {
+    return Promise.resolve({ newSession: event?.newSession === true, visitActiveSeconds: null, visitCounted: null });
+  }
   const activeSeconds = Number(event.activeSeconds) || 0;
-  if (!(activeSeconds > 0) || !event.subscriptionId) return Promise.resolve(false);
+  if (!event.subscriptionId) return Promise.resolve({ newSession: false, visitActiveSeconds: null, visitCounted: null });
   const key = `subveris-usage-visit:${event.subscriptionId}`;
   const run = () => new Promise((resolve) => {
     browser.storage.local.get([key], (result) => {
       const now = Date.now();
       const previous = result?.[key];
-      const visit = previous && now - Number(previous.lastActiveAt || 0) < USAGE_SESSION_GAP_MS
-        ? { ...previous }
-        : { startedAt: now, activeSeconds: 0, counted: false };
+      const ongoing = previous && now - Number(previous.lastActiveAt || 0) < USAGE_SESSION_GAP_MS;
+      if (!(activeSeconds > 0)) {
+        // Idle time only: it neither starts nor extends a visit.
+        resolve({
+          newSession: false,
+          visitActiveSeconds: ongoing ? Number(previous.activeSeconds || 0) : null,
+          visitCounted: ongoing ? Boolean(previous.counted) : null,
+        });
+        return;
+      }
+      const visit = ongoing ? { ...previous } : { startedAt: now, activeSeconds: 0, counted: false };
       visit.activeSeconds = Number(visit.activeSeconds || 0) + activeSeconds;
       visit.lastActiveAt = now;
       const countsNow = !visit.counted && visit.activeSeconds >= USAGE_SESSION_MIN_ACTIVE_SECONDS;
       if (countsNow) visit.counted = true;
-      browser.storage.local.set({ [key]: visit }, () => resolve(countsNow));
+      browser.storage.local.set({ [key]: visit }, () => resolve({
+        newSession: countsNow,
+        visitActiveSeconds: visit.activeSeconds,
+        visitCounted: visit.counted,
+      }));
     });
   });
   // Two tabs of one service report at the same time: handle them one by one.
@@ -1254,6 +1271,11 @@ function enqueueUsageEvent(event) {
     idleSeconds: clamp(event.idleSeconds, 3600),
     backgroundSeconds: clamp(event.backgroundSeconds, 6 * 3600),
     newSession: event.newSession === true,
+    // Only for the log line: this visit's own active time and whether it counts as a use.
+    visitActiveSeconds: Number.isFinite(Number(event.visitActiveSeconds)) && event.visitActiveSeconds !== null
+      ? clamp(event.visitActiveSeconds, 24 * 3600)
+      : null,
+    visitCounted: typeof event.visitCounted === 'boolean' ? event.visitCounted : null,
     createdAt: Date.now(),
     attempts: 0,
   };
@@ -1309,9 +1331,8 @@ function formatUsageDuration(totalSeconds) {
 
 function describeUsageSyncOutcome(status, body, event) {
   const label = `${event?.serviceName || event?.domain || 'subscription'} (${event?.usageDate || 'today'})`;
-  const parts = [`${formatUsageDuration(event?.activeSeconds)} active`];
+  const parts = [`+${formatUsageDuration(event?.activeSeconds)} active`];
   if (Number(event?.idleSeconds) > 0) parts.push(`${formatUsageDuration(event.idleSeconds)} idle`);
-  if (Number(event?.backgroundSeconds) > 0) parts.push(`${formatUsageDuration(event.backgroundSeconds)} in the background`);
   const serverError = typeof body?.error === 'string' ? body.error : '';
   if (status >= 200 && status < 300) {
     if (body?.dailyUsageRecorded === false) {
@@ -1321,17 +1342,23 @@ function describeUsageSyncOutcome(status, body, event) {
         message: `Usage sent for ${label}, but Subveris could not store the daily total. Apply the latest database migrations (supabase db push).`,
       };
     }
-    const hasDayTotal = body?.dayActiveSeconds !== null && body?.dayActiveSeconds !== undefined
-      && Number.isFinite(Number(body.dayActiveSeconds));
-    const dayTotal = hasDayTotal
-      ? ` Today so far: ${formatUsageDuration(body.dayActiveSeconds)} active${Number(body.dayActiveSeconds) >= 60 ? ' (counts as an active day)' : ' (an active day starts at 1 min)'}.`
-      : body?.duplicate
-        ? ' (already received)'
-        : ' The server did not return today\'s total: deploy the latest api function to see it.';
-    const use = body?.countedUse
-      ? ` This visit counts as a use${Number.isFinite(Number(body.monthlyUsageCount)) && body.monthlyUsageCount !== null ? ` (${body.monthlyUsageCount} this month)` : ''}.`
+    // This visit's own time, never the day's total (which also holds earlier visits).
+    let visit = '';
+    if (event?.visitActiveSeconds !== null && event?.visitActiveSeconds !== undefined) {
+      const thisMonth = Number.isFinite(Number(body?.monthlyUsageCount)) && body?.monthlyUsageCount !== null
+        ? `, ${body.monthlyUsageCount} this month`
+        : '';
+      const useNote = body?.countedUse || event?.newSession
+        ? `, now counted as a use (${thisMonth.replace(/^, /, '') || 'new use'})`
+        : event?.visitCounted
+          ? ', counted as a use'
+          : `, not a use yet (a visit counts from ${formatUsageDuration(USAGE_SESSION_MIN_ACTIVE_SECONDS)} active)`;
+      visit = ` This visit: ${formatUsageDuration(event.visitActiveSeconds)} active${useNote}.`;
+    }
+    const serverNote = body?.dailyUsageRecorded === undefined && !body?.duplicate
+      ? ' (Update the api function on the server for the latest usage counting.)'
       : '';
-    return { action: 'done', level: 'info', message: `Usage saved: ${label}, ${parts.join(', ')}.${dayTotal}${use}` };
+    return { action: 'done', level: 'info', message: `Usage saved: ${label}, ${parts.join(', ')}.${visit}${serverNote}` };
   }
   if (status === 404 && serverError === 'Not found') {
     // An older Subveris server without the usage endpoint. Keep the time (up
@@ -1620,9 +1647,11 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
         sendResponse({ queued: false, reason: target.reason || 'mismatch' });
         return;
       }
-      markUsageSession(event).then((newSession) => enqueueUsageEvent({
+      markUsageSession(event).then((visit) => enqueueUsageEvent({
         ...event,
-        newSession,
+        newSession: visit.newSession,
+        visitActiveSeconds: visit.visitActiveSeconds,
+        visitCounted: visit.visitCounted,
         serviceName: target.serviceName,
         domain: target.domain,
       })).then((queued) => {

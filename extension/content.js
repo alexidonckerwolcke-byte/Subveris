@@ -355,7 +355,6 @@ const USAGE_TICK_MS = 5000;
 const USAGE_FLUSH_MS = 60 * 1000;
 const USAGE_INPUT_WINDOW_MS = 60 * 1000;
 const USAGE_MAX_TICK_GAP_MS = 15 * 1000;
-const USAGE_BACKGROUND_FLUSH_SECONDS = 10 * 60;
 
 const usageTracker = {
   target: null,
@@ -366,6 +365,7 @@ const usageTracker = {
   activeMs: 0,
   idleMs: 0,
   backgroundMs: 0,
+  lastVisible: null,
   tickTimer: null,
   stopped: false,
 };
@@ -411,7 +411,17 @@ function accumulateUsage(now = Date.now()) {
     flushUsage(false);
   }
   usageTracker.dayKey = today;
-  const state = classifyUsageState(now);
+  const visibleNow = document.visibilityState === 'visible';
+  const wasVisible = usageTracker.lastVisible;
+  usageTracker.lastVisible = visibleNow;
+  let state = classifyUsageState(now);
+  // The slice since the last tick happened before a tab switch, so judge it
+  // by how the tab was then: coming back must not count the time away as use,
+  // and leaving must not turn the last seconds spent here into background.
+  if (wasVisible === false && visibleNow && !isAudibleMediaPlaying()) state = 'background';
+  if (wasVisible === true && !visibleNow && state === 'background') {
+    state = now - usageTracker.lastInputAt <= USAGE_INPUT_WINDOW_MS ? 'active' : 'idle';
+  }
   if (state === 'active') usageTracker.activeMs += elapsed;
   else if (state === 'idle') usageTracker.idleMs += elapsed;
   else usageTracker.backgroundMs += elapsed;
@@ -427,11 +437,9 @@ function flushUsage(final) {
   if (!usageTracker.target || usageTracker.stopped) return;
   const activeSeconds = Math.round(usageTracker.activeMs / 1000);
   const idleSeconds = Math.round(usageTracker.idleMs / 1000);
-  const backgroundSeconds = Math.round(usageTracker.backgroundMs / 1000);
-  const hasForegroundTime = activeSeconds > 0 || idleSeconds > 0;
-  if (!hasForegroundTime && !(final && backgroundSeconds > 0) && backgroundSeconds < USAGE_BACKGROUND_FLUSH_SECONDS) {
-    return;
-  }
+  // A hidden, silent tab is not use, so its time is not reported at all.
+  usageTracker.backgroundMs = 0;
+  if (activeSeconds <= 0 && idleSeconds <= 0) return;
 
   const usageDate = usageTracker.dayKey || localDateKey();
   usageTracker.activeMs = 0;
@@ -451,7 +459,7 @@ function flushUsage(final) {
     usageDate,
     activeSeconds,
     idleSeconds,
-    backgroundSeconds,
+    backgroundSeconds: 0,
     sessionCandidate,
     final: Boolean(final),
   };
@@ -486,6 +494,7 @@ function startUsageTracking() {
     usageTracker.lastFlushAt = now;
     usageTracker.lastInputAt = now;
     usageTracker.dayKey = localDateKey();
+    usageTracker.lastVisible = document.visibilityState === 'visible';
     console.log(`[Extension] Measuring active use of ${response.serviceName} on this page.`);
 
     ['pointerdown', 'pointermove', 'keydown', 'wheel', 'scroll', 'touchstart'].forEach((eventName) => {

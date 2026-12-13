@@ -108,7 +108,7 @@ describe('background.js as a classic service worker script', () => {
 
   it('counts a visit as one use once it reaches a minute of active use', async () => {
     const { context } = loadAsClassicScript(async () => ({ ok: true, status: 200, json: async () => [] }));
-    const report = (activeSeconds: number) => context.markUsageSession({ subscriptionId: 'sub-netflix', activeSeconds, sessionCandidate: activeSeconds > 0 });
+    const report = async (activeSeconds: number) => (await context.markUsageSession({ subscriptionId: 'sub-netflix', activeSeconds, sessionCandidate: activeSeconds > 0 })).newSession;
 
     expect(await report(20)).toBe(false); // 20 s: a quick look is not a use yet
     expect(await report(30)).toBe(false); // 50 s
@@ -119,7 +119,7 @@ describe('background.js as a classic service worker script', () => {
 
   it('counts coming back to a tab left open after 30 minutes as a new use', async () => {
     const { context, store } = loadAsClassicScript(async () => ({ ok: true, status: 200, json: async () => [] }));
-    const report = (activeSeconds: number) => context.markUsageSession({ subscriptionId: 'sub-netflix', activeSeconds, sessionCandidate: true });
+    const report = async (activeSeconds: number) => (await context.markUsageSession({ subscriptionId: 'sub-netflix', activeSeconds, sessionCandidate: true })).newSession;
 
     expect(await report(70)).toBe(true);
     // The tab stays open in the background; 31 minutes later the user is active again.
@@ -127,9 +127,21 @@ describe('background.js as a classic service worker script', () => {
     expect(await report(40)).toBe(false);
     expect(await report(25)).toBe(true);
     // Another subscription keeps its own visits.
-    expect(await context.markUsageSession({ subscriptionId: 'sub-spotify', activeSeconds: 90, sessionCandidate: true })).toBe(true);
+    expect((await context.markUsageSession({ subscriptionId: 'sub-spotify', activeSeconds: 90, sessionCandidate: true })).newSession).toBe(true);
     // An older content script decides itself.
-    expect(await context.markUsageSession({ subscriptionId: 'sub-netflix', activeSeconds: 5, newSession: true })).toBe(true);
+    expect((await context.markUsageSession({ subscriptionId: 'sub-netflix', activeSeconds: 5, newSession: true })).newSession).toBe(true);
+  });
+
+  it("reports each visit's own active time, starting again after 30 minutes away", async () => {
+    const { context, store } = loadAsClassicScript(async () => ({ ok: true, status: 200, json: async () => [] }));
+    const report = (activeSeconds: number) => context.markUsageSession({ subscriptionId: 'sub-netflix', activeSeconds, sessionCandidate: activeSeconds > 0 });
+
+    expect(await report(120)).toMatchObject({ visitActiveSeconds: 120, visitCounted: true });
+    expect(await report(0)).toMatchObject({ newSession: false, visitActiveSeconds: 120 });
+    store['subveris-usage-visit:sub-netflix'].lastActiveAt = Date.now() - 45 * 60 * 1000;
+    // Back at the open tab: the new visit starts from zero, not from the earlier 2 minutes.
+    expect(await report(30)).toMatchObject({ newSession: false, visitActiveSeconds: 30, visitCounted: false });
+    expect(await report(40)).toMatchObject({ newSession: true, visitActiveSeconds: 70, visitCounted: true });
   });
 
   it('keeps a valid extension session when the page sends the same login again', async () => {

@@ -102,7 +102,46 @@ describe('content script activity tracker', () => {
     window.dispatchEvent(new Event('pagehide'));
     const events = heartbeats();
     expect(events.reduce((sum, event) => sum + event.activeSeconds + event.idleSeconds, 0)).toBe(0);
-    expect(events.reduce((sum, event) => sum + event.backgroundSeconds, 0)).toBeGreaterThan(200);
+    // Time in a hidden, silent tab is not use, so it is not reported at all.
+    expect(events.reduce((sum, event) => sum + event.backgroundSeconds, 0)).toBe(0);
+  });
+
+  it('keeps the last active seconds before switching away from the tab', () => {
+    visibility = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(60 * 1000);
+    sent.length = 0;
+    // A tick has just run; 4 s of reading with the mouse, then the user switches tabs.
+    vi.advanceTimersByTime(1000);
+    window.dispatchEvent(new Event('pointermove'));
+    vi.advanceTimersByTime(3000);
+    const before = Date.now();
+    visibility = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+    const final = heartbeats().pop();
+    expect(final).toBeDefined();
+    // Those last seconds were spent on the page: they count as active, not as background.
+    expect(final.activeSeconds).toBeGreaterThanOrEqual(4);
+    expect(final.backgroundSeconds).toBe(0);
+    expect(Date.now()).toBe(before);
+  });
+
+  it('does not count the time away as use when coming back to the tab', () => {
+    visibility = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(20 * 60 * 1000);
+    sent.length = 0;
+    // 4 s after the last tick the user comes back and then reads without touching anything.
+    vi.advanceTimersByTime(4000);
+    visibility = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(2 * 60 * 1000);
+    window.dispatchEvent(new Event('pagehide'));
+    const active = heartbeats().reduce((sum, event) => sum + event.activeSeconds, 0);
+    // Coming back counts as a minute of attention at most, never the 4 s spent away.
+    expect(active).toBeGreaterThanOrEqual(55);
+    expect(active).toBeLessThanOrEqual(65);
+    visibility = 'visible';
   });
 
   it('counts audible media in a background tab as active use (music, podcasts)', () => {
