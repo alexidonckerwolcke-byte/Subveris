@@ -193,3 +193,14 @@ describe('usage log lines', () => {
       .toBe('Usage saved: Netflix (2026-12-13), +10 s active. (Update the api function on the server for the latest usage counting.)');
   });
 });
+
+describe('use count that the server could not save', () => {
+  it('warns instead of saying the visit counted', async () => {
+    const g = globalThis as any;
+    if (typeof g.describeUsageSyncOutcome !== 'function') await import('../extension/background.js');
+    const outcome = g.describeUsageSyncOutcome(200, { success: true, dailyUsageRecorded: true, countedUse: false, usageCountSaved: false, monthlyUsageCount: 0 }, { serviceName: 'Netflix', usageDate: '2026-12-14', activeSeconds: 60, visitActiveSeconds: 60, newSession: true });
+    expect(outcome.level).toBe('warn');
+    expect(outcome.message).toContain('could not update');
+    expect(outcome.message).not.toContain('counted as a use');
+  });
+});

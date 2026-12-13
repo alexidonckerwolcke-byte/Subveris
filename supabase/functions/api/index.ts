@@ -4114,7 +4114,12 @@ runtimeDeno?.serve?.(async (req: Request) => {
                 : "Auto-discovered from extension scan",
           };
 
-          const { error: insertError } = await supabase.from("subscriptions").insert(insertedSubscription);
+          let { error: insertError } = await supabase.from("subscriptions").insert(insertedSubscription);
+          if (insertError) {
+            // Older databases lack these optional columns; save the subscription without them.
+            const { billing_cycle: _cycle, next_renewal_date: _renewal, ...basicSubscription } = insertedSubscription;
+            ({ error: insertError } = await supabase.from("subscriptions").insert(basicSubscription));
+          }
           if (insertError) {
             console.error("[Extension Sync] Failed to create detected subscription:", insertError);
           } else {
@@ -4204,6 +4209,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
         let dailyUsageRecorded = false;
         let dayActiveSecondsTotal: number | null = null;
         let countedUse = false;
+        let usageCountSaved = true;
         if (matchingSubscription) {
           const timeZone = getRequestTimeZone(url) || "UTC";
           const toSeconds = (value: unknown, max: number) => {
@@ -4319,14 +4325,24 @@ runtimeDeno?.serve?.(async (req: Request) => {
             updatePayload.next_renewal_date = detectedRenewalDate;
           }
 
+          // Write only columns this database really has (the row was read with
+          // select *): one unknown column makes Postgres refuse the whole update,
+          // and the use would be lost while the extension is told it counted.
+          const knownColumns = new Set(Object.keys(matchingSubscription));
+          for (const column of Object.keys(updatePayload)) {
+            if (!knownColumns.has(column)) delete updatePayload[column];
+          }
+
           const { data: updatedRows, error: updateError } = await supabase
             .from("subscriptions")
             .update(updatePayload)
             .eq("id", matchingSubscription.id)
-            .select("id, amount, frequency, billing_cycle, monthly_usage_count, usage_count, last_used_at, description, total_active_seconds");
+            .select("*");
 
           if (updateError) {
             console.error("[Extension Sync] Failed to update subscription usage:", updateError);
+            usageCountSaved = false;
+            countedUse = false;
           } else {
             updatedSubscription = updatedRows?.[0] || matchingSubscription;
           }
@@ -4359,6 +4375,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
           zeroUsageTriggered,
           countedActiveDay,
           countedUse,
+          usageCountSaved,
           monthlyUsageCount: updatedSubscription?.monthly_usage_count ?? null,
           usageDate: usageDateKey,
           dailyUsageRecorded,

@@ -1379,6 +1379,13 @@ function describeUsageSyncOutcome(status, body, event) {
         message: `Usage sent for ${label}, but Subveris could not store the daily total. Apply the latest database migrations (supabase db push).`,
       };
     }
+    if (body?.usageCountSaved === false) {
+      return {
+        action: 'done',
+        level: 'warn',
+        message: `Usage time saved for ${label}, but Subveris could not update the subscription's use count. Apply the latest database migrations (supabase db push) and deploy the api function.`,
+      };
+    }
     // This visit's own time, never the day's total (which also holds earlier visits).
     let visit = '';
     if (event?.visitActiveSeconds !== null && event?.visitActiveSeconds !== undefined) {
