@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, useInView, useReducedMotion } from "framer-motion";
 import { Link } from "wouter";
-import { ArrowRight, Check, ChevronDown } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Minus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AuthModal } from "@/components/auth-modal";
 import { CookieSettingsLink } from "@/components/cookie-consent";
@@ -155,6 +155,71 @@ const PLANS = [
     ],
   },
 ] as const;
+
+// Plan comparison shown under the plan cards. `true` = included, `false` =
+// not included, text = included with that limit. Keep in step with the plan
+// cards above and the pricing page.
+type PlanCell = boolean | string;
+const COMPARISON: Array<{ group: string; rows: Array<{ feature: string; free: PlanCell; premium: PlanCell; family: PlanCell }> }> = [
+  {
+    group: "Track",
+    rows: [
+      { feature: "Subscriptions", free: "Up to 3", premium: "Unlimited", family: "Unlimited" },
+      { feature: "Dashboard and renewal calendar", free: true, premium: true, family: true },
+      { feature: "Usage per subscription", free: "Logged by you", premium: "Automatic", family: "Automatic" },
+      { feature: "Cost per use", free: true, premium: true, family: true },
+      { feature: "Gmail receipt discovery", free: false, premium: true, family: true },
+    ],
+  },
+  {
+    group: "Save",
+    rows: [
+      { feature: "Savings Engine", free: "Top 3", premium: "All", family: "All" },
+      { feature: "Savings goals", free: true, premium: true, family: true },
+      { feature: "Cancellation guides", free: true, premium: true, family: true },
+      { feature: "AI advice from Gemini", free: false, premium: true, family: true },
+      { feature: "Value Scores", free: false, premium: true, family: true },
+      { feature: "Price Watch", free: false, premium: true, family: true },
+      { feature: "Assistant", free: false, premium: true, family: true },
+      { feature: "Smart Alerts and monthly email report", free: false, premium: true, family: true },
+      { feature: "Export to CSV and PDF", free: false, premium: true, family: true },
+    ],
+  },
+  {
+    group: "Household",
+    rows: [
+      { feature: "Household spend per member", free: false, premium: false, family: true },
+      { feature: "Duplicate subscriptions across the family", free: false, premium: false, family: true },
+      { feature: "Family plan vs separate accounts", free: false, premium: false, family: true },
+      { feature: "Shared subscriptions and split costs", free: false, premium: false, family: true },
+      { feature: "Privacy controls per member", free: false, premium: false, family: true },
+    ],
+  },
+  {
+    group: "Support",
+    rows: [{ feature: "Support", free: "Email", premium: "Priority", family: "Priority" }],
+  },
+];
+
+function PlanCellValue({ value }: { value: PlanCell }) {
+  if (value === true) {
+    return (
+      <>
+        <Check className="mx-auto h-4 w-4 text-[var(--home-save)]" aria-hidden="true" />
+        <span className="sr-only">Included</span>
+      </>
+    );
+  }
+  if (value === false) {
+    return (
+      <>
+        <Minus className="mx-auto h-4 w-4 text-[#b4b8bf]" aria-hidden="true" />
+        <span className="sr-only">Not included</span>
+      </>
+    );
+  }
+  return <span className="text-[11px] leading-snug min-[360px]:text-xs sm:text-sm">{value}</span>;
+}
 
 const FAQS = [
   {
@@ -428,11 +493,68 @@ export default function HomePage() {
                 );
               })}
             </div>
-            <p className="mt-6 text-sm">
-              <Link href="/pricing" className="home-link underline underline-offset-4">
-                Compare every feature by plan
-              </Link>
-            </p>
+
+            <div className="mt-16">
+              <h3 id="compare-plans" className="text-2xl font-semibold tracking-tight">Compare plans</h3>
+              <p className="mt-2 text-[var(--home-muted)]">What each plan includes, feature by feature.</p>
+              <div className="mt-6 overflow-x-auto rounded-xl border border-[var(--home-line)] bg-white">
+                <table className="w-full table-fixed border-collapse text-left text-sm [overflow-wrap:normal] [word-break:normal] sm:text-[15px]" aria-labelledby="compare-plans">
+                  <colgroup>
+                    <col />
+                    <col className="w-[23%] min-[360px]:w-[21%] sm:w-[18%]" />
+                    <col className="w-[23%] min-[360px]:w-[21%] sm:w-[18%]" />
+                    <col className="w-[23%] min-[360px]:w-[21%] sm:w-[18%]" />
+                  </colgroup>
+                  <thead>
+                    <tr className="border-b border-[var(--home-line)]">
+                      <th scope="col" className="px-3 py-4 text-xs font-medium text-[var(--home-muted)] sm:px-5 sm:text-sm">
+                        Feature
+                      </th>
+                      {PLANS.map((plan) => (
+                        <th
+                          key={plan.tier}
+                          scope="col"
+                          className={`px-1 py-4 text-center align-bottom sm:px-4 ${plan.tier === "premium" ? "bg-[var(--home-bg)]" : ""}`}
+                        >
+                          <span className="block text-xs font-semibold min-[360px]:text-[13px] sm:text-[15px]">{plan.name}</span>
+                          <span className="mt-0.5 block text-[10px] font-normal min-[360px]:text-[11px] tabular-nums text-[var(--home-muted)] sm:text-sm">
+                            {billingCycle === "yearly" ? `${euro(plan.yearly)}/yr` : `${euro(plan.monthly)}/mo`}
+                          </span>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  {COMPARISON.map((section) => (
+                    <tbody key={section.group}>
+                      <tr>
+                        <th
+                          scope="colgroup"
+                          colSpan={4}
+                          className="border-b border-[var(--home-line)] px-3 pb-2 pt-6 text-xs font-semibold uppercase tracking-wide text-[var(--home-muted)] sm:px-5"
+                        >
+                          {section.group}
+                        </th>
+                      </tr>
+                      {section.rows.map((row) => (
+                        <tr key={row.feature} className="border-b border-[var(--home-line)] last:border-b-0">
+                          <th scope="row" className="py-3 pl-3 pr-2 font-normal leading-snug sm:px-5">
+                            {row.feature}
+                          </th>
+                          {(["free", "premium", "family"] as const).map((tier) => (
+                            <td
+                              key={tier}
+                              className={`px-1 py-3 text-center align-middle sm:px-4 ${tier === "premium" ? "bg-[var(--home-bg)]" : ""}`}
+                            >
+                              <PlanCellValue value={row[tier]} />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  ))}
+                </table>
+              </div>
+            </div>
           </div>
         </Reveal>
 
