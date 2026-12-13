@@ -307,32 +307,32 @@ export default function HomePage() {
 
       <main id="main-content">
         <section className="home-container pb-20 pt-12 md:pt-20 lg:pb-28">
-          <div className="mx-auto max-w-4xl text-center">
-            <p className="inline-flex items-center gap-2 rounded-full border border-[var(--home-line)] bg-white px-3.5 py-1.5 text-[13px] font-medium text-[var(--home-muted)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--home-save)]" aria-hidden="true" />
-              Subscription tracker for individuals and families
-            </p>
-            <h1 className="home-h1 mx-auto mt-6 max-w-[17ch] sm:max-w-none">
-              Know what you pay. Know what you use. Know what to change.
+          <div className="mx-auto max-w-3xl text-center">
+            <h1 className="home-h1 home-enter">
+              <span className="block">Know what you pay.</span>{" "}
+              <span className="block">Know what you use.</span>{" "}
+              <span className="block text-[var(--home-save)]">Know what to change.</span>
             </h1>
-            <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-[var(--home-muted)]">
-              Subveris puts each subscription next to how often you really use it, so the ones you've
-              stopped using stand out. Every suggestion shows the reason and what you'd save.
+            <p className="home-enter mx-auto mt-6 max-w-2xl text-pretty text-lg leading-relaxed text-[var(--home-muted)] [animation-delay:80ms]">
+              Subveris tracks your subscriptions next to how often you actually use them, and tells you
+              which ones to cancel, with the reason and what you'd save.
             </p>
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-4">
+            <div className="home-enter mt-9 flex flex-col items-stretch justify-center gap-3 [animation-delay:160ms] sm:flex-row sm:items-center">
               <Button size="lg" className="h-12 px-6 text-base" onClick={() => openAuth("signup")}>
                 Start free
                 <ArrowRight className="ml-1 h-4 w-4" aria-hidden="true" />
               </Button>
-              <a href="#pricing" className="home-link text-[15px] font-medium text-[var(--home-ink)]">
-                See plans
-              </a>
+              <Button asChild size="lg" variant="outline" className="h-12 bg-white px-6 text-base">
+                <a href="#pricing">See plans</a>
+              </Button>
             </div>
-            <p className="mt-5 text-sm text-[var(--home-muted)]">Free for up to 3 subscriptions. No card needed.</p>
+            <p className="home-enter mt-4 text-sm text-[var(--home-muted)] [animation-delay:160ms]">
+              Free for up to 3 subscriptions. No card needed.
+            </p>
           </div>
 
-          <figure className="mx-auto mt-14 max-w-6xl lg:mt-16">
-            <picture className="home-shot block">
+          <div className="home-enter mx-auto mt-14 max-w-6xl [animation-delay:240ms] lg:mt-20">
+            <picture className="home-hero-shot block">
               {/* Phones get a crop they can read: the totals and the top suggestion. */}
               <source
                 media="(max-width: 639px)"
@@ -344,16 +344,13 @@ export default function HomePage() {
                 src="/images/app/dashboard.webp"
                 width={2368}
                 height={1282}
-                alt="The Subveris dashboard: €178.31 a month across 9 subscriptions, 6 used in the last 30 days, €31.77 a month to save, the top suggestion (drop Claude Pro, saving €21.78 a month) and the next three renewals."
+                alt="The Subveris dashboard with an example account: €178.31 a month across 9 subscriptions, 6 used in the last 30 days, €31.77 a month to save, the top suggestion (drop Claude Pro, saving €21.78 a month) and the next three renewals."
                 {...{ fetchpriority: "high" }}
                 decoding="async"
                 className="block h-auto w-full"
               />
             </picture>
-            <figcaption className="mt-3 text-center text-sm text-[var(--home-muted)]">
-              The dashboard, shown with an example account.
-            </figcaption>
-          </figure>
+          </div>
         </section>
 
         <Reveal id="how-it-works" className="home-band">
