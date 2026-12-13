@@ -139,7 +139,7 @@ describe('sending measured usage to Subveris', () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const queue = await flushWith(200, { success: true, dailyUsageRecorded: true, dayActiveSeconds: 300 });
     expect(queue).toEqual([]);
-    expect(info.mock.calls.flat().join(' ')).toContain('Usage saved: Netflix (2026-12-13), 2 min active, 5 min today.');
+    expect(info.mock.calls.flat().join(' ')).toContain('Usage saved: Netflix (2026-12-13), 2 min active. Today so far: 5 min active (counts as an active day).');
   });
 
   it('keeps the time, without using up retries, when the server has no usage endpoint yet', async () => {
@@ -169,5 +169,21 @@ describe('sending measured usage to Subveris', () => {
     const queue = await flushWith(500, { error: 'Failed to process extension sync' });
     expect(queue).toHaveLength(1);
     expect(queue[0].attempts).toBe(1);
+  });
+});
+
+describe('usage log lines', () => {
+  it('shows short pieces in seconds, with idle time and the day total', () => {
+    const describe_ = (globalThis as any).describeUsageSyncOutcome;
+    const piece = { serviceName: 'Netflix', usageDate: '2026-12-13', activeSeconds: 18, idleSeconds: 40, backgroundSeconds: 0 };
+    expect(describe_(200, { success: true, dailyUsageRecorded: true, dayActiveSeconds: 42 }, piece).message)
+      .toBe('Usage saved: Netflix (2026-12-13), 18 s active, 40 s idle. Today so far: 42 s active (an active day starts at 1 min).');
+    expect(describe_(200, { success: true, dailyUsageRecorded: true, dayActiveSeconds: 75 }, piece).message)
+      .toContain('Today so far: 1 min 15 s active (counts as an active day).');
+  });
+
+  it('says when an older server does not report the day total', () => {
+    const message = (globalThis as any).describeUsageSyncOutcome(200, { success: true }, { serviceName: 'Netflix', usageDate: '2026-12-13', activeSeconds: 0, idleSeconds: 30 }).message;
+    expect(message).toBe("Usage saved: Netflix (2026-12-13), 0 s active, 30 s idle. The server did not return today's total: deploy the latest api function to see it.");
   });
 });

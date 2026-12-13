@@ -1286,9 +1286,19 @@ function postUsageEvent(apiUrl, token, timeZone, event) {
 
 // Pure (exported for tests): what to do with a usage heartbeat after the
 // server answered, and the line to log, so a failure is never silent.
+function formatUsageDuration(totalSeconds) {
+  const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return rest ? `${minutes} min ${rest} s` : `${minutes} min`;
+}
+
 function describeUsageSyncOutcome(status, body, event) {
-  const minutes = Math.round((Number(event?.activeSeconds) || 0) / 6) / 10;
   const label = `${event?.serviceName || event?.domain || 'subscription'} (${event?.usageDate || 'today'})`;
+  const parts = [`${formatUsageDuration(event?.activeSeconds)} active`];
+  if (Number(event?.idleSeconds) > 0) parts.push(`${formatUsageDuration(event.idleSeconds)} idle`);
+  if (Number(event?.backgroundSeconds) > 0) parts.push(`${formatUsageDuration(event.backgroundSeconds)} in the background`);
   const serverError = typeof body?.error === 'string' ? body.error : '';
   if (status >= 200 && status < 300) {
     if (body?.dailyUsageRecorded === false) {
@@ -1298,10 +1308,14 @@ function describeUsageSyncOutcome(status, body, event) {
         message: `Usage sent for ${label}, but Subveris could not store the daily total. Apply the latest database migrations (supabase db push).`,
       };
     }
-    const dayTotal = Number.isFinite(Number(body?.dayActiveSeconds)) && body?.dayActiveSeconds !== null
-      ? `, ${Math.round(Number(body.dayActiveSeconds) / 60)} min today`
-      : '';
-    return { action: 'done', level: 'info', message: `Usage saved: ${label}, ${minutes} min active${dayTotal}.` };
+    const hasDayTotal = body?.dayActiveSeconds !== null && body?.dayActiveSeconds !== undefined
+      && Number.isFinite(Number(body.dayActiveSeconds));
+    const dayTotal = hasDayTotal
+      ? ` Today so far: ${formatUsageDuration(body.dayActiveSeconds)} active${Number(body.dayActiveSeconds) >= 60 ? ' (counts as an active day)' : ' (an active day starts at 1 min)'}.`
+      : body?.duplicate
+        ? ' (already received)'
+        : ' The server did not return today\'s total: deploy the latest api function to see it.';
+    return { action: 'done', level: 'info', message: `Usage saved: ${label}, ${parts.join(', ')}.${dayTotal}` };
   }
   if (status === 404 && serverError === 'Not found') {
     // An older Subveris server without the usage endpoint. Keep the time (up
@@ -1328,6 +1342,7 @@ function describeUsageSyncOutcome(status, body, event) {
 }
 
 globalThis.describeUsageSyncOutcome = describeUsageSyncOutcome;
+globalThis.formatUsageDuration = formatUsageDuration;
 globalThis.flushUsageQueue = flushUsageQueue;
 
 // Sends queued heartbeats one by one. Delivered, duplicate or permanently
