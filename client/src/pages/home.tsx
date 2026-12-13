@@ -263,17 +263,24 @@ export default function HomePage() {
           </div>
 
           <figure className="mt-14 lg:mt-16">
-            <div className="home-shot">
+            <picture className="home-shot block">
+              {/* Phones get a crop they can read: the totals and the top suggestion. */}
+              <source
+                media="(max-width: 639px)"
+                srcSet="/images/app/dashboard-mobile.webp"
+                width={1280}
+                height={1620}
+              />
               <img
                 src="/images/app/dashboard.webp"
-                width={2560}
-                height={1424}
-                alt="The Subveris dashboard: €178.31 a month across 9 subscriptions, 6 used in the last 30 days, €31.77 a month to save, with suggestions to drop Claude Pro and cancel Disney+, and upcoming renewals."
+                width={2368}
+                height={2022}
+                alt="The Subveris dashboard: €178.31 a month across 9 subscriptions, 6 used in the last 30 days, €31.77 a month to save, with three suggestions (drop Claude Pro, cancel Disney+, check The New York Times), the renewals in the next 30 days and the subscriptions whose usage is dropping."
                 {...{ fetchpriority: "high" }}
                 decoding="async"
                 className="block h-auto w-full"
               />
-            </div>
+            </picture>
             <figcaption className="mt-3 text-sm text-[var(--home-muted)]">
               The dashboard, shown with an example account.
             </figcaption>
