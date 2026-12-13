@@ -1277,10 +1277,17 @@ function markUsageSession(event) {
         return;
       }
       const visit = ongoing ? { ...previous } : { startedAt: now, activeSeconds: 0, counted: false };
+      // A visit marked counted by 1.5.10 or older was never confirmed by the
+      // server (which could fail to save it): send its use once more.
+      if (visit.counted && !visit.confirmed && !visit.pendingEventId) visit.counted = false;
       visit.activeSeconds = Number(visit.activeSeconds || 0) + activeSeconds;
       visit.lastActiveAt = now;
       const countsNow = !visit.counted && visit.activeSeconds >= USAGE_SESSION_MIN_ACTIVE_SECONDS;
-      if (countsNow) visit.counted = true;
+      if (countsNow) {
+        visit.counted = true;
+        visit.confirmed = false;
+        visit.pendingEventId = event.eventId || 'pending';
+      }
       browser.storage.local.set({ [key]: visit }, () => resolve({
         newSession: countsNow,
         visitActiveSeconds: visit.activeSeconds,
@@ -1294,6 +1301,32 @@ function markUsageSession(event) {
 }
 
 globalThis.markUsageSession = markUsageSession;
+
+// After the server answered a report that started a use: keep the visit
+// counted only if the server really counted it; otherwise the next report of
+// this visit sends the use again.
+function settleVisitCount(event, body) {
+  if (!event?.newSession || !event.subscriptionId) return Promise.resolve();
+  if (typeof body?.countedUse !== 'boolean') return Promise.resolve(); // duplicate or older server: unknown
+  const key = `subveris-usage-visit:${event.subscriptionId}`;
+  const run = () => new Promise((resolve) => {
+    browser.storage.local.get([key], (result) => {
+      const visit = result?.[key];
+      if (!visit || visit.pendingEventId !== event.eventId) {
+        resolve();
+        return;
+      }
+      const next = { ...visit, pendingEventId: null };
+      if (body.countedUse) next.confirmed = true;
+      else next.counted = false;
+      browser.storage.local.set({ [key]: next }, () => resolve());
+    });
+  });
+  usageSessionLock = usageSessionLock.then(run, run);
+  return usageSessionLock;
+}
+
+globalThis.settleVisitCount = settleVisitCount;
 
 function enqueueUsageEvent(event) {
   const clamp = (value, max) => Math.max(0, Math.min(max, Math.round(Number(value) || 0)));
@@ -1392,7 +1425,10 @@ function describeUsageSyncOutcome(status, body, event) {
       const thisMonth = Number.isFinite(Number(body?.monthlyUsageCount)) && body?.monthlyUsageCount !== null
         ? `, ${body.monthlyUsageCount} this month`
         : '';
-      const useNote = body?.countedUse || event?.newSession
+      const serverCounted = typeof body?.countedUse === 'boolean' ? body.countedUse : Boolean(event?.newSession);
+      const useNote = event?.newSession && !serverCounted
+        ? ', but the server did not count the use; it is sent again with the next report'
+        : serverCounted
         ? `, now counted as a use (${thisMonth.replace(/^, /, '') || 'new use'})`
         : event?.visitCounted
           ? ', counted as a use'
@@ -1495,6 +1531,7 @@ async function flushUsageQueue() {
       }
 
       const body = await response.clone().json().catch(() => ({}));
+      if (response.ok) await settleVisitCount(event, body);
       const outcome = describeUsageSyncOutcome(response.status, body, event);
       if (outcome.level === 'warn') console.warn(`[Background] ${outcome.message}`);
       else console.info(`[Background] ${outcome.message}`);

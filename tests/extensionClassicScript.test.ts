@@ -308,3 +308,44 @@ describe('the subscription list survives a refused sign-in', () => {
   });
 });
 
+describe('a visit counts as a use only once the server confirms it', () => {
+  const ok = async () => ({ ok: true, status: 200, json: async () => [] });
+  const report = (context: any, eventId: string, activeSeconds: number) => context.markUsageSession({
+    eventId, subscriptionId: 'sub-netflix', activeSeconds, sessionCandidate: activeSeconds > 0,
+  });
+
+  it('sends the use again when the server answers that it did not count it', async () => {
+    const { context } = loadAsClassicScript(ok);
+    const first = await report(context, 'evt-first-001', 70);
+    expect(first.newSession).toBe(true);
+    await context.settleVisitCount({ eventId: 'evt-first-001', subscriptionId: 'sub-netflix', newSession: true }, { countedUse: false });
+    const second = await report(context, 'evt-second-02', 10);
+    expect(second.newSession).toBe(true);
+  });
+
+  it('does not count a confirmed visit twice', async () => {
+    const { context } = loadAsClassicScript(ok);
+    await report(context, 'evt-first-001', 70);
+    await context.settleVisitCount({ eventId: 'evt-first-001', subscriptionId: 'sub-netflix', newSession: true }, { countedUse: true });
+    expect((await report(context, 'evt-second-02', 30)).newSession).toBe(false);
+  });
+
+  it('does not count again while the first report is still on its way', async () => {
+    const { context } = loadAsClassicScript(ok);
+    await report(context, 'evt-first-001', 70);
+    expect((await report(context, 'evt-second-02', 30)).newSession).toBe(false);
+  });
+
+  it('checks a visit counted by an older version once more', async () => {
+    const { context, store } = loadAsClassicScript(ok);
+    store['subveris-usage-visit:sub-netflix'] = { startedAt: Date.now() - 600_000, activeSeconds: 700, counted: true, lastActiveAt: Date.now() - 5_000 };
+    expect((await report(context, 'evt-after-upd', 20)).newSession).toBe(true);
+  });
+
+  it('logs a use the server did not count as not counted', () => {
+    const { context } = loadAsClassicScript(ok);
+    const outcome = context.describeUsageSyncOutcome(200, { success: true, dailyUsageRecorded: true, countedUse: false, monthlyUsageCount: 0 }, { serviceName: 'Netflix', usageDate: '2026-12-14', activeSeconds: 60, visitActiveSeconds: 60, newSession: true });
+    expect(outcome.message).toContain('did not count the use');
+  });
+});
+
