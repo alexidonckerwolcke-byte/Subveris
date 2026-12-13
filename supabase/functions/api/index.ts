@@ -2806,7 +2806,9 @@ runtimeDeno?.serve?.(async (req: Request) => {
     if (pathname === "/subscriptions" && req.method === "GET") {
       const userId = await extractUserId(req);
       if (!userId) {
-        return sendJson([]);
+        // 401, not an empty list: the extension replaced its subscription list
+        // with [] when a token was refused, and then stopped measuring usage.
+        return sendJson({ error: "Login required" }, { status: 401 });
       }
 
       const page = Number(url.searchParams.get("page") || "1");
@@ -3287,7 +3289,10 @@ runtimeDeno?.serve?.(async (req: Request) => {
       const userId = await extractUserId(req);
       
       if (!userId) {
+        // authenticated: false tells the extension its token was refused, so it
+        // keeps the plan it knows instead of switching tracking off.
         return sendJson({
+          authenticated: false,
           isPremium: false,
           planType: "free",
           status: "free",

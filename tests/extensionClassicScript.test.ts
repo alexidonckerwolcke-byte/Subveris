@@ -178,3 +178,133 @@ describe('background.js as a classic service worker script', () => {
     expect(store.authToken).toBe('sxs1.new.sig');
   });
 });
+
+describe('the subscription list survives a refused sign-in', () => {
+  const later = () => new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString();
+  const netflix = {
+    Netflix: { serviceName: 'Netflix', subscriptionId: 'sub-netflix', domain: 'netflix.com', source: 'api-subscriptions', status: 'active' },
+  };
+  const reply = (status: number, body: any, headers: Record<string, string> = {}) => {
+    const response: any = {
+      ok: status >= 200 && status < 300,
+      status,
+      statusText: String(status),
+      headers: { get: (name: string) => headers[name.toLowerCase()] ?? null },
+      json: async () => body,
+    };
+    response.clone = () => response;
+    return response;
+  };
+  const listCalls = (calls: { url: string; auth: string }[]) => calls.filter((call) => call.url.endsWith('/api/subscriptions'));
+
+  function setup(answer: (url: string, auth: string) => any) {
+    const calls: { url: string; auth: string }[] = [];
+    const loaded = loadAsClassicScript(async (url: string, init?: any) => {
+      const auth = init?.headers?.Authorization || '';
+      calls.push({ url, auth });
+      if (url.endsWith('/api/user/premium-status')) return reply(200, { planType: 'premium', status: 'active' });
+      return answer(url, auth);
+    });
+    Object.assign(loaded.store, {
+      authToken: 'sxs1.session.sig',
+      extensionSessionExpiresAt: later(),
+      subscription_status: 'premium',
+      detectedSubscriptions: { ...netflix },
+    });
+    return { ...loaded, calls };
+  }
+
+  it('keeps the list when the server refuses every token', async () => {
+    const { context, store, calls } = setup((url) => (url.endsWith('/api/subscriptions') ? reply(401, { error: 'Login required' }) : reply(200, {})));
+    const ok = await new Promise((resolve) => context.loadKnownSubscriptions(resolve));
+    expect(ok).toBe(false);
+    expect(store.detectedSubscriptions).toEqual(netflix);
+    expect(listCalls(calls)[0].auth).toBe('Bearer sxs1.session.sig');
+  });
+
+  it('tries the other token after a 401 and uses its answer', async () => {
+    const { context, store, calls } = setup((url, auth) => {
+      if (!url.endsWith('/api/subscriptions')) return reply(200, {});
+      if (auth === 'Bearer sxs1.session.sig') return reply(401, { error: 'Login required' });
+      return reply(200, [{ id: 'sub-netflix', name: 'Netflix', website_domain: 'netflix.com', status: 'active' }, { id: 'sub-max', name: 'Max', website_domain: 'max.com', status: 'active' }], { 'x-total-count': '2' });
+    });
+    const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url');
+    const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');
+    store.supabaseAuthToken = `${header}.${payload}.sig`;
+    const ok = await new Promise((resolve) => context.loadKnownSubscriptions(resolve));
+    expect(ok).toBe(true);
+    expect(listCalls(calls).map((call) => call.auth)).toEqual(['Bearer sxs1.session.sig', `Bearer ${store.supabaseAuthToken}`]);
+    expect(Object.keys(store.detectedSubscriptions).sort()).toEqual(['Max', 'Netflix']);
+  });
+
+  it('ignores an empty list from an older server that does not confirm the sign-in', async () => {
+    const { context, store } = setup((url) => (url.endsWith('/api/subscriptions') ? reply(200, []) : reply(200, {})));
+    const ok = await new Promise((resolve) => context.loadKnownSubscriptions(resolve));
+    expect(ok).toBe(false);
+    expect(store.detectedSubscriptions).toEqual(netflix);
+  });
+
+  it('still empties the list when the signed-in user really has no subscriptions left', async () => {
+    const { context, store } = setup((url) => (url.endsWith('/api/subscriptions') ? reply(200, [], { 'x-total-count': '0' }) : reply(200, {})));
+    const ok = await new Promise((resolve) => context.loadKnownSubscriptions(resolve));
+    expect(ok).toBe(true);
+    expect(store.detectedSubscriptions).toEqual({});
+  });
+
+  it('reloads the list when a usage report arrives for a page the list does not know yet', async () => {
+    const { context, store, listeners, calls } = setup((url) => {
+      if (url.endsWith('/api/subscriptions')) {
+        return reply(200, [{ id: 'sub-netflix', name: 'Netflix', website_domain: 'netflix.com', status: 'active' }], { 'x-total-count': '1' });
+      }
+      return reply(200, { success: true, dailyUsageRecorded: true, dayActiveSeconds: 30 });
+    });
+    store.detectedSubscriptions = {};
+    const response: any = await new Promise((resolve) => {
+      for (const listener of listeners) {
+        listener(
+          { type: 'USAGE_HEARTBEAT', event: { eventId: 'evt-abcdef12', subscriptionId: 'sub-netflix', domain: 'netflix.com', usageDate: '2026-12-13', activeSeconds: 30, idleSeconds: 0, backgroundSeconds: 0, sessionCandidate: true } },
+          { tab: { url: 'https://www.netflix.com/browse' } },
+          resolve,
+        );
+      }
+    });
+    expect(response).toEqual({ queued: true });
+    expect(listCalls(calls).length).toBeGreaterThan(0);
+  });
+
+  it('keeps the paid plan when the plan check does not accept the sign-in', async () => {
+    const calls: string[] = [];
+    const { context, store } = loadAsClassicScript(async (url: string, init?: any) => {
+      calls.push(init?.headers?.Authorization || '');
+      return reply(200, { authenticated: false, isPremium: false, planType: 'free', status: 'free' });
+    });
+    Object.assign(store, { authToken: 'sxs1.session.sig', extensionSessionExpiresAt: later(), subscription_status: 'premium' });
+    const status = await new Promise((resolve) => context.refreshSubscriptionStatus(resolve));
+    expect(status).toBe('premium');
+    expect(store.subscription_status).toBe('premium');
+  });
+
+  it('sends queued usage with the website token when the server refuses the extension session', async () => {
+    const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url');
+    const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');
+    const websiteToken = `${header}.${payload}.sig`;
+    const { context, store, calls } = setup((url, auth) => {
+      if (!url.includes('/api/extension/usage-sync')) return reply(200, {});
+      if (auth === 'Bearer sxs1.session.sig') return reply(401, { error: 'Unauthorized' });
+      return reply(200, { success: true, dailyUsageRecorded: true, dayActiveSeconds: 90, countedUse: true, monthlyUsageCount: 3 });
+    });
+    Object.assign(store, {
+      supabaseAuthToken: websiteToken,
+      usageQueue: [{
+        eventId: 'evt-87654321', subscriptionId: 'sub-netflix', serviceName: 'Netflix', domain: 'netflix.com',
+        usageDate: '2026-12-13', activeSeconds: 90, idleSeconds: 0, backgroundSeconds: 0,
+        newSession: true, createdAt: Date.now(), attempts: 0,
+      }],
+    });
+    await context.flushUsageQueue();
+    const sync = calls.filter((call) => call.url.includes('/api/extension/usage-sync')).map((call) => call.auth);
+    expect(sync).toEqual(['Bearer sxs1.session.sig', `Bearer ${websiteToken}`]);
+    expect(store.usageQueue).toEqual([]);
+  });
+});
+

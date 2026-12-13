@@ -82,6 +82,15 @@ describe('extension login tokens', () => {
     expect(g.pickApiToken({ supabaseAuthToken: jwt(-60) })).toBeNull();
   });
 
+  it('prefers the signed extension session while it is valid, even over a fresh website token', () => {
+    const g = globalThis as any;
+    const fresh = jwt(3600);
+    const later = new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString();
+    const past = new Date(Date.now() - 1000).toISOString();
+    expect(g.pickApiToken({ supabaseAuthToken: fresh, authToken: 'sxs1.a.b', extensionSessionExpiresAt: later })).toBe('sxs1.a.b');
+    expect(g.pickApiToken({ supabaseAuthToken: fresh, authToken: 'sxs1.a.b', extensionSessionExpiresAt: past })).toBe(fresh);
+  });
+
   it('does not send an expired website token to the server', async () => {
     const response = await sendToBackground({ type: 'SUBVERIS_AUTH_TOKEN', token: jwt(-120), userId: 'user-1', apiUrl: null });
     expect(response).toMatchObject({ success: false, stale: true });
