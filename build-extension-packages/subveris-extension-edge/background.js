@@ -19,6 +19,45 @@ const browser = globalThis.browser || globalThis.chrome || {
 globalThis.browser = browser;
 globalThis.chrome = browser;
 const DEFAULT_API_URL = 'https://xuilgccacufwinvkocfl.supabase.co/functions/v1';
+// Renew the extension session this long before it expires.
+const EXTENSION_SESSION_RENEW_BEFORE_MS = 2 * 24 * 60 * 60 * 1000;
+
+// When a Supabase access token (JWT) from the website expires, in ms, or null
+// when the token is not a JWT (for example a signed extension session).
+function websiteTokenExpiresAt(token) {
+  if (typeof token !== 'string' || token.startsWith('sxs1.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4)));
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+// The website's token is valid for about an hour. An expired one is useless:
+// the server answers Unauthorized, so it is never sent.
+function isUsableWebsiteToken(token) {
+  if (!token) return false;
+  const expiresAt = websiteTokenExpiresAt(token);
+  return expiresAt === null || expiresAt - Date.now() > 60 * 1000;
+}
+
+// Token for API calls: the website token while it is still valid, otherwise
+// the extension session (valid for days and renewed in the background).
+function pickApiToken(stored) {
+  if (!stored) return null;
+  if (isUsableWebsiteToken(stored.supabaseAuthToken)) return stored.supabaseAuthToken;
+  return stored.authToken || null;
+}
+
+function isExtensionSessionFresh(stored) {
+  if (!stored?.authToken) return false;
+  const expiresAt = Date.parse(stored.extensionSessionExpiresAt || '');
+  return Number.isFinite(expiresAt) && expiresAt - Date.now() > EXTENSION_SESSION_RENEW_BEFORE_MS;
+}
 let gmailOAuthFlowInProgress = false;
 let lastKnownSubscriptionsRefresh = 0;
 
@@ -48,18 +87,19 @@ function rehydrateAuthFromSubverisTabs() {
         const userId = response?.userId;
         const apiUrl = response?.apiUrl || null;
 
-        if (!token || !userId) {
+        if (!token || !userId || !isUsableWebsiteToken(token)) {
+          // The tab has not refreshed its login yet; it sends a fresh token
+          // to the extension as soon as it does.
           return;
         }
 
-        const hasExistingUser = Boolean(browser.storage.local.get && false);
-        if (hasExistingUser) {
-          return;
-        }
-
-        browser.storage.local.get(['supabaseUserUUID'], (stored) => {
+        browser.storage.local.get(['supabaseUserUUID', 'supabaseAuthToken', 'authToken', 'extensionSessionExpiresAt'], (stored) => {
           const currentUserId = stored.supabaseUserUUID;
           if (currentUserId && currentUserId !== userId) {
+            return;
+          }
+          if (currentUserId === userId && isExtensionSessionFresh(stored)) {
+            if (stored.supabaseAuthToken !== token) browser.storage.local.set({ supabaseAuthToken: token });
             return;
           }
 
@@ -75,7 +115,7 @@ function rehydrateAuthFromSubverisTabs() {
           }).then(async (response) => {
             const data = await response.json().catch(() => ({}));
             if (!response.ok) {
-              throw new Error(data.error || 'Failed to rehydrate extension session');
+              throw new Error(data.error || `Failed to rehydrate extension session (${response.status})`);
             }
 
             browser.storage.local.set({
@@ -89,7 +129,9 @@ function rehydrateAuthFromSubverisTabs() {
                 refreshSubscriptionStatus(() => {});
               }
             });
-          }).catch(() => {});
+          }).catch((error) => {
+            console.info('[Background] Could not reconnect from the open Subveris tab:', error?.message || error);
+          });
         });
       });
     });
@@ -112,6 +154,7 @@ browser.runtime.onStartup.addListener(() => {
 
 browser.alarms?.onAlarm.addListener((alarm) => {
   if (alarm.name === 'refresh-subscription-activity') {
+    renewExtensionSessionIfNeeded();
     loadKnownSubscriptions();
     rehydrateAuthFromSubverisTabs();
   }
@@ -284,56 +327,100 @@ function clearStateForAccountSwitch(userId, callback) {
   });
 }
 
+function exchangeForExtensionSession(apiUrl, bearerToken, userId) {
+  return fetch(`${apiUrl}/api/security/extension-session`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${bearerToken}`,
+    },
+    body: JSON.stringify({ userId }),
+    keepalive: true,
+  }).then(async (response) => {
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.sessionToken) {
+      const error = new Error(data.error || `Failed to refresh extension session (${response.status})`);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  });
+}
+
+// Gets a new extension session: with the website token while it is valid,
+// otherwise by renewing the current extension session. When neither works
+// the user is not logged out; the next open Subveris tab reconnects it.
 function refreshOpaqueSessionFromStoredRawToken(callback = () => {}) {
-  browser.storage.local.get(['supabaseAuthToken', 'supabaseUserUUID', 'subverisApiUrl'], (result) => {
-    const rawToken = result.supabaseAuthToken;
+  browser.storage.local.get(['supabaseAuthToken', 'authToken', 'supabaseUserUUID', 'subverisApiUrl'], (result) => {
     const userId = result.supabaseUserUUID;
     const apiUrl = normalizeApiUrl(result.subverisApiUrl || DEFAULT_API_URL);
+    const websiteToken = isUsableWebsiteToken(result.supabaseAuthToken) ? result.supabaseAuthToken : null;
+    const candidates = [websiteToken, result.authToken].filter(Boolean);
 
-    if (!rawToken || !userId) {
+    if (!userId || candidates.length === 0) {
+      rehydrateAuthFromSubverisTabs();
       callback(false);
       return;
     }
 
-    fetch(`${apiUrl}/api/security/extension-session`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${rawToken}`,
-      },
-      body: JSON.stringify({ userId }),
-      keepalive: true,
-    }).then(async (response) => {
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to refresh extension session');
-      }
-
-      browser.storage.local.set({
-        authToken: data.sessionToken || null,
-        extensionSessionExpiresAt: data.expiresAt || null,
-        subverisApiUrl: apiUrl,
-      }, () => {
-        if (browser.runtime.lastError) {
-          console.warn('[Background] Failed to persist refreshed extension session:', browser.runtime.lastError);
-          callback(false);
+    const tryCandidate = (index) => {
+      exchangeForExtensionSession(apiUrl, candidates[index], userId).then((data) => {
+        const update = {
+          authToken: data.sessionToken,
+          extensionSessionExpiresAt: data.expiresAt || null,
+          subverisApiUrl: apiUrl,
+        };
+        const finish = () => browser.storage.local.set(update, () => {
+          if (browser.runtime.lastError) {
+            console.warn('[Background] Failed to persist refreshed extension session:', browser.runtime.lastError);
+            callback(false);
+            return;
+          }
+          console.log('[Background] Refreshed the extension session without logging the user out.');
+          refreshSubscriptionStatus(() => {});
+          callback(true);
+        });
+        // Drop an expired website token so it is not sent again.
+        if (!websiteToken && result.supabaseAuthToken) {
+          browser.storage.local.remove(['supabaseAuthToken'], finish);
+        } else {
+          finish();
+        }
+      }).catch((error) => {
+        if (index + 1 < candidates.length) {
+          tryCandidate(index + 1);
           return;
         }
-        console.log('[Background] Refreshed stale extension session without logging the user out.');
-        refreshSubscriptionStatus(() => {});
-        callback(true);
+        if (error?.status === 401) {
+          console.info('[Background] Extension session expired. Open Subveris in a tab to reconnect.');
+        } else {
+          console.warn('[Background] Could not refresh the extension session:', error?.message || error);
+        }
+        rehydrateAuthFromSubverisTabs();
+        callback(false);
       });
-    }).catch((error) => {
-      console.warn('[Background] Could not refresh stale extension session:', error);
-      callback(false);
-    });
+    };
+
+    tryCandidate(0);
+  });
+}
+
+globalThis.isUsableWebsiteToken = isUsableWebsiteToken;
+globalThis.pickApiToken = pickApiToken;
+globalThis.refreshOpaqueSessionFromStoredRawToken = refreshOpaqueSessionFromStoredRawToken;
+
+// Keeps the extension signed in: renews the session two days before it ends.
+function renewExtensionSessionIfNeeded() {
+  browser.storage.local.get(['authToken', 'extensionSessionExpiresAt'], (stored) => {
+    if (!stored.authToken || isExtensionSessionFresh(stored)) return;
+    refreshOpaqueSessionFromStoredRawToken(() => {});
   });
 }
 
 function loadKnownSubscriptions() {
   refreshSubscriptionStatus();
   browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl', 'detectedSubscriptions'], (result) => {
-    const token = result.supabaseAuthToken || result.authToken;
+    const token = pickApiToken(result);
     const apiUrl = normalizeApiUrl(result.subverisApiUrl);
     const existingSubs = result.detectedSubscriptions || {};
 
@@ -559,7 +646,7 @@ function syncDetectedSubscriptions(subscriptions, onComplete = () => {}) {
     // Use the persisted Supabase JWT for this stateless Edge Function route.
     // The opaque extension session is held in process memory and may not survive
     // routing to another Edge Function instance.
-    const token = result.supabaseAuthToken || result.authToken;
+    const token = pickApiToken(result);
     const apiUrl = normalizeApiUrl(result.subverisApiUrl || DEFAULT_API_URL);
 
     if (!token) {
@@ -700,8 +787,8 @@ function isTierAllowed(status) {
 
 function refreshSubscriptionStatus(callback = () => {}) {
   browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl', 'subscription_status'], (result) => {
-    const token = result.authToken;
-    const planToken = result.supabaseAuthToken || token;
+    const token = result.authToken || result.supabaseAuthToken;
+    const planToken = pickApiToken(result) || token;
     const cachedStatus = String(result.subscription_status || 'free').toLowerCase();
     const configuredApiUrl = normalizeApiUrl(result.subverisApiUrl);
     const apiUrls = configuredApiUrl === DEFAULT_API_URL
@@ -1170,7 +1257,7 @@ async function flushUsageQueue() {
       return;
     }
 
-    let token = stored.supabaseAuthToken || stored.authToken;
+    let token = pickApiToken(stored);
     if (!token) return;
     const apiUrl = normalizeApiUrl(stored.subverisApiUrl || DEFAULT_API_URL);
     const timeZone = browserTimeZone(stored.accountTimeZone);
@@ -1187,7 +1274,7 @@ async function flushUsageQueue() {
           const refreshed = await new Promise((resolve) => refreshOpaqueSessionFromStoredRawToken(resolve));
           if (!refreshed) break;
           const updated = await new Promise((resolve) => browser.storage.local.get(['authToken', 'supabaseAuthToken'], resolve));
-          token = updated.supabaseAuthToken || updated.authToken;
+          token = pickApiToken(updated);
           response = await postUsageEvent(apiUrl, token, timeZone, event);
         }
       } catch (error) {
@@ -1227,7 +1314,7 @@ async function flushUsageQueue() {
 // use this" apart from "we could not measure it" (browser closed, extension off).
 function sendTrackingHeartbeat() {
   browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl', 'accountTimeZone', 'subscription_status'], (stored) => {
-    const token = stored.supabaseAuthToken || stored.authToken;
+    const token = pickApiToken(stored);
     if (!token || !isTierAllowed(String(stored.subscription_status || 'free').toLowerCase())) return;
     const apiUrl = normalizeApiUrl(stored.subverisApiUrl || DEFAULT_API_URL);
     const timeZone = browserTimeZone(stored.accountTimeZone);
@@ -1315,20 +1402,16 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
       return false;
     }
 
-    const exchangeUrl = `${apiUrl}/api/security/extension-session`;
-    clearStateForAccountSwitch(request.userId, () => fetch(exchangeUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${rawToken}`,
-      },
-      body: JSON.stringify({ userId: request.userId }),
-      keepalive: true,
-    }).then(async (response) => {
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to exchange extension session');
-      }
+    if (!isUsableWebsiteToken(rawToken)) {
+      // The page sent its saved login from an earlier visit before renewing
+      // it. Wait for the renewed token instead of asking the server, which
+      // would only answer Unauthorized.
+      console.info('[Background] Skipping an expired website token; waiting for the renewed one.');
+      sendResponse({ success: false, stale: true, error: 'Waiting for a renewed Subveris login.' });
+      return false;
+    }
+
+    clearStateForAccountSwitch(request.userId, () => exchangeForExtensionSession(apiUrl, rawToken, request.userId).then((data) => {
 
       const sessionId = crypto.randomUUID();
       const csrfToken = crypto.randomUUID();
@@ -1367,6 +1450,13 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
         }
       });
     }).catch((error) => {
+      if (error?.status === 401) {
+        // Signed out or revoked on the website; the page sends a new token
+        // (or a logout) when its login changes.
+        console.info('[Background] Subveris did not accept this login token; waiting for a new one.');
+        sendResponse({ success: false, error: 'Your Subveris login has expired. Reload Subveris to reconnect.' });
+        return;
+      }
       console.error('[Background] Failed to exchange raw token for opaque session:', error);
       sendResponse({ success: false, error: error.message || 'Failed to exchange session' });
     }));
@@ -1422,7 +1512,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
       browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl'], (stored) => {
         const apiUrl = normalizeApiUrl(stored.subverisApiUrl || DEFAULT_API_URL);
-        const token = stored.supabaseAuthToken || stored.authToken;
+        const token = pickApiToken(stored);
         if (!token) {
           sendResponse({ success: false, error: 'No authenticated Subveris session is available.' });
           return;
@@ -1446,7 +1536,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
                   return;
                 }
                 browser.storage.local.get(['authToken', 'supabaseAuthToken'], (updated) => {
-                  submitAlert(updated.supabaseAuthToken || updated.authToken, true);
+                  submitAlert(pickApiToken(updated), true);
                 });
               });
               return;
@@ -1577,7 +1667,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.type === 'authorizeGmail') {
     // Attempt Gmail authorization via backend OAuth endpoint
       browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl', 'supabaseUserUUID'], (result) => {
-        const token = result.supabaseAuthToken || result.authToken;
+        const token = pickApiToken(result);
       const apiUrl = result.subverisApiUrl || DEFAULT_API_URL;
 
       if (!token || !result.supabaseUserUUID) {
@@ -2108,7 +2198,7 @@ function publishGmailScanEvent(event, details = {}) {
 
 function refreshGmailTokenForAccount(userId, callback) {
   browser.storage.local.get(['authToken', 'supabaseAuthToken', 'supabaseUserUUID', 'subverisApiUrl'], (state) => {
-    const authToken = state.supabaseAuthToken || state.authToken;
+    const authToken = pickApiToken(state);
     if (!userId || state.supabaseUserUUID !== userId || !authToken) {
       callback(null);
       return;

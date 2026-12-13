@@ -9,6 +9,21 @@ function isSubverisPage() {
   return hostname === 'subveris.com' || hostname.endsWith('.subveris.com');
 }
 
+// The website keeps its last login token in localStorage. On page load that
+// copy can be from an earlier visit and already expired; Supabase renews it a
+// moment later, which triggers a new send. Expired tokens are never sent.
+function isExpiredJwt(token) {
+  try {
+    const part = String(token).split('.')[1];
+    if (!part) return false;
+    const base64 = part.replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4)));
+    return typeof payload.exp === 'number' && payload.exp * 1000 - Date.now() < 60 * 1000;
+  } catch (e) {
+    return false;
+  }
+}
+
 function sendAuthToken(force = false) {
   if (!isSubverisPage()) {
     return;
@@ -40,6 +55,11 @@ function sendAuthToken(force = false) {
     token = localStorage.getItem('supabase_auth_token');
   }
   
+  if (token && userId && isExpiredJwt(token)) {
+    console.log('[Inject] Saved login is expired; waiting for Subveris to renew it');
+    return;
+  }
+
   if (token && userId) {
     if (!force && token === lastSentToken && userId === lastSentUserId) {
       return;

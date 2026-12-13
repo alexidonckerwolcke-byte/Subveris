@@ -27,6 +27,11 @@ import {
   resolveUnsubscribePreference,
   shouldSendRenewalReminder,
 } from "./notification-preferences.ts";
+import {
+  createExtensionSessionToken,
+  isExtensionSessionToken,
+  verifyExtensionSessionToken,
+} from "./extension-session.ts";
 import { createEmailUnsubscribeDetails } from "../../../shared/unsubscribe-token.js";
 import { generateGeminiRecommendations, GEMINI_RECOMMENDATION_MODEL } from "../../../server/gemini-recommendations.js";
 import { getPlanType, handleIntelligenceRequest, loadPortfolio } from "./intelligence.ts";
@@ -78,9 +83,12 @@ const ALLOWED_ORIGINS = [
 
 const LOCAL_ORIGIN_PATTERN = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i;
 const CSRF_SESSION_TTL_MS = 30 * 60 * 1000;
-const EXTENSION_SESSION_TTL_MS = 30 * 60 * 1000;
 const csrfSessions = new Map<string, { userId: string | null; csrfToken: string; createdAt: number }>();
-const extensionSessions = new Map<string, { userId: string; createdAt: number; expiresAt: number }>();
+// Extension sessions are signed, not stored, so any instance can verify them.
+// Without a configured secret (local tests) a per-instance key is used, which
+// behaves like the old in-memory sessions.
+const EXTENSION_SESSION_SECRET =
+  runtimeDeno?.env?.get("EXTENSION_SESSION_SECRET") || SUPABASE_SERVICE_ROLE_KEY || crypto.randomUUID();
 
 function createCsrfSession(userId: string | null): { sessionId: string; csrfToken: string } {
   const sessionId = crypto.randomUUID();
@@ -89,25 +97,9 @@ function createCsrfSession(userId: string | null): { sessionId: string; csrfToke
   return { sessionId, csrfToken };
 }
 
-function createExtensionSession(userId: string): { sessionToken: string; expiresAt: string } {
-  const sessionToken = crypto.randomUUID();
-  const expiresAt = Date.now() + EXTENSION_SESSION_TTL_MS;
-  extensionSessions.set(sessionToken, { userId, createdAt: Date.now(), expiresAt });
-  return {
-    sessionToken,
-    expiresAt: new Date(expiresAt).toISOString(),
-  };
-}
-
-function resolveExtensionSessionUserId(sessionToken: string | null): string | null {
-  if (!sessionToken) return null;
-  const session = extensionSessions.get(sessionToken);
-  if (!session) return null;
-  if (Date.now() > session.expiresAt) {
-    extensionSessions.delete(sessionToken);
-    return null;
-  }
-  return session.userId;
+async function resolveExtensionSessionUserId(sessionToken: string | null): Promise<string | null> {
+  const claims = await verifyExtensionSessionToken(EXTENSION_SESSION_SECRET, sessionToken);
+  return claims?.userId ?? null;
 }
 
 function validateCsrfSession(req: Request, userId: string | null): boolean {
@@ -606,16 +598,16 @@ async function extractUserId(req: Request): Promise<string | null> {
   if (!authHeader?.startsWith("Bearer ")) {
     const extensionSessionToken = req.headers.get("x-extension-session-token");
     if (extensionSessionToken) {
-      return resolveExtensionSessionUserId(extensionSessionToken);
+      return await resolveExtensionSessionUserId(extensionSessionToken);
     }
     return null;
   }
 
   const token = authHeader.slice(7);
 
-  const extensionUserId = resolveExtensionSessionUserId(token);
-  if (extensionUserId) {
-    return extensionUserId;
+  if (isExtensionSessionToken(token)) {
+    // A signed extension session never falls through to Supabase JWT checks.
+    return await resolveExtensionSessionUserId(token);
   }
 
   if (!supabaseAuth) return null;
@@ -2176,13 +2168,22 @@ runtimeDeno?.serve?.(async (req: Request) => {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
 
-      const rawToken = authHeader.slice(7);
+      const rawToken = authHeader.slice(7).trim();
       const userId = await extractUserId(req);
       if (!userId || !rawToken) {
-        return sendJson({ error: "Unauthorized" }, { status: 401 });
+        // An expired website token is the usual cause: the extension asks the
+        // open Subveris tab for a fresh one instead of treating this as a logout.
+        return sendJson({ error: "Unauthorized", reason: "token_expired_or_invalid" }, { status: 401 });
       }
 
-      const session = createExtensionSession(userId);
+      // Renewing with an extension session keeps its original sign-in time,
+      // so renewals cannot extend a session past its maximum age.
+      const currentClaims = isExtensionSessionToken(rawToken)
+        ? await verifyExtensionSessionToken(EXTENSION_SESSION_SECRET, rawToken)
+        : null;
+      const session = await createExtensionSessionToken(EXTENSION_SESSION_SECRET, userId, {
+        signedInAt: currentClaims?.signedInAt,
+      });
       return sendJson({
         sessionToken: session.sessionToken,
         expiresAt: session.expiresAt,
