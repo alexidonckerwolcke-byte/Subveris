@@ -2,7 +2,13 @@
 // Safari 15+, Firefox, and Edge use 'browser' global
 // Chrome uses 'chrome' global, so provide it as 'browser' for compatibility
 const browser = globalThis.browser || globalThis.chrome;
-const EXTENSION_BUILD = '1.5.0';
+const EXTENSION_BUILD = (() => {
+  try {
+    return (globalThis.browser || globalThis.chrome).runtime.getManifest().version;
+  } catch {
+    return 'unknown';
+  }
+})();
 
 let cachedAuthToken = null;
 let lastForwardedAuthKey = null;
@@ -490,7 +496,15 @@ function markUserInput() {
 function startUsageTracking() {
   if (isSubverisPage() || window.top !== window) return;
   sendMessageToBackground({ type: 'SHOULD_TRACK_USAGE', hostname: window.location.hostname }, (response) => {
-    if (!response?.track || !response.subscriptionId) return;
+    if (!response?.track || !response.subscriptionId) {
+      const reasons = {
+        plan: 'usage tracking needs an active Premium or Family plan',
+        'no-subscriptions-loaded': 'the extension has no subscriptions yet; sign in on Subveris and add one',
+        'not-a-subscription': 'this site does not match any subscription in Subveris; add it there, with its website',
+      };
+      console.log(`[Extension] Not measuring use on this page: ${reasons[response?.reason] || response?.reason || 'no answer from the extension'}.`);
+      return;
+    }
     usageTracker.target = {
       subscriptionId: response.subscriptionId,
       serviceName: response.serviceName,

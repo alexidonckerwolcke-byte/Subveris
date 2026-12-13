@@ -417,7 +417,14 @@ function renewExtensionSessionIfNeeded() {
   });
 }
 
-function loadKnownSubscriptions() {
+function loadKnownSubscriptions(onDone) {
+  let finished = false;
+  const done = (ok) => {
+    if (finished) return;
+    finished = true;
+    if (typeof onDone === 'function') onDone(Boolean(ok));
+  };
+  lastKnownSubscriptionsRefresh = Date.now();
   refreshSubscriptionStatus();
   browser.storage.local.get(['authToken', 'supabaseAuthToken', 'subverisApiUrl', 'detectedSubscriptions'], (result) => {
     const token = pickApiToken(result);
@@ -426,6 +433,7 @@ function loadKnownSubscriptions() {
 
     if (!token) {
       console.log('[Background] No auth token available yet; skipping background subscription hydration.');
+      done(false);
       return;
     }
 
@@ -439,12 +447,14 @@ function loadKnownSubscriptions() {
     }).then(async (response) => {
       if (!response.ok) {
         console.warn('[Background] Failed to fetch known subscriptions:', response.status, response.statusText);
+        done(false);
         return;
       }
 
       const subscriptions = await response.json();
       if (!Array.isArray(subscriptions)) {
         console.warn('[Background] Known subscriptions response was not an array:', subscriptions);
+        done(false);
         return;
       }
 
@@ -486,12 +496,15 @@ function loadKnownSubscriptions() {
       browser.storage.local.set({ detectedSubscriptions: merged }, () => {
         if (browser.runtime.lastError) {
           console.error('[Background] Failed to store hydrated subscriptions:', browser.runtime.lastError);
+          done(false);
           return;
         }
         console.log('[Background] Hydrated known subscriptions from backend:', Object.keys(merged).length);
+        done(true);
       });
     }).catch((error) => {
       console.error('[Background] Error hydrating known subscriptions from backend:', error);
+      done(false);
     });
   });
 }
@@ -1137,7 +1150,13 @@ function getKnownTrackableSubscriptions(callback) {
   });
 }
 
-function resolveUsageTarget(hostname, callback) {
+// The list of subscriptions is a local copy. A subscription added in the
+// app a minute ago is not in it yet, so on a miss the list is fetched again
+// (at most once every 30 seconds) before deciding the site is not tracked.
+const USAGE_LIST_REFRESH_MIN_MS = 30 * 1000;
+let lastUsageListRefreshAt = 0;
+
+function resolveUsageTarget(hostname, callback, options = {}) {
   getSubscriptionStatus((status) => {
     if (!isTierAllowed(status)) {
       callback({ track: false, reason: 'plan' });
@@ -1146,6 +1165,12 @@ function resolveUsageTarget(hostname, callback) {
     getKnownTrackableSubscriptions((subs) => {
       const match = matchSubscriptionForHost(hostname, subs);
       if (!match) {
+        const now = Date.now();
+        if (options.refreshIfMissing && now - lastUsageListRefreshAt >= USAGE_LIST_REFRESH_MIN_MS) {
+          lastUsageListRefreshAt = now;
+          loadKnownSubscriptions(() => resolveUsageTarget(hostname, callback));
+          return;
+        }
         callback({ track: false, reason: subs.length ? 'not-a-subscription' : 'no-subscriptions-loaded' });
         return;
       }
@@ -1341,6 +1366,7 @@ function ensureUsageAlarms() {
 globalThis.matchSubscriptionForHost = matchSubscriptionForHost;
 globalThis.isValidUsageEvent = isValidUsageEvent;
 globalThis.registrableDomain = registrableDomain;
+globalThis.resolveUsageTarget = resolveUsageTarget;
 
 ensureUsageAlarms();
 browser.alarms?.onAlarm.addListener((alarm) => {
@@ -1465,7 +1491,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   if (request.type === 'SHOULD_TRACK_USAGE') {
     const hostname = normalizeHost(request.hostname || sender?.tab?.url || '');
-    resolveUsageTarget(hostname, sendResponse);
+    resolveUsageTarget(hostname, sendResponse, { refreshIfMissing: true });
     return true;
   }
 
