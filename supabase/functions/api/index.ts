@@ -4198,6 +4198,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
         // migration is missing, which the extension reports in its console.
         let dailyUsageRecorded = false;
         let dayActiveSecondsTotal: number | null = null;
+        let countedUse = false;
         if (matchingSubscription) {
           const timeZone = getRequestTimeZone(url) || "UTC";
           const toSeconds = (value: unknown, max: number) => {
@@ -4278,7 +4279,11 @@ runtimeDeno?.serve?.(async (req: Request) => {
           const updatePayload: Record<string, any> = {
             total_active_seconds: Number(matchingSubscription.total_active_seconds || 0) + activeSeconds,
           };
-          if (countedActiveDay) {
+          // A "use" is one visit: extension >= 1.5.6 sets newSession once a visit (active
+          // again after 30 minutes away) reaches one minute of active use, so returning to a
+          // tab left open counts again. Older payloads keep the one-use-per-active-day rule.
+          countedUse = isLegacyPayload ? countedActiveDay : (newSession && activeSeconds > 0);
+          if (countedUse) {
             updatePayload.usage_count = Number(matchingSubscription.usage_count || 0) + 1;
             updatePayload.monthly_usage_count = currentMonthlyUsage + 1;
             updatePayload.usage_month = currentMonth;
@@ -4348,6 +4353,8 @@ runtimeDeno?.serve?.(async (req: Request) => {
           updatedSubscriptionId: updatedSubscription?.id || null,
           zeroUsageTriggered,
           countedActiveDay,
+          countedUse,
+          monthlyUsageCount: updatedSubscription?.monthly_usage_count ?? null,
           usageDate: usageDateKey,
           dailyUsageRecorded,
           dayActiveSeconds: dayActiveSecondsTotal,

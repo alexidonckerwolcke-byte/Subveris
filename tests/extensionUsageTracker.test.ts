@@ -89,7 +89,8 @@ describe('content script activity tracker', () => {
     const idle = events.reduce((sum, event) => sum + event.idleSeconds, 0);
     expect(active).toBeLessThanOrEqual(60);
     expect(idle).toBeGreaterThanOrEqual(115);
-    expect(events.every((event) => event.sessionCandidate === false)).toBe(true);
+    // Every report with active time goes to the background, which decides when a visit counts as a use.
+    expect(events.every((event) => event.sessionCandidate === event.activeSeconds > 0)).toBe(true);
   });
 
   it('never counts a hidden, silent tab as use', () => {

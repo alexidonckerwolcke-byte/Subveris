@@ -366,7 +366,6 @@ const usageTracker = {
   activeMs: 0,
   idleMs: 0,
   backgroundMs: 0,
-  sessionReported: false,
   tickTimer: null,
   stopped: false,
 };
@@ -442,9 +441,8 @@ function flushUsage(final) {
 
   // Sent right away, with no storage read first: when the tab is closing,
   // anything asynchronous here would never finish. The background script
-  // decides whether this is a new session (30 minutes since the last use).
-  const sessionCandidate = activeSeconds > 0 && !usageTracker.sessionReported;
-  if (sessionCandidate) usageTracker.sessionReported = true;
+  // decides when a visit counts as a use (see markUsageSession there).
+  const sessionCandidate = activeSeconds > 0;
   const event = {
     eventId: createUsageEventId(),
     subscriptionId: usageTracker.target.subscriptionId,

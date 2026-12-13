@@ -1206,24 +1206,37 @@ function isValidUsageEvent(event) {
     && (event.activeSeconds + event.idleSeconds + event.backgroundSeconds) > 0;
 }
 
-// A "session" is a visit after at least 30 minutes without active use of the
-// service. Decided here, not in the page, so a tab that is closing never has to
-// wait for storage. Older content scripts still send newSession themselves.
+// A "use" is one visit: active use after at least 30 minutes without any,
+// even in a tab that stayed open. It counts once the visit reaches one minute
+// of active use, so a quick look does not. Decided here, not in the page, so
+// it works across tabs and reloads and a closing tab never waits for storage.
+// Older content scripts still send newSession themselves.
 const USAGE_SESSION_GAP_MS = 30 * 60 * 1000;
+const USAGE_SESSION_MIN_ACTIVE_SECONDS = 60;
+let usageSessionLock = Promise.resolve();
 
 function markUsageSession(event) {
   if (typeof event?.sessionCandidate !== 'boolean') return Promise.resolve(event?.newSession === true);
-  if (!(Number(event.activeSeconds) > 0) || !event.subscriptionId) return Promise.resolve(false);
-  const key = `subveris-usage-last-active:${event.subscriptionId}`;
-  return new Promise((resolve) => {
+  const activeSeconds = Number(event.activeSeconds) || 0;
+  if (!(activeSeconds > 0) || !event.subscriptionId) return Promise.resolve(false);
+  const key = `subveris-usage-visit:${event.subscriptionId}`;
+  const run = () => new Promise((resolve) => {
     browser.storage.local.get([key], (result) => {
-      const lastActive = Number(result?.[key] || 0);
       const now = Date.now();
-      browser.storage.local.set({ [key]: now }, () => {
-        resolve(event.sessionCandidate && (!lastActive || now - lastActive >= USAGE_SESSION_GAP_MS));
-      });
+      const previous = result?.[key];
+      const visit = previous && now - Number(previous.lastActiveAt || 0) < USAGE_SESSION_GAP_MS
+        ? { ...previous }
+        : { startedAt: now, activeSeconds: 0, counted: false };
+      visit.activeSeconds = Number(visit.activeSeconds || 0) + activeSeconds;
+      visit.lastActiveAt = now;
+      const countsNow = !visit.counted && visit.activeSeconds >= USAGE_SESSION_MIN_ACTIVE_SECONDS;
+      if (countsNow) visit.counted = true;
+      browser.storage.local.set({ [key]: visit }, () => resolve(countsNow));
     });
   });
+  // Two tabs of one service report at the same time: handle them one by one.
+  usageSessionLock = usageSessionLock.then(run, run);
+  return usageSessionLock;
 }
 
 globalThis.markUsageSession = markUsageSession;
@@ -1315,7 +1328,10 @@ function describeUsageSyncOutcome(status, body, event) {
       : body?.duplicate
         ? ' (already received)'
         : ' The server did not return today\'s total: deploy the latest api function to see it.';
-    return { action: 'done', level: 'info', message: `Usage saved: ${label}, ${parts.join(', ')}.${dayTotal}` };
+    const use = body?.countedUse
+      ? ` This visit counts as a use${Number.isFinite(Number(body.monthlyUsageCount)) && body.monthlyUsageCount !== null ? ` (${body.monthlyUsageCount} this month)` : ''}.`
+      : '';
+    return { action: 'done', level: 'info', message: `Usage saved: ${label}, ${parts.join(', ')}.${dayTotal}${use}` };
   }
   if (status === 404 && serverError === 'Not found') {
     // An older Subveris server without the usage endpoint. Keep the time (up
@@ -1504,7 +1520,6 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request.type === 'SUBVERIS_AUTH_TOKEN') {
-    console.log('[Background] Exchanging raw extension auth token for an opaque session for user:', request.userId);
     const apiUrl = normalizeApiUrl(request.apiUrl);
     const rawToken = request.token;
 
@@ -1522,6 +1537,20 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
       return false;
     }
 
+    browser.storage.local.get(['supabaseUserUUID', 'authToken', 'extensionSessionExpiresAt'], (current) => {
+    // Same account and the extension's own session is still valid: keep it.
+    // The page sends its login on every load; exchanging it each time only
+    // repeated the sign-in, the cookie scan and the Gmail check.
+    if (current.supabaseUserUUID === request.userId && isExtensionSessionFresh(current)) {
+      browser.storage.local.set({ supabaseAuthToken: rawToken, subverisApiUrl: apiUrl }, () => {
+        if (Date.now() - lastKnownSubscriptionsRefresh > 60 * 1000) loadKnownSubscriptions();
+        refreshSubscriptionStatus((status) => {
+          sendResponse({ success: true, stored: true, reused: true, sessionToken: current.authToken, status });
+        });
+      });
+      return;
+    }
+    console.log('[Background] Exchanging raw extension auth token for an opaque session for user:', request.userId);
     clearStateForAccountSwitch(request.userId, () => exchangeForExtensionSession(apiUrl, rawToken, request.userId).then((data) => {
 
       const sessionId = crypto.randomUUID();
@@ -1571,6 +1600,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
       console.error('[Background] Failed to exchange raw token for opaque session:', error);
       sendResponse({ success: false, error: error.message || 'Failed to exchange session' });
     }));
+    });
     return true;
   }
 
