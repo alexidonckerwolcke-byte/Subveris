@@ -213,7 +213,7 @@ function PlanCellValue({ value }: { value: PlanCell }) {
   if (value === false) {
     return (
       <>
-        <Minus className="mx-auto h-4 w-4 text-[#b4b8bf]" aria-hidden="true" />
+        <Minus className="mx-auto h-4 w-4 text-[#b6bfcc]" aria-hidden="true" />
         <span className="sr-only">Not included</span>
       </>
     );

@@ -1,10 +1,10 @@
 /* Homepage only. Everything is scoped under .home-page so the app itself is unaffected. */
 .home-page {
-  --home-bg: #f7f7f4;
-  --home-band: #efefea;
-  --home-ink: #12161f;
-  --home-muted: #5a606b;
-  --home-line: #e1e1db;
+  --home-bg: #f8fafc;
+  --home-band: #f1f5f9;
+  --home-ink: #0f172a;
+  --home-muted: #526071;
+  --home-line: #e2e8f0;
   --home-save: #047857;
   --home-save-soft: #ecf6f1;
   color: var(--home-ink);
@@ -26,7 +26,7 @@
 }
 
 .home-page .home-header {
-  background: rgba(247, 247, 244, 0.9);
+  background: rgba(248, 250, 252, 0.88);
   backdrop-filter: saturate(160%) blur(12px);
 }
 
