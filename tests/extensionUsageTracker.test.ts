@@ -76,7 +76,8 @@ describe('content script activity tracker', () => {
     expect(first.backgroundSeconds).toBe(0);
     expect(first.usageDate).toBe('2026-12-10');
     expect(first.subscriptionId).toBe('sub-netflix');
-    expect(first.newSession).toBe(true);
+    // The background decides the session; the page flags its first active report.
+    expect(first.sessionCandidate).toBe(true);
     expect(first.eventId).toMatch(/^[A-Za-z0-9:_-]{8,128}$/);
   });
 
@@ -88,7 +89,7 @@ describe('content script activity tracker', () => {
     const idle = events.reduce((sum, event) => sum + event.idleSeconds, 0);
     expect(active).toBeLessThanOrEqual(60);
     expect(idle).toBeGreaterThanOrEqual(115);
-    expect(events.every((event) => event.newSession === false)).toBe(true);
+    expect(events.every((event) => event.sessionCandidate === false)).toBe(true);
   });
 
   it('never counts a hidden, silent tab as use', () => {

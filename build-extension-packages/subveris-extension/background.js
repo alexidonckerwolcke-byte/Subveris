@@ -1206,6 +1206,28 @@ function isValidUsageEvent(event) {
     && (event.activeSeconds + event.idleSeconds + event.backgroundSeconds) > 0;
 }
 
+// A "session" is a visit after at least 30 minutes without active use of the
+// service. Decided here, not in the page, so a tab that is closing never has to
+// wait for storage. Older content scripts still send newSession themselves.
+const USAGE_SESSION_GAP_MS = 30 * 60 * 1000;
+
+function markUsageSession(event) {
+  if (typeof event?.sessionCandidate !== 'boolean') return Promise.resolve(event?.newSession === true);
+  if (!(Number(event.activeSeconds) > 0) || !event.subscriptionId) return Promise.resolve(false);
+  const key = `subveris-usage-last-active:${event.subscriptionId}`;
+  return new Promise((resolve) => {
+    browser.storage.local.get([key], (result) => {
+      const lastActive = Number(result?.[key] || 0);
+      const now = Date.now();
+      browser.storage.local.set({ [key]: now }, () => {
+        resolve(event.sessionCandidate && (!lastActive || now - lastActive >= USAGE_SESSION_GAP_MS));
+      });
+    });
+  });
+}
+
+globalThis.markUsageSession = markUsageSession;
+
 function enqueueUsageEvent(event) {
   const clamp = (value, max) => Math.max(0, Math.min(max, Math.round(Number(value) || 0)));
   const normalized = {
@@ -1306,7 +1328,7 @@ function describeUsageSyncOutcome(status, body, event) {
 }
 
 globalThis.describeUsageSyncOutcome = describeUsageSyncOutcome;
-globalThis.flushUsageQueue = (...args) => flushUsageQueue(...args);
+globalThis.flushUsageQueue = flushUsageQueue;
 
 // Sends queued heartbeats one by one. Delivered, duplicate or permanently
 // rejected events leave the queue; network and server errors keep them for
@@ -1553,7 +1575,12 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
         sendResponse({ queued: false, reason: target.reason || 'mismatch' });
         return;
       }
-      enqueueUsageEvent({ ...event, serviceName: target.serviceName, domain: target.domain }).then((queued) => {
+      markUsageSession(event).then((newSession) => enqueueUsageEvent({
+        ...event,
+        newSession,
+        serviceName: target.serviceName,
+        domain: target.domain,
+      })).then((queued) => {
         if (queued) scheduleUsageFlush(event.final ? 200 : 2000);
         sendResponse({ queued });
       });

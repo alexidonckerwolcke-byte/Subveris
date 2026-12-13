@@ -355,7 +355,6 @@ const USAGE_TICK_MS = 5000;
 const USAGE_FLUSH_MS = 60 * 1000;
 const USAGE_INPUT_WINDOW_MS = 60 * 1000;
 const USAGE_MAX_TICK_GAP_MS = 15 * 1000;
-const USAGE_SESSION_GAP_MS = 30 * 60 * 1000;
 const USAGE_BACKGROUND_FLUSH_SECONDS = 10 * 60;
 
 const usageTracker = {
@@ -425,23 +424,6 @@ function stopUsageTracking() {
   usageTracker.tickTimer = null;
 }
 
-function takeSessionFlag(callback) {
-  // A "session" is a visit after at least 30 minutes without activity on this service.
-  const key = `subveris-usage-last-active:${usageTracker.target.subscriptionId}`;
-  try {
-    browser.storage.local.get([key], (result) => {
-      if (browser.runtime.lastError) { callback(false); return; }
-      const lastActive = Number(result?.[key] || 0);
-      const now = Date.now();
-      browser.storage.local.set({ [key]: now });
-      callback(!lastActive || now - lastActive >= USAGE_SESSION_GAP_MS);
-    });
-  } catch (error) {
-    if (isExtensionContextInvalidated(error)) stopUsageTracking();
-    callback(false);
-  }
-}
-
 function flushUsage(final) {
   if (!usageTracker.target || usageTracker.stopped) return;
   const activeSeconds = Math.round(usageTracker.activeMs / 1000);
@@ -458,35 +440,26 @@ function flushUsage(final) {
   usageTracker.backgroundMs = 0;
   usageTracker.lastFlushAt = Date.now();
 
-  const send = (newSession) => {
-    const event = {
-      eventId: createUsageEventId(),
-      subscriptionId: usageTracker.target.subscriptionId,
-      domain: usageTracker.target.domain,
-      serviceUrl: window.location.origin,
-      usageDate,
-      activeSeconds,
-      idleSeconds,
-      backgroundSeconds,
-      newSession,
-      final: Boolean(final),
-    };
-    sendMessageToBackground({ type: 'USAGE_HEARTBEAT', event }, (response, error) => {
-      if (error && isExtensionContextInvalidated(error)) stopUsageTracking();
-    });
+  // Sent right away, with no storage read first: when the tab is closing,
+  // anything asynchronous here would never finish. The background script
+  // decides whether this is a new session (30 minutes since the last use).
+  const sessionCandidate = activeSeconds > 0 && !usageTracker.sessionReported;
+  if (sessionCandidate) usageTracker.sessionReported = true;
+  const event = {
+    eventId: createUsageEventId(),
+    subscriptionId: usageTracker.target.subscriptionId,
+    domain: usageTracker.target.domain,
+    serviceUrl: window.location.origin,
+    usageDate,
+    activeSeconds,
+    idleSeconds,
+    backgroundSeconds,
+    sessionCandidate,
+    final: Boolean(final),
   };
-
-  if (activeSeconds > 0 && !usageTracker.sessionReported) {
-    usageTracker.sessionReported = true;
-    takeSessionFlag(send);
-  } else {
-    if (activeSeconds > 0) {
-      try {
-        browser.storage.local.set({ [`subveris-usage-last-active:${usageTracker.target.subscriptionId}`]: Date.now() });
-      } catch {}
-    }
-    send(false);
-  }
+  sendMessageToBackground({ type: 'USAGE_HEARTBEAT', event }, (response, error) => {
+    if (error && isExtensionContextInvalidated(error)) stopUsageTracking();
+  });
 }
 
 function markUserInput() {
