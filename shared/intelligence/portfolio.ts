@@ -134,6 +134,8 @@ export interface SubscriptionIntelligence {
     serviceName: string | null;
     cancellationUrl: string | null;
     guidePath: string | null;
+    /** Uses this month as the subscription card shows them (monthly_usage_count). */
+    usesThisMonth: number;
   };
   usage: UsageSummary;
   score: IntelligenceScore;
@@ -288,6 +290,7 @@ export function buildPortfolioIntelligence(input: PortfolioInput): PortfolioInte
         nextRenewal: renewalById.get(sub.id) ?? nextRenewalKey(sub, today),
         websiteDomain: sub.websiteDomain,
         serviceName: service?.name ?? null,
+        usesThisMonth: sub.usageMonth && String(sub.usageMonth).slice(0, 7) === today.slice(0, 7) ? sub.monthlyUsageCount : 0,
         cancellationUrl: sub.cancellationUrl || service?.cancellationUrl || null,
         guidePath: service?.guidePath ?? null,
       },

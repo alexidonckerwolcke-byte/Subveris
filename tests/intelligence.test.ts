@@ -111,6 +111,24 @@ describe("usage intelligence", () => {
     expect(summary.coverage.status).toBe("manual");
   });
 
+  it("gives the usage page the same uses this month as the subscription card", () => {
+    const month = NOW.toISOString().slice(0, 7);
+    const portfolio = buildPortfolioIntelligence({
+      subscriptions: [
+        sub({ id: "netflix", name: "Netflix", category: "streaming", amount: 13.99, currency: "EUR", website_domain: "netflix.com", monthly_usage_count: 3, usage_month: month }),
+        sub({ id: "max", name: "Max", category: "streaming", amount: 9.99, currency: "EUR", website_domain: "max.com", monthly_usage_count: 5, usage_month: "2001-01" }),
+      ],
+      usageRows: [],
+      history: [],
+      actions: [],
+      now: NOW,
+      timeZone: "UTC",
+      tracking: { extensionFirstSeen: null, extensionLastSeen: null },
+    } as any);
+    const uses = Object.fromEntries(portfolio.subscriptions.map((item) => [item.subscription.id, item.subscription.usesThisMonth]));
+    expect(uses).toEqual({ netflix: 3, max: 0 });
+  });
+
   it("does not judge low use from one use logged yesterday", () => {
     const portfolio = buildPortfolioIntelligence({
       subscriptions: [

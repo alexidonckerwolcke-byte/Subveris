@@ -126,7 +126,7 @@ export default function UsagePage() {
         <Card className="rounded-2xl">
           <CardHeader className="pb-2">
             <CardTitle className="text-lg">Per subscription</CardTitle>
-            <p className="text-sm text-muted-foreground">Least used first. Cost per active day shows what each day of real use costs you.</p>
+            <p className="text-sm text-muted-foreground">Least used first. Cost per use shows what each visit or logged use costs you this month.</p>
           </CardHeader>
           <CardContent className="space-y-4">
             <Tabs value={filter} onValueChange={(value) => setFilter(value as UsageFilter)}>
@@ -148,6 +148,10 @@ export default function UsagePage() {
                   const { usage, subscription } = item;
                   const currency = subscription.currency as Currency;
                   const unused = hasUsageEvidence(item) && usage.activeDays30 === 0;
+                  // The same numbers as the subscription card: uses (visits of a
+                  // minute or more, or logged uses) this month and the cost of each.
+                  const usesThisMonth = subscription.usesThisMonth ?? usage.monthly[usage.monthly.length - 1]?.sessions ?? 0;
+                  const costPerUse = usesThisMonth > 0 ? subscription.monthlyCost / usesThisMonth : null;
                   return (
                     <li key={subscription.id} className="grid gap-3 p-4 md:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))_auto] md:items-center" data-testid={`usage-row-${subscription.id}`}>
                       <div className="min-w-0">
@@ -164,16 +168,24 @@ export default function UsagePage() {
                         ) : null}
                       </div>
                       <div className="grid grid-cols-3 gap-3 md:contents">
-                      <Metric label="Active days (30 d)" value={String(usage.activeDays30)} sub={`${usage.activeDaysPrev30} the 30 days before`} />
+                      <Metric
+                        label="Uses this month"
+                        value={String(usesThisMonth)}
+                        sub={`${usage.activeDays30} active day${usage.activeDays30 === 1 ? "" : "s"} in 30 d`}
+                      />
                       <Metric
                         label="Time used (30 d)"
                         value={usage.activeMinutes30 > 0 ? formatMinutes(usage.activeMinutes30) : "—"}
                         sub={usage.idleMinutes30 > 0 ? `+ ${formatMinutes(usage.idleMinutes30)} open but idle` : usage.coverage.status === "manual" ? "not timed for manual logs" : ""}
                       />
                       <Metric
-                        label="Cost per active day"
-                        value={usage.costPerActiveDay !== null ? formatAmount(usage.costPerActiveDay, currency) : unused ? "Unused" : "—"}
-                        sub={usage.costPerActiveMinuteReliable && usage.costPerActiveMinute !== null ? `${formatAmount(usage.costPerActiveMinute, currency)} per minute` : ""}
+                        label="Cost per use"
+                        value={costPerUse !== null ? formatAmount(costPerUse, currency) : unused ? "Unused" : "—"}
+                        sub={usage.costPerActiveDay !== null
+                          ? `${formatAmount(usage.costPerActiveDay, currency)} per active day`
+                          : costPerUse !== null && usage.coverage.status === "partial"
+                            ? "so far this month"
+                            : ""}
                       />
                       </div>
                       <div className="flex items-center justify-between gap-4 md:flex-col md:items-end">
@@ -210,6 +222,7 @@ export default function UsagePage() {
               <CardTitle className="flex items-center gap-2 text-lg"><Info className="h-4 w-4" aria-hidden="true" />How usage is measured</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
+              <p><span className="font-semibold text-foreground">Use:</span> one visit with at least a minute of active use, or a use you log yourself. Coming back after 30 minutes away counts as a new use.</p>
               <p><span className="font-semibold text-foreground">Active day:</span> at least one minute of real use — the tab is in front and the window is focused (just reading or watching counts too), or audio/video is playing.</p>
               <p><span className="font-semibold text-foreground">Not counted:</span> a tab left open in the background, or a page left untouched for more than 15 minutes (shown as idle time).</p>
               <p><span className="font-semibold text-foreground">Apps on phone or TV</span> cannot be seen by the browser extension. For those, use “Log a use”, or Subveris shows the usage as unknown rather than unused.</p>
