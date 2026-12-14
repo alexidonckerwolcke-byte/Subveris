@@ -8,6 +8,21 @@ const extensionRoot = path.join(projectRoot, "extension");
 const outputRoot = path.join(projectRoot, "build-extension-packages");
 const sourceManifest = JSON.parse(fs.readFileSync(path.join(extensionRoot, "manifest.json"), "utf8"));
 
+// Development-only addresses (the local web app and API) stay in extension/manifest.json
+// for working on the extension, but never ship in a store package.
+const DEVELOPMENT_HOST = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i;
+
+export function stripDevelopmentHosts(manifest) {
+  const keep = (patterns) => (patterns || []).filter((pattern) => !DEVELOPMENT_HOST.test(pattern));
+  if (manifest.host_permissions) manifest.host_permissions = keep(manifest.host_permissions);
+  for (const script of manifest.content_scripts || []) script.matches = keep(script.matches);
+  for (const resource of manifest.web_accessible_resources || []) resource.matches = keep(resource.matches);
+  if (manifest.externally_connectable?.matches) {
+    manifest.externally_connectable.matches = keep(manifest.externally_connectable.matches);
+  }
+  return manifest;
+}
+
 function buildPackage(name, transformManifest) {
   const packageRoot = path.join(outputRoot, name);
   fs.rmSync(packageRoot, { recursive: true, force: true });
@@ -15,7 +30,7 @@ function buildPackage(name, transformManifest) {
   fs.cpSync(extensionRoot, packageRoot, { recursive: true });
   fs.writeFileSync(
     path.join(packageRoot, "manifest.json"),
-    `${JSON.stringify(transformManifest(structuredClone(sourceManifest)), null, 2)}\n`,
+    `${JSON.stringify(stripDevelopmentHosts(transformManifest(structuredClone(sourceManifest))), null, 2)}\n`,
   );
 
   const packageManifest = JSON.parse(fs.readFileSync(path.join(packageRoot, "manifest.json"), "utf8"));
@@ -25,6 +40,8 @@ function buildPackage(name, transformManifest) {
     ...(packageManifest.background?.scripts || []),
     ...(packageManifest.content_scripts || []).flatMap((script) => script.js || []),
     ...(packageManifest.web_accessible_resources || []).flatMap((resource) => resource.resources || []),
+    ...Object.values(packageManifest.icons || {}),
+    ...Object.values(packageManifest.action?.default_icon || {}),
   ].filter(Boolean));
   for (const referencedFile of referencedFiles) {
     if (!fs.existsSync(path.join(packageRoot, referencedFile))) {
