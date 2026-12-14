@@ -730,126 +730,238 @@ function saveDiscoveredPrice(priceData) {
   sendMessageToBackground({ type: 'PRICE_DISCOVERY', payload }, () => {});
 }
 
-function normalizeDetectedDate(rawDate) {
-  const trimmed = String(rawDate || '').trim();
-  if (!trimmed) {
-    return null;
-  }
+// ---------------------------------------------------------------------------
+// Price discovery on provider pages (English, Dutch, French and German)
+//
+// A page counts as a subscription page only when it shows a price, a billing
+// period, a plan or subscription word and a renewal date. Dates become
+// YYYY-MM-DD without a time zone, so a renewal date never moves a day.
+// ---------------------------------------------------------------------------
+const PRICE_MONTHS = {
+  // English
+  january: 1, jan: 1, february: 2, feb: 2, march: 3, mar: 3, april: 4, apr: 4, may: 5, june: 6, jun: 6,
+  july: 7, jul: 7, august: 8, aug: 8, september: 9, sep: 9, sept: 9, october: 10, oct: 10,
+  november: 11, nov: 11, december: 12, dec: 12,
+  // Dutch
+  januari: 1, februari: 2, maart: 3, mrt: 3, mei: 5, juni: 6, juli: 7, augustus: 8, oktober: 10, okt: 10,
+  // French
+  janvier: 1, janv: 1, 'février': 2, fevrier: 2, 'févr': 2, fevr: 2, mars: 3, avril: 4, avr: 4, mai: 5, juin: 6,
+  juillet: 7, juil: 7, 'août': 8, aout: 8, septembre: 9, octobre: 10, novembre: 11, 'décembre': 12, decembre: 12, 'déc': 12,
+  // German
+  januar: 1, 'jänner': 1, jaenner: 1, februar: 2, 'märz': 3, maerz: 3, 'mär': 3, dezember: 12, dez: 12,
+};
+const PRICE_MONTH_NAMES = Object.keys(PRICE_MONTHS)
+  .sort((a, b) => b.length - a.length)
+  .join('|');
 
-  const cleaned = trimmed
-    .replace(/^(?:on|at|the)\s+/i, '')
-    .replace(/[.,]$/, '')
-    .trim();
+// Words that introduce the next renewal or billing date.
+const RENEWAL_PHRASES = [
+  // English
+  'next billing date', 'next billing', 'billing date', 'next payment date', 'next payment', 'next bill', 'next charge',
+  'next invoice', 'renewal date', 'next renewal', 'renews on', 'renews', 'will renew on', 'subscription renews',
+  'subscription ends', 'expires on', 'ends on',
+  // Dutch
+  'volgende betaaldatum', 'volgende factuurdatum', 'volgende betaling', 'volgende factuur', 'volgende afschrijving',
+  'volgende facturering', 'betaaldatum', 'factuurdatum', 'verlengingsdatum', 'wordt verlengd op', 'verlengd op',
+  'verlengt op', 'vernieuwd op', 'vervaldatum', 'loopt af op', 'eindigt op',
+  // French
+  'prochaine date de facturation', 'prochaine facturation', 'prochain paiement', 'prochain prélèvement',
+  'prochaine facture', 'date de facturation', 'date de renouvellement', 'se renouvelle le', 'sera renouvelé le',
+  'renouvellement le', 'expire le', 'prend fin le',
+  // German
+  'nächstes zahlungsdatum', 'nächste zahlung', 'nächste abrechnung', 'nächste rechnung', 'nächste abbuchung',
+  'abrechnungsdatum', 'verlängerungsdatum', 'verlängert sich am', 'verlängerung am', 'läuft ab am', 'endet am',
+];
 
-  if (!cleaned) {
-    return null;
-  }
-
-  const slashMatch = cleaned.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
-  if (slashMatch) {
-    const [, dayRaw, monthRaw, yearRaw] = slashMatch;
-    let year = Number(yearRaw);
-    if (year < 100) {
-      year += year < 70 ? 2000 : 1900;
-    }
-    const month = Number(monthRaw) - 1;
-    const day = Number(dayRaw);
-    const parsed = new Date(year, month, day);
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed.toISOString().split('T')[0];
-    }
-  }
-
-  const parsed = new Date(cleaned);
-  if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toISOString().split('T')[0];
-  }
-
-  return cleaned;
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const RENEWAL_PHRASE_PATTERN = RENEWAL_PHRASES
+  .slice()
+  .sort((a, b) => b.length - a.length)
+  .map(escapeRegExp)
+  .join('|');
+
+function formatDateKey(year, month, day) {
+  if (!(year >= 2000 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31)) return null;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.getUTCMonth() !== month - 1) return null; // e.g. 31 February
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function monthFromName(name) {
+  const key = String(name || '').toLowerCase().replace(/\.$/, '');
+  return PRICE_MONTHS[key] || null;
+}
+
+// A date without a year is the next time that day comes round.
+function withInferredYear(month, day, today = new Date()) {
+  const year = today.getFullYear();
+  const thisYear = formatDateKey(year, month, day);
+  const todayKey = formatDateKey(year, today.getMonth() + 1, today.getDate());
+  if (thisYear && todayKey && thisYear >= todayKey) return thisYear;
+  return formatDateKey(year + 1, month, day);
+}
+
+/**
+ * Reads one date written in English, Dutch, French or German, or as numbers.
+ * Numbers are read day first (14/01/2027), except on US English pages
+ * (01/14/2027) and whenever only one order makes a valid date.
+ */
+function parseLocalizedDate(raw, options = {}) {
+  const text = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!text) return null;
+  const today = options.today || new Date();
+  const monthFirst = Boolean(options.monthFirst);
+
+  // Every way a date can be written; the one that starts first in the text wins.
+  const readers = [
+    [/(\d{4})-(\d{1,2})-(\d{1,2})/, (m) => formatDateKey(Number(m[1]), Number(m[2]), Number(m[3]))],
+    [/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/, (m) => {
+      const first = Number(m[1]);
+      const second = Number(m[2]);
+      let year = Number(m[3]);
+      if (year < 100) year += 2000;
+      const swap = (monthFirst && first <= 12) || second > 12;
+      return swap ? formatDateKey(year, first, second) : formatDateKey(year, second, first);
+    }],
+    // 14 januari 2027, 14. Januar 2027, 1er janvier 2027, 14 jan
+    [new RegExp(`(\\d{1,2})(?:er|e|st|nd|rd|th)?\\.?\\s+(${PRICE_MONTH_NAMES})\\.?(?:,?\\s+(\\d{4}))?(?![\\p{L}])`, 'iu'), (m) => {
+      const month = monthFromName(m[2]);
+      if (!month) return null;
+      return m[3] ? formatDateKey(Number(m[3]), month, Number(m[1])) : withInferredYear(month, Number(m[1]), today);
+    }],
+    // January 14, 2027 / Jan 14 2027 / January 14
+    [new RegExp(`(?<![\\p{L}])(${PRICE_MONTH_NAMES})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?(?!\\d)`, 'iu'), (m) => {
+      const month = monthFromName(m[1]);
+      if (!month) return null;
+      return m[3] ? formatDateKey(Number(m[3]), month, Number(m[2])) : withInferredYear(month, Number(m[2]), today);
+    }],
+  ];
+  let best = null;
+  for (const [pattern, read] of readers) {
+    const m = text.match(pattern);
+    if (!m) continue;
+    const value = read(m);
+    if (value && (!best || m.index < best.index)) best = { index: m.index, value };
+  }
+  return best ? best.value : null;
+}
+
+// Kept for older callers: a date string in, YYYY-MM-DD (or null) out.
+function normalizeDetectedDate(rawDate) {
+  return parseLocalizedDate(rawDate);
+}
+
+function detectRenewalDate(text, options = {}) {
+  const normalizedText = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!normalizedText) return null;
+  const pattern = new RegExp(`(?:^|[^\\p{L}])(?:${RENEWAL_PHRASE_PATTERN})(?![\\p{L}])`, 'giu');
+  let match;
+  while ((match = pattern.exec(normalizedText))) {
+    // The date follows within a few words ("op", "le", "am", a weekday, a colon).
+    const after = normalizedText.slice(match.index + match[0].length, match.index + match[0].length + 48);
+    const date = parseLocalizedDate(after, options);
+    if (date) return date;
+  }
+  return null;
+}
+
+const YEARLY_WORDS = /(?:\/\s*(?:year|yr|y|jaar|jr|an|année|jahr)\b|\b(?:per|a|par|pro|p\.)\s*(?:year|jaar|an|année|jahr)\b|\b(?:yearly|annually|annual|jaarlijks|annuel(?:le)?|annuellement|jährlich|jaehrlich)\b)/iu;
+const MONTHLY_WORDS = /(?:\/\s*(?:month|months|mo|m|maand|mnd|mois|monat|mon)\b|\b(?:per|a|par|pro|p\.)\s*(?:month|maand|mois|monat)\b|\b(?:monthly|maandelijks|mensuel(?:le)?|mensuellement|monatlich)\b)/iu;
+
 function detectBillingCycle(text) {
-  const normalizedText = String(text || '').toLowerCase();
-  if (!normalizedText) {
-    return 'monthly';
-  }
-
-  if (/\b(per year|per annum|annually|annual|yearly|\/yr|\/year)\b/.test(normalizedText)) {
-    return 'yearly';
-  }
-
-  if (/\b(per month|monthly|\/mo|\/month|\/months)\b/.test(normalizedText)) {
-    return 'monthly';
-  }
-
+  const normalizedText = String(text || '');
+  if (YEARLY_WORDS.test(normalizedText) && !MONTHLY_WORDS.test(normalizedText)) return 'yearly';
+  if (MONTHLY_WORDS.test(normalizedText)) return 'monthly';
+  if (YEARLY_WORDS.test(normalizedText)) return 'yearly';
   return 'monthly';
 }
 
-function detectRenewalDate(text) {
-  const normalizedText = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!normalizedText) {
-    return null;
+// €13.99, € 13,99, 13,99 €, 13.99 EUR, EUR 13,99, $15.99, £9.99
+const PRICE_PATTERN = /(?:(€|£|\$|eur|usd|gbp)\s?(\d{1,4}(?:[.,]\d{1,2})?)(?![\d])|(\d{1,4}(?:[.,]\d{1,2})?)\s?(€|£|\$|eur|usd|gbp)(?![a-z]))/giu;
+
+function findPrices(text) {
+  const prices = [];
+  let match;
+  PRICE_PATTERN.lastIndex = 0;
+  while ((match = PRICE_PATTERN.exec(text))) {
+    const symbol = (match[1] || match[4] || '').toLowerCase();
+    const amount = parseFloat(String(match[2] || match[3]).replace(',', '.'));
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const currency = symbol === 'eur' ? '€' : symbol === 'usd' ? '$' : symbol === 'gbp' ? '£' : symbol;
+    prices.push({ amount, currency, index: match.index, end: match.index + match[0].length });
+  }
+  return prices;
+}
+
+const PLAN_PATTERN = /\b((?:premium|pro|plus|business|family|enterprise|standard|ultimate|gold|platinum)\s+(?:plan|tier|membership|subscription)|active subscription|subscription plan|billing plan)\b/i;
+const SUBSCRIPTION_WORDS = /(?:^|[^\p{L}])(subscription|membership|abonnement(?:sgegevens|svorm|en)?|lidmaatschap|forfait|formule|mitgliedschaft|abo)(?![\p{L}])/iu;
+const TIER_PATTERN = /(?:^|[^\p{L}])(premium|standaard|standard|basis|basic|essentiel|individual|individueel|duo|family|familie|famille|student|étudiant|plus|pro)(?:\s+(?:met|with|avec|mit)\s+(?:reclame|ads|pub|publicité|werbung))?(?![\p{L}])/iu;
+
+/**
+ * Reads a subscription price from page text. Returns null unless the page
+ * shows a price, a billing period, a plan or subscription word and a renewal
+ * date. Exported for tests.
+ */
+function extractSubscriptionPriceFromText(bodyText, options = {}) {
+  const normalizedText = String(bodyText || '').replace(/\s+/g, ' ').trim();
+  if (!normalizedText) return null;
+
+  const prices = findPrices(normalizedText);
+  if (!prices.length) return null;
+
+  // Prefer the price written right before its period ("13,99 €/maand", "€9.99 per month").
+  const withPeriod = prices.find((price) => {
+    const next = normalizedText.slice(price.end, price.end + 16);
+    return MONTHLY_WORDS.test(next) || YEARLY_WORDS.test(next);
+  });
+  const chosen = withPeriod || prices[0];
+  const periodText = withPeriod ? normalizedText.slice(chosen.end, chosen.end + 16) : normalizedText;
+  const hasPeriod = MONTHLY_WORDS.test(normalizedText) || YEARLY_WORDS.test(normalizedText);
+  if (!hasPeriod) return null;
+
+  const planMatch = normalizedText.match(PLAN_PATTERN);
+  const subscriptionWord = normalizedText.match(SUBSCRIPTION_WORDS);
+  if (!planMatch && !subscriptionWord) return null;
+
+  const detectedRenewalDate = detectRenewalDate(normalizedText, options);
+  if (!detectedRenewalDate) return null;
+
+  const detectedBillingCycle = detectBillingCycle(periodText);
+  let planLabel = planMatch ? planMatch[1] : null;
+  if (!planLabel) {
+    const tier = normalizedText.match(TIER_PATTERN);
+    planLabel = tier ? tier[0].replace(/^[^\p{L}]+/u, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : 'Subscription';
   }
 
-  const patterns = [
-    /\b(?:next billing date|billing date|renews on|renews|next invoice|subscription ends|subscription renews|expires on|next renewal)\b[\s:.-]*(?:on\s+)?([A-Za-z]{3,9}\s+\d{1,2}(?:,\s*\d{4})?|\d{4}-\d{2}-\d{2}|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})/i,
-    /\b(?:next billing date|billing date|renews on|renews|next invoice|subscription ends|subscription renews|expires on|next renewal)\b[\s:.-]*(?:on\s+)?([A-Za-z]{3,9}\s+\d{1,2}(?:,\s*\d{4})?|\d{4}-\d{2}-\d{2}|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})/i
-  ];
+  return {
+    price: chosen.amount,
+    currency: chosen.currency,
+    frequency: detectedBillingCycle === 'yearly' ? '/yr' : '/mo',
+    detectedBillingCycle,
+    detectedRenewalDate,
+    planLabel,
+  };
+}
 
-  for (const pattern of patterns) {
-    const match = normalizedText.match(pattern);
-    if (match && match[1]) {
-      return normalizeDetectedDate(match[1]);
-    }
-  }
+globalThis.subverisPriceDiscovery = { parseLocalizedDate, detectRenewalDate, detectBillingCycle, extractSubscriptionPriceFromText };
 
-  return null;
+function pageIsUsEnglish() {
+  const lang = String(document.documentElement?.lang || navigator.language || '').toLowerCase();
+  return lang === 'en-us' || lang === 'en_us';
 }
 
 function extractSubscriptionPriceData() {
   const bodyText = document.body?.innerText || document.body?.textContent || '';
-  const normalizedText = bodyText.replace(/\s+/g, ' ').trim();
-
-  if (!normalizedText) {
-    return null;
-  }
-
-  const currencyRegex = /(€|£|\$)\s*([0-9]+(?:[.,][0-9]{1,2})?)/g;
-  const frequencyRegex = /(\/\s*(mo|maand|month|months|m|year|jaar|yr|annually|annual|y))/i;
-  const planRegex = /\b((?:premium|pro|plus|business|family|enterprise|standard|ultimate|gold|platinum)\s+(?:plan|tier|membership|subscription)|active subscription|subscription plan|billing plan)\b/i;
-  const matches = [...normalizedText.matchAll(currencyRegex)];
-
-  if (!matches.length) {
-    return null;
-  }
-
-  const [priceMatch] = matches;
-  const currency = priceMatch[1];
-  const price = priceMatch[2];
-  const parsedPrice = parseFloat(price.replace(',', '.'));
-  const frequencyMatch = normalizedText.match(frequencyRegex);
-  const planMatch = normalizedText.match(planRegex);
-  const detectedBillingCycle = detectBillingCycle(normalizedText);
-  const detectedRenewalDate = detectRenewalDate(normalizedText);
-
-  if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
-    return null;
-  }
-
-  if (!planMatch || !detectedRenewalDate || !frequencyMatch) {
-    return null;
-  }
-
+  const found = extractSubscriptionPriceFromText(bodyText, { monthFirst: pageIsUsEnglish() });
+  if (!found) return null;
   return {
     domain: window.location.hostname.replace(/^www\./i, ''),
-    price: parsedPrice,
-    currency,
-    frequency: frequencyMatch ? frequencyMatch[1] : 'unknown',
-    detectedBillingCycle,
-    detectedRenewalDate,
-    planLabel: planMatch ? planMatch[1] : 'Subscription Plan',
+    ...found,
     detectedAt: Date.now(),
-    source: 'content-dom-scan'
+    source: 'content-dom-scan',
   };
 }
 
