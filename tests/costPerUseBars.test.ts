@@ -48,3 +48,22 @@ describe("cost per use bars", () => {
     expect(row.rating).toBe("unknown");
   });
 });
+
+describe("cost per use from this month's uses", () => {
+  it("divides the monthly price by the uses on the subscription card, even while data is still being collected", () => {
+    const base = item("netflix", { days: 1, cpd: null, status: "partial", monthly: 13.99 });
+    base.subscription.usesThisMonth = 2;
+    const [row] = costPerUseRows([base]);
+    expect(row.costPerUse).toBeCloseTo(6.995);
+    expect(row.uses).toBe(2);
+    expect(row.rating).not.toBe("unknown");
+  });
+
+  it("falls back to active days when there is no use yet this month", () => {
+    const base = item("spotify", { days: 4, cpd: 2.5 });
+    base.subscription.usesThisMonth = 0;
+    const [row] = costPerUseRows([base]);
+    expect(row.costPerUse).toBe(2.5);
+    expect(row.uses).toBeNull();
+  });
+});

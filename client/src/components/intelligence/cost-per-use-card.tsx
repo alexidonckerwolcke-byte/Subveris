@@ -32,13 +32,13 @@ export function CostPerUseCard({ items }: { items: SubscriptionIntelligence[] })
       <CardHeader className="pb-2">
         <CardTitle className="text-lg">Cost per use</CardTitle>
         <p className="text-sm text-muted-foreground">
-          What one day of real use cost you in the last 30 days. Worst value first; a longer, greener bar means better value.
+          What each use cost you this month: the monthly price divided by your uses, as on the subscription card. Worst value first; a longer, greener bar means better value.
           {best ? <> Best value: <span className="font-medium text-foreground">{best.item.subscription.name}</span> at {formatAmount(best.costPerUse ?? 0, best.item.subscription.currency as Currency)} per use.</> : null}
         </p>
       </CardHeader>
       <CardContent>
         <ul className="space-y-4 pt-2">
-          {visible.map(({ item, rating, value, costPerUse }) => {
+          {visible.map(({ item, rating, value, costPerUse, uses }) => {
             const { subscription, usage } = item;
             const currency = subscription.currency as Currency;
             const style = STYLE[rating];
@@ -70,7 +70,9 @@ export function CostPerUseCard({ items }: { items: SubscriptionIntelligence[] })
                 <p className="text-xs text-muted-foreground">
                   {formatAmount(subscription.monthlyCost, currency)}/mo · {rating === "unknown"
                     ? "log a use below, or install the extension, to see what each use costs"
-                    : `used on ${usage.activeDays30} of the last 30 days`}
+                    : uses !== null
+                      ? `used ${uses} time${uses === 1 ? "" : "s"} this month`
+                      : `used on ${usage.activeDays30} of the last 30 days`}
                 </p>
               </li>
             );
