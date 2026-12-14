@@ -66,7 +66,13 @@ export async function handleFeedbackRequest(req: Request, pathname: string, ctx:
       return json({ hasReviewed: false, lastReviewedAt: null, available: false });
     }
     const last = Array.isArray(data) && data[0] ? String(data[0].created_at) : null;
-    return json({ hasReviewed: Boolean(last), lastReviewedAt: last, available: true });
+    // The app only asks people who already track at least one subscription.
+    const { count, error: countError } = await db
+      .from("subscriptions")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId);
+    const subscriptionCount = countError ? null : Number(count || 0);
+    return json({ hasReviewed: Boolean(last), lastReviewedAt: last, available: true, subscriptionCount });
   }
 
   if (pathname === "/feedback" && method === "POST") {

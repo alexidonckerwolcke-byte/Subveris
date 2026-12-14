@@ -22,7 +22,9 @@ import {
   changeQuestion,
   loadFeedbackState,
   markFeedbackReviewed,
+  recordUse,
   saveFeedbackState,
+  serverAllowsPrompt,
   shouldPromptForFeedback,
   snoozeFeedback,
 } from "@/lib/feedback-prompt";
@@ -44,7 +46,15 @@ function anotherDialogIsOpen() {
   return Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
 }
 
-export function FeedbackPrompt({ userId, paused = false }: { userId: string; paused?: boolean }) {
+export function FeedbackPrompt({
+  userId,
+  accountCreatedAt,
+  paused = false,
+}: {
+  userId: string;
+  accountCreatedAt?: string | null;
+  paused?: boolean;
+}) {
   const [location] = useLocation();
   const { toast } = useToast();
   const [source, setSource] = useState<Source | null>(null);
@@ -58,8 +68,9 @@ export function FeedbackPrompt({ userId, paused = false }: { userId: string; pau
   const lastTick = useRef(Date.now());
   const statusChecked = useRef(false);
   const submitted = useRef(false);
-  const latest = useRef({ location, paused, source });
-  latest.current = { location, paused, source };
+  const createdAtMs = accountCreatedAt ? Date.parse(accountCreatedAt) : NaN;
+  const latest = useRef({ location, paused, source, createdAt: Number.isFinite(createdAtMs) ? createdAtMs : null });
+  latest.current = { location, paused, source, createdAt: Number.isFinite(createdAtMs) ? createdAtMs : null };
 
   const resetForm = () => {
     setRating(null);
@@ -88,14 +99,13 @@ export function FeedbackPrompt({ userId, paused = false }: { userId: string; pau
 
       const storage = browserStorage();
       const add = activeTimeForTick(elapsed);
-      const state = loadFeedbackState(userId, storage);
-      const updated = { ...state, activeMs: state.activeMs + add };
+      const updated = recordUse(loadFeedbackState(userId, storage), add, now);
       visitActiveMs.current += add;
       saveFeedbackState(userId, updated, storage);
 
-      const { location: path, paused: isPaused, source: openSource } = latest.current;
+      const { location: path, paused: isPaused, source: openSource, createdAt } = latest.current;
       if (openSource || isPaused || statusChecked.current) return;
-      if (!shouldPromptForFeedback(updated, { now, visitActiveMs: visitActiveMs.current, path })) return;
+      if (!shouldPromptForFeedback(updated, { now, visitActiveMs: visitActiveMs.current, path, accountCreatedAt: createdAt })) return;
       if (anotherDialogIsOpen()) return;
 
       // Ask the server once per visit, so a review sent from another device counts too.
@@ -107,7 +117,8 @@ export function FeedbackPrompt({ userId, paused = false }: { userId: string; pau
           saveFeedbackState(userId, markFeedbackReviewed(loadFeedbackState(userId, storage), now), storage);
           return;
         }
-        if (status?.available === false) return; // server not updated yet: don't offer a form that can't save
+        // Server not updated yet (no table), or no subscriptions tracked yet: don't ask this visit.
+        if (!serverAllowsPrompt(status)) return;
       } catch {
         return; // offline or signed out: try again on the next visit
       }

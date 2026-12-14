@@ -121,13 +121,18 @@ describe("handleFeedbackRequest", () => {
   });
 
   it("tells the app whether this user already reviewed", async () => {
-    const reviewed = makeDb({ latest: [{ created_at: "2026-12-10T08:00:00.000Z" }] });
+    const reviewed = makeDb({ latest: [{ created_at: "2026-12-10T08:00:00.000Z" }], recentCount: 4 });
     const r1 = await handleFeedbackRequest(new Request("https://subveris.test/feedback/status"), "/feedback/status", ctx(reviewed.db));
-    expect(await r1!.json()).toEqual({ hasReviewed: true, lastReviewedAt: "2026-12-10T08:00:00.000Z", available: true });
+    expect(await r1!.json()).toEqual({ hasReviewed: true, lastReviewedAt: "2026-12-10T08:00:00.000Z", available: true, subscriptionCount: 4 });
+    expect(reviewed.from).toHaveBeenCalledWith("subscriptions");
 
     const fresh = makeDb();
     const r2 = await handleFeedbackRequest(new Request("https://subveris.test/feedback/status"), "/feedback/status", ctx(fresh.db));
-    expect(await r2!.json()).toMatchObject({ hasReviewed: false });
+    expect(await r2!.json()).toMatchObject({ hasReviewed: false, subscriptionCount: 0 });
+
+    const unknown = makeDb({ countError: { message: "boom" } });
+    const r3 = await handleFeedbackRequest(new Request("https://subveris.test/feedback/status"), "/feedback/status", ctx(unknown.db));
+    expect(await r3!.json()).toMatchObject({ hasReviewed: false, subscriptionCount: null });
   });
 
   it("keeps working before the table exists", async () => {

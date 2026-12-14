@@ -382,7 +382,7 @@ function AppContent() {
                 <main className="relative min-w-0 flex-1 overflow-auto">
                   <Router user={user} />
                   <GuidedTour paused={postSignupOpen} />
-                  <FeedbackPrompt userId={user.id} paused={postSignupOpen} />
+                  <FeedbackPrompt userId={user.id} accountCreatedAt={user.created_at} paused={postSignupOpen} />
                   <PostSignupFlow
                     open={postSignupOpen}
                     onClose={() => {
