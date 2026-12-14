@@ -1664,11 +1664,16 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     browser.storage.local.get(['supabaseUserUUID', 'authToken', 'extensionSessionExpiresAt'], (current) => {
     // Same account and the extension's own session is still valid: keep it.
     // The page sends its login on every load; exchanging it each time only
-    // repeated the sign-in, the cookie scan and the Gmail check.
+    // repeated the sign-in. Detection still runs: the cookie scan (once per
+    // account) and the Gmail check (at most once an hour).
     if (current.supabaseUserUUID === request.userId && isExtensionSessionFresh(current)) {
       browser.storage.local.set({ supabaseAuthToken: rawToken, subverisApiUrl: apiUrl }, () => {
         if (Date.now() - lastKnownSubscriptionsRefresh > 60 * 1000) loadKnownSubscriptions();
         refreshSubscriptionStatus((status) => {
+          if (isTierAllowed(status)) {
+            runCookieSessionScan();
+            scanGmailForSubscriptions();
+          }
           sendResponse({ success: true, stored: true, reused: true, sessionToken: current.authToken, status });
         });
       });

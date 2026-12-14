@@ -177,6 +177,44 @@ describe('background.js as a classic service worker script', () => {
     expect(calls.filter((url) => url.includes('extension-session'))).toHaveLength(1);
     expect(store.authToken).toBe('sxs1.new.sig');
   });
+
+  it('still checks Gmail for subscriptions when it keeps the session, at most once an hour', async () => {
+    const calls: string[] = [];
+    const { store, listeners } = loadAsClassicScript(async (url: string) => {
+      calls.push(url);
+      const body = url.includes('premium-status') ? { planType: 'premium', status: 'active' } : url.includes('gmail') ? { messages: [] } : [];
+      return { ok: true, status: 200, json: async () => body };
+    });
+    const b64 = (value: any) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const websiteToken = `${b64({ alg: 'HS256' })}.${b64({ sub: 'user-1', exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`;
+    const send = () => new Promise<any>((resolve) => {
+      for (const listener of listeners) {
+        listener({ type: 'SUBVERIS_AUTH_TOKEN', token: websiteToken, userId: 'user-1', apiUrl: 'https://api.example' }, { url: 'https://subveris.com/subscriptions' }, resolve);
+      }
+    });
+    Object.assign(store, {
+      supabaseUserUUID: 'user-1',
+      authToken: 'sxs1.payload.sig',
+      extensionSessionExpiresAt: new Date(Date.now() + 6 * 86400000).toISOString(),
+      subscription_status: 'premium',
+      cookieScanCompleted: true,
+      gmailAuthToken: 'gmail-token',
+      gmailUserUUID: 'user-1',
+      gmailTokenExpiry: Date.now() + 3600_000,
+    });
+    const gmailCalls = () => calls.filter((url) => url.includes('gmail.googleapis.com') || url.includes('googleapis.com/gmail'));
+
+    expect(await send()).toMatchObject({ reused: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(gmailCalls().length).toBeGreaterThan(0);
+
+    // Scanned within the last hour: the next page load does not scan again.
+    calls.length = 0;
+    store.lastGmailScan = Date.now();
+    expect(await send()).toMatchObject({ reused: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(gmailCalls()).toEqual([]);
+  });
 });
 
 describe('the subscription list survives a refused sign-in', () => {
