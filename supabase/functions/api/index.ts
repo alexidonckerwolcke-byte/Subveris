@@ -35,6 +35,7 @@ import {
 import { createEmailUnsubscribeDetails } from "../../../shared/unsubscribe-token.js";
 import { generateGeminiRecommendations, GEMINI_RECOMMENDATION_MODEL } from "../../../server/gemini-recommendations.js";
 import { getPlanType, handleIntelligenceRequest, loadPortfolio } from "./intelligence.ts";
+import { handleFeedbackRequest } from "./feedback.ts";
 import { canJudgeLowUse, hasReliableNonUseEvidence } from "../../../shared/intelligence/index.ts";
 import { extractVerifiedBearerUserId } from "./auth.ts";
 
@@ -2147,6 +2148,15 @@ runtimeDeno?.serve?.(async (req: Request) => {
     });
     if (intelligenceResponse) return intelligenceResponse;
 
+    const feedbackResponse = await handleFeedbackRequest(req, pathname, {
+      db: supabase,
+      userId: requestUserId,
+      json: (body, init) => sendJson(body, init),
+      getUserEmail,
+      getPlanType: (userId) => getPlanType(supabase, userId),
+    });
+    if (feedbackResponse) return feedbackResponse;
+
     // Test route
     if (pathname === "/test" && req.method === "GET") {
       return sendJson({ message: "API is working!" });
@@ -3632,13 +3642,14 @@ runtimeDeno?.serve?.(async (req: Request) => {
           const { data, error } = await query;
           return error ? [] : (Array.isArray(data) ? data : data ? [data] : []);
         };
-        const [usageDaily, subscriptionHistory, recommendationActions, notificationLog, trackingStatus, familyPrivacy] = await Promise.all([
+        const [usageDaily, subscriptionHistory, recommendationActions, notificationLog, trackingStatus, familyPrivacy, appFeedback] = await Promise.all([
           optionalRows(supabase.from("subscription_usage_daily").select("subscription_id,usage_date,active_seconds,idle_seconds,background_seconds,sessions,manual_sessions").eq("user_id", userId)),
           optionalRows(supabase.from("subscription_history").select("*").eq("user_id", userId)),
           optionalRows(supabase.from("savings_recommendation_actions").select("*").eq("user_id", userId)),
           optionalRows(supabase.from("notification_log").select("dedupe_key,category,channel,sent_at").eq("user_id", userId)),
           optionalRows(supabase.from("usage_tracking_status").select("*").eq("user_id", userId)),
           optionalRows(supabase.from("family_member_privacy").select("*").eq("user_id", userId)),
+          optionalRows(supabase.from("app_feedback").select("rating,what_to_change,source,page,created_at").eq("user_id", userId)),
         ]);
 
         const exportData = {
@@ -3649,6 +3660,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
           notificationLog,
           usageTrackingStatus: trackingStatus[0] ?? null,
           familyPrivacy: familyPrivacy[0] ?? null,
+          appFeedback,
           user: userResult.data,
           subscriptions,
           transactions: transactionsResult.data || [],

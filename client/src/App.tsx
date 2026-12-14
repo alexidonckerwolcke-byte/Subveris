@@ -11,6 +11,8 @@ import { SubscriptionProvider } from "@/lib/subscription-context";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { GuidedTour } from "./components/guided-tour.js";
 import { PostSignupFlow } from "./components/post-signup-flow.js";
+import { FeedbackPrompt } from "./components/feedback-prompt.js";
+import { openFeedbackDialog } from "@/lib/feedback-prompt";
 import { MFAChallengeModal } from "./components/mfa-challenge-modal.js";
 import { Button } from "./components/ui/button.js";
 import { useLocation } from "wouter";
@@ -361,6 +363,9 @@ function AppContent() {
                           <DropdownMenuItem asChild>
                             <Link href="/subscriptions">My Subscriptions</Link>
                           </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => openFeedbackDialog()} data-testid="menu-give-feedback">
+                            Give feedback
+                          </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem onSelect={(e: any) => { e.preventDefault(); signOut(); }}>
                             Sign out
@@ -377,6 +382,7 @@ function AppContent() {
                 <main className="relative min-w-0 flex-1 overflow-auto">
                   <Router user={user} />
                   <GuidedTour paused={postSignupOpen} />
+                  <FeedbackPrompt userId={user.id} paused={postSignupOpen} />
                   <PostSignupFlow
                     open={postSignupOpen}
                     onClose={() => {
