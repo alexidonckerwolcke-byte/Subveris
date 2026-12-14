@@ -15,7 +15,7 @@ export default function CancelTinderGoldPage() {
             canonical: "https://subveris.com/cancel-tinder-gold",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
-            type: "guide",
+            type: "guide" as const,
           };
           usePageMeta(meta);
 

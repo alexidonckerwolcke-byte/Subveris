@@ -39,9 +39,9 @@ export function CancelRelatedGuides({ current }: { current: string }) {
   const streamingPages = ["/cancel-netflix", "/cancel-spotify", "/cancel-amazon-prime", "/cancel-disney-plus", "/cancel-hbo-max", "/cancel-youtube-premium", "/cancel-tinder-gold"];
   const currentIndex = cancelPages.findIndex((page) => page.href === current);
   const sameCategory = streamingPages.includes(current)
-    ? streamingPages.map((href) => cancelPages.find((page) => page.href === href)).filter((page): page is (typeof cancelPages)[number] => Boolean(page) && page.href !== current)
+    ? streamingPages.map((href) => cancelPages.find((page) => page.href === href)).filter((page): page is (typeof cancelPages)[number] => page !== undefined && page.href !== current)
     : appStorePages.includes(current)
-      ? appStorePages.map((href) => cancelPages.find((page) => page.href === href)).filter((page): page is (typeof cancelPages)[number] => Boolean(page) && page.href !== current)
+      ? appStorePages.map((href) => cancelPages.find((page) => page.href === href)).filter((page): page is (typeof cancelPages)[number] => page !== undefined && page.href !== current)
       : cancelPages.filter((page) => page.href !== current).slice((currentIndex + 1) % cancelPages.length, (currentIndex + 5) % cancelPages.length);
   const related = sameCategory.slice(0, 4);
 

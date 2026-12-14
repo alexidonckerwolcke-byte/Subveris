@@ -43,7 +43,7 @@ export default function CancelHelloFreshPage() {
             canonical: "https://subveris.com/cancel-hellofresh",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
-            type: "guide",
+            type: "guide" as const,
           };
           usePageMeta(meta);
 

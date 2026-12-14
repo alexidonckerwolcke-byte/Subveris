@@ -46,7 +46,7 @@ export default function CancelAdobePage() {
             canonical: "https://subveris.com/cancel-adobe",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
-            type: "guide",
+            type: "guide" as const,
           };
           usePageMeta(meta);
 

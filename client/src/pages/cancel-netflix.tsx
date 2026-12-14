@@ -42,7 +42,7 @@ export default function CancelNetflixPage() {
             canonical: "https://subveris.com/cancel-netflix",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
-            type: "guide",
+            type: "guide" as const,
           };
           usePageMeta(meta);
 

@@ -41,7 +41,7 @@ export default function CancelPlayStationPlusPage() {
             canonical: "https://subveris.com/cancel-playstation-plus",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
-            type: "guide",
+            type: "guide" as const,
           };
           usePageMeta(meta);
 

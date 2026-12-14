@@ -12,7 +12,7 @@ export default function CancelLinkedInPremiumPage() {
             canonical: "https://subveris.com/cancel-linkedin-premium",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
-            type: "guide",
+            type: "guide" as const,
           };
           usePageMeta(meta);
 

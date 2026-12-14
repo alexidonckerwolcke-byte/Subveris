@@ -12,7 +12,7 @@ export default function CancelMicrosoft365Page() {
             canonical: "https://subveris.com/cancel-microsoft-365",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
-            type: "guide",
+            type: "guide" as const,
           };
           usePageMeta(meta);
 

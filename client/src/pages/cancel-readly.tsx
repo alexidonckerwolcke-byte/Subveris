@@ -15,7 +15,7 @@ export default function CancelReadlyPage() {
             canonical: "https://subveris.com/cancel-readly",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
-            type: "guide",
+            type: "guide" as const,
             modifiedTime: "2026-12-05T00:00:00Z",
           };
           usePageMeta(meta);
