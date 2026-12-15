@@ -12,6 +12,7 @@ import {
 } from './server/security-headers.js';
 import { generateGeminiRecommendations } from './server/gemini-recommendations.js';
 import { checkBackendReadiness } from './server/runtime-readiness.js';
+import { canonicalRedirectLocation, shouldNoindex } from './server/canonical-redirect.js';
 import { getAdvancedRenewalDateKey, getZonedDateKey } from './shared/renewal-date.js';
 
 dotenv.config({ path: ['.env.local', '.env'] });
@@ -348,6 +349,17 @@ const server = http.createServer(async (req, res) => {
   
   // Keep request logs free of query strings, which may contain sensitive values.
   console.log(`[${new Date().toISOString()}] [${req.method}] ${urlPath}`);
+
+  // One address per page for search engines: www -> apex, /cancel-Adobe -> /cancel-adobe.
+  const canonicalLocation = canonicalRedirectLocation(req);
+  if (canonicalLocation) {
+    res.writeHead(301, { Location: canonicalLocation, 'Cache-Control': 'public, max-age=86400' });
+    res.end();
+    return;
+  }
+  if (shouldNoindex(urlPath)) {
+    res.setHeader('X-Robots-Tag', 'noindex, follow');
+  }
 
   const clientIp = getClientIp(req);
   const lowerPath = urlPath.toLowerCase();

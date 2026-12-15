@@ -14,6 +14,22 @@ export default function CancelCustomPage() {
   const [scan, setScan] = useState<{ candidates?: Array<{ url: string; label: string; score: number; pageTitle?: string }>; scannedPages?: string[]; guideSteps?: Array<{ title: string; description: string }>; note?: string } | null>(null);
   const [scanError, setScanError] = useState("");
 
+  // A tool page built from the URL a user added: useful in the app, not a page for search results.
+  useEffect(() => {
+    let robots = document.head.querySelector<HTMLMetaElement>("meta[name='robots']");
+    const previous = robots?.getAttribute("content") ?? null;
+    if (!robots) {
+      robots = document.createElement("meta");
+      robots.setAttribute("name", "robots");
+      document.head.appendChild(robots);
+    }
+    robots.setAttribute("content", "noindex, follow");
+    return () => {
+      if (previous === null) robots?.remove();
+      else robots?.setAttribute("content", previous);
+    };
+  }, []);
+
   useEffect(() => {
     if (!providerUrl) return;
     let cancelled = false;

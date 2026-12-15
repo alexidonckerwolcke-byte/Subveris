@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+// @ts-ignore plain JS module used by server.js
+import { canonicalRedirectLocation, shouldNoindex } from "../server/canonical-redirect.js";
+
+const req = (url: string, host = "subveris.com", method = "GET", extra: Record<string, string> = {}) =>
+  ({ method, url, headers: { host, ...extra } });
+
+describe("canonical redirects", () => {
+  it("sends www to the plain domain, keeping path and query", () => {
+    expect(canonicalRedirectLocation(req("/cancel-netflix?ref=x", "www.subveris.com"))).toBe("https://subveris.com/cancel-netflix?ref=x");
+    expect(canonicalRedirectLocation(req("/", "WWW.Subveris.com:443"))).toBe("https://subveris.com/");
+  });
+
+  it("uses the host Render forwards", () => {
+    expect(canonicalRedirectLocation(req("/pricing", "internal:10000", "GET", { "x-forwarded-host": "www.subveris.com" }))).toBe("https://subveris.com/pricing");
+  });
+
+  it("lowercases guide paths like /cancel-Adobe", () => {
+    expect(canonicalRedirectLocation(req("/cancel-Adobe"))).toBe("https://subveris.com/cancel-adobe");
+    expect(canonicalRedirectLocation(req("/Cancel-Netflix", "www.subveris.com"))).toBe("https://subveris.com/cancel-netflix");
+  });
+
+  it("leaves normal requests, the API and non-GET methods alone", () => {
+    expect(canonicalRedirectLocation(req("/cancel-netflix"))).toBeNull();
+    expect(canonicalRedirectLocation(req("/api/feedback", "www.subveris.com", "POST"))).toBeNull();
+    expect(canonicalRedirectLocation(req("/api/subscriptions", "www.subveris.com"))).toBeNull();
+    expect(canonicalRedirectLocation(req("/dashboard", "localhost:3000"))).toBeNull();
+    expect(canonicalRedirectLocation(req("/auth/callback?code=AbC"))).toBeNull();
+  });
+
+  it("keeps the custom cancel tool out of search results", () => {
+    expect(shouldNoindex("/cancel-custom?name=Foo")).toBe(true);
+    expect(shouldNoindex("/cancel-netflix")).toBe(false);
+  });
+});
