@@ -2,6 +2,7 @@ import { Link } from "wouter";
 import { usePageMeta } from "@/lib/usePageMeta";
 import { CancelGuidePage, formatGuideDate } from "@/components/cancel-guide-layout";
 import { chatgptGuide, googlePlayGuide, iphoneGuide, paypalGuide } from "@/content/cancel-guides";
+import { generatedGuideLinks } from "@/content/generated-guides";
 
 const SITE = "https://subveris.com";
 const image = `${SITE}/assets/subveris-social-guides-1200x630.png`;
@@ -59,6 +60,8 @@ const guideGroups: Array<{ heading: string; guides: Array<[string, string]> }> =
     heading: "Food delivery",
     guides: [["HelloFresh", "/cancel-hellofresh"]],
   },
+  // Guides the marketing SEO agent added (client/src/content/generated-guides).
+  ...(generatedGuideLinks.length ? [{ heading: "More services", guides: generatedGuideLinks.map((link): [string, string] => [link.label, link.href]) }] : []),
 ];
 
 const billerGuides: Array<[string, string, string]> = [

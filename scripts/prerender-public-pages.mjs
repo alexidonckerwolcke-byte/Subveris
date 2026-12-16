@@ -246,6 +246,38 @@ try {
     dom.window.close();
   }
 
+  const llmsEntries = [];
+  function titleAndDescription(html) {
+    const dom = new JSDOM(html);
+    const { document } = dom.window;
+    const result = {
+      title: document.title.trim(),
+      description: document.querySelector('meta[name="description"]')?.getAttribute("content")?.trim() || "",
+    };
+    dom.window.close();
+    return result;
+  }
+  function renderLlmsTxt(entries) {
+    const line = (entry) => `- [${entry.title.replace(/[\[\]]/g, "")}](https://subveris.com${entry.route}): ${entry.description}`;
+    const product = ["/", "/pricing", "/why-subveris", "/best-subscription-trackers", "/docs", "/security", "/privacy", "/support", "/contact"];
+    const optional = ["/terms"];
+    return [
+      "# Subveris",
+      "",
+      "> Subveris is a subscription tracker for individuals and families. It shows what you pay for, how much you use each subscription and what it costs per use, and reminds you before renewals so you can cancel in time. Its free guides explain how to cancel common subscriptions, checked against each service's official help pages.",
+      "",
+      "## Product",
+      ...product.map((route) => entries.find((entry) => entry.route === route)).filter(Boolean).map(line),
+      "",
+      "## Cancellation and billing guides",
+      ...entries.filter((entry) => !product.includes(entry.route) && !optional.includes(entry.route)).sort((a, b) => a.route.localeCompare(b.route)).map(line),
+      "",
+      "## Optional",
+      ...entries.filter((entry) => optional.includes(entry.route)).map(line),
+      "",
+    ].join("\n");
+  }
+
   let auditedCount = 0;
   const cancellationFaqAnswerSets = new Set();
   for (const route of publicPaths) {
@@ -257,9 +289,14 @@ try {
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     fs.writeFileSync(outputPath, html);
     auditedCount += 1;
+    llmsEntries.push({ route, ...titleAndDescription(html) });
     console.log(`Prerendered ${route} (${markup.length} HTML characters)`);
   }
   console.log(`SEO prerender audit passed for ${auditedCount} public sitemap routes.`);
+
+  // llms.txt (llmstxt.org): a plain list of the public pages for AI assistants and their crawlers.
+  fs.writeFileSync(path.join(outputDir, "llms.txt"), renderLlmsTxt(llmsEntries));
+  console.log(`Wrote llms.txt with ${llmsEntries.length} pages.`);
 
   const appShell = createHtml("/app", null, "", false);
   fs.writeFileSync(path.join(outputDir, "app-shell.html"), appShell);

@@ -53,6 +53,8 @@ const SUPABASE_ANON_KEY = runtimeDeno?.env?.get("SUPABASE_ANON_KEY") ?? "";
 const GEMINI_API_KEY = runtimeDeno?.env?.get("GEMINI_API_KEY")?.trim() ?? "";
 // Optional: overrides the Gemini model without a code change (Supabase secret GEMINI_MODEL).
 const GEMINI_MODEL = runtimeDeno?.env?.get("GEMINI_MODEL")?.trim() || GEMINI_RECOMMENDATION_MODEL;
+// Optional: the model for answers with Google Search (new SEO pages, AI visibility check).
+const GEMINI_SEARCH_MODEL = runtimeDeno?.env?.get("GEMINI_SEARCH_MODEL")?.trim() || GEMINI_MODEL;
 
 // Google OAuth credentials
 const GOOGLE_CLIENT_ID = (runtimeDeno?.env?.get("GOOGLE_CLIENT_ID") || runtimeDeno?.env?.get("GOOGLE_OAUTH_CLIENT_ID") || "").trim();
@@ -2124,7 +2126,8 @@ runtimeDeno?.serve?.(async (req: Request) => {
       const isAdminRenewalRoute = pathname === "/admin/renewal-checks" || pathname === "/admin/intelligence-alerts" ||
         pathname === "/marketing/jobs/publish-due" || pathname === "/marketing/jobs/agents" ||
         pathname === "/marketing/unsubscribe" || pathname === "/marketing/webhooks/resend" ||
-        pathname === "/marketing/jobs/weekly-report" || pathname === "/marketing/jobs/autopilot" || pathname === "/marketing/visit";
+        pathname === "/marketing/jobs/weekly-report" || pathname === "/marketing/jobs/autopilot" || pathname === "/marketing/visit" ||
+        pathname === "/marketing/jobs/seo-pages/next" || pathname === "/marketing/jobs/seo-pages/report";
       if (!userId && !isPublicSecurityRoute && !isExtensionSessionRoute && !isAdminRenewalRoute) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -2223,6 +2226,24 @@ runtimeDeno?.serve?.(async (req: Request) => {
                 text: typeof interaction?.output_text === "string" ? interaction.output_text : null,
                 ...geminiUsage(interaction),
                 model: GEMINI_MODEL,
+              };
+            },
+            // Google Search grounding: the answer plus the pages Google returned.
+            research: async (prompt: string) => {
+              const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+              const response: any = await client.models.generateContent({
+                model: GEMINI_SEARCH_MODEL,
+                contents: prompt,
+                config: { tools: [{ googleSearch: {} }] },
+              });
+              const metadata = response?.candidates?.[0]?.groundingMetadata;
+              return {
+                text: typeof response?.text === "string" ? response.text : null,
+                chunks: (Array.isArray(metadata?.groundingChunks) ? metadata.groundingChunks : [])
+                  .map((chunk: any) => ({ uri: chunk?.web?.uri ?? null, title: chunk?.web?.title ?? null })),
+                queries: Array.isArray(metadata?.webSearchQueries) ? metadata.webSearchQueries : [],
+                ...geminiUsage(response),
+                model: GEMINI_SEARCH_MODEL,
               };
             },
           }

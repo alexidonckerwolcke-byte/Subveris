@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -39,6 +41,7 @@ import CancelViaplayPage from "../client/src/pages/cancel-viaplay";
 import CancelXboxGamePassPage from "../client/src/pages/cancel-xbox-game-pass";
 import CancelYouTubePremiumPage from "../client/src/pages/cancel-youtube-premium";
 import NotFoundPage from "../client/src/pages/not-found";
+import { CancelGuidePage, type CancelGuide } from "../client/src/components/cancel-guide-layout";
 import { ChargedAfterCancellingPage, AppleBillChargePage, FreeTrialChargedPage, UnknownSubscriptionChargePage, SepaDirectDebitRefundPage } from "../client/src/pages/subscription-problem-guides";
 import { CancelSubscriptionsHubPage, CancelIPhoneSubscriptionsPage, CancelGooglePlaySubscriptionPage, CancelPayPalAutomaticPaymentPage, FindAllSubscriptionsPage, CancelChatGPTPlusPage } from "../client/src/pages/cancellation-guides-new";
 
@@ -85,6 +88,14 @@ const publicPages = new Map<string, React.ComponentType>([
   ["/cancel-xbox-game-pass", CancelXboxGamePassPage],
   ["/cancel-youtube-premium", CancelYouTubePremiumPage],
 ]);
+
+// Guides written by the marketing SEO agent: one JSON file each (see scripts/generated-guides.ts).
+const generatedDir = path.join(process.cwd(), "client/src/content/generated-guides");
+for (const file of fs.existsSync(generatedDir) ? fs.readdirSync(generatedDir).filter((name) => /^cancel-[a-z0-9-]+\.json$/.test(name)).sort() : []) {
+  const guide = JSON.parse(fs.readFileSync(path.join(generatedDir, file), "utf8")) as CancelGuide;
+  if (publicPages.has(guide.path)) throw new Error(`Generated guide ${file} uses a path that already has a page: ${guide.path}`);
+  publicPages.set(guide.path, () => <CancelGuidePage guide={guide} />);
+}
 
 function renderPage(path: string, Page: React.ComponentType) {
   let pageMeta: PageMetaParams | null = null;

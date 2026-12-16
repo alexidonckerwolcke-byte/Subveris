@@ -1,0 +1,74 @@
+{
+  "path": "/cancel-streamly",
+  "productName": "Streamly",
+  "badge": "Streaming guide",
+  "title": "How to Cancel Streamly: Web, iPhone and Android",
+  "description": "Cancel a Streamly subscription on the website, on iPhone or through Google Play, and see what happens to your account after the plan ends.",
+  "h1": "How to cancel your Streamly subscription",
+  "quickAnswer": "Cancel Streamly where you pay for it. If you signed up on the website, open Account, choose Membership and select Cancel plan. If Apple or Google Play bills you, cancel it in their subscription settings instead.",
+  "lastChecked": "2026-12-16",
+  "methods": [
+    {
+      "heading": "Cancel on the Streamly website",
+      "steps": [
+        "Sign in to Streamly in a web browser.",
+        "Open Account from the profile menu in the top corner.",
+        "Choose Membership and select Cancel plan.",
+        "Confirm the cancellation and keep the confirmation email."
+      ],
+      "intro": "Use this when you pay Streamly directly with a card or PayPal."
+    },
+    {
+      "heading": "Cancel on iPhone (Apple billing)",
+      "steps": [
+        "Open the Settings app and tap your name.",
+        "Tap Subscriptions and choose Streamly.",
+        "Tap Cancel Subscription and confirm."
+      ]
+    },
+    {
+      "heading": "Cancel on Android (Google Play billing)",
+      "steps": [
+        "Open the Google Play Store app.",
+        "Tap your profile picture, then Payments and subscriptions, then Subscriptions.",
+        "Choose Streamly, tap Cancel subscription and follow the steps."
+      ],
+      "note": "Deleting the app does not cancel the subscription on any device."
+    }
+  ],
+  "afterCancel": {
+    "heading": "What happens after you cancel",
+    "paragraphs": [
+      "You keep access until the end of the period you already paid for. After that the plan stops and you are not charged again."
+    ],
+    "points": [
+      "Your profiles and watch history stay in your account for a while after the plan ends.",
+      "You can restart the plan from the same account at any time."
+    ]
+  },
+  "faqs": [
+    {
+      "question": "Does deleting the Streamly app cancel my plan?",
+      "answer": "No. Removing the app only removes it from your phone. The plan keeps renewing until you cancel it where you pay for it."
+    },
+    {
+      "question": "Can I still watch after cancelling Streamly?",
+      "answer": "Yes. Streamly keeps your plan active until the end of the billing period you already paid for, then it stops."
+    },
+    {
+      "question": "Why can I not find Cancel plan on the website?",
+      "answer": "When Apple or Google Play bills you, the website shows who manages the plan instead. Cancel it in that store's subscription settings."
+    }
+  ],
+  "sources": [
+    {
+      "label": "Streamly Help: Cancel your membership",
+      "url": "https://help.streamly.test/cancel"
+    },
+    {
+      "label": "Apple Support: Cancel a subscription from Apple",
+      "url": "https://support.apple.com/en-us/118428"
+    }
+  ],
+  "cta": "Add Streamly to Subveris to see what it costs per use and get a reminder before the next renewal, so you can decide in time."
+}

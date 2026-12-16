@@ -10,10 +10,14 @@
 //   before, and only to users who turned on product news.
 // - Messages to leads (first contact and follow-ups) are always drafts that
 //   wait for approval: the first email to a stranger needs a person.
-// - SEO page changes are suggestions; the live site is never changed.
+// - SEO changes to existing pages are suggestions. New guide pages (when turned
+//   on) are written by AI and published by a GitHub workflow only after the
+//   type check, the tests and the build pass; at most two a week.
+// - The AI visibility check (when turned on) only reads and records.
 
 import { escapeHtml } from "./marketing-email.ts";
 import type { LimitAdvice } from "./marketing-reports.ts";
+import { cleanPageTopics, cleanQuestions, DEFAULT_VISIBILITY_QUESTIONS, SEO_PAGE_LIMITS, VISIBILITY_LIMITS } from "./marketing-seo-pages.ts";
 
 export const AUTOPILOT_DEFAULT_TOPICS = [
   "How to find subscriptions you forgot about",
@@ -59,6 +63,15 @@ export interface AutopilotConfig {
   aiCallsPerRun: number;
   language: AutopilotLanguage;
   topics: string[];
+  /** New cancellation guides, published by the GitHub workflow. */
+  seoPages: boolean;
+  seoPagesPerWeek: number;
+  /** Services to write guides for first; the built-in list comes after. */
+  pageTopics: string[];
+  /** Weekly check: does Google's AI answer cite subveris.com? */
+  aiVisibility: boolean;
+  /** Empty: the default questions. */
+  visibilityQuestions: string[];
 }
 
 function intIn(value: unknown, range: { min: number; max: number; default: number }): number {
@@ -95,6 +108,11 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
     aiCallsPerRun: intIn(raw.aiCallsPerRun, AUTOPILOT_LIMITS.aiCallsPerRun),
     language: raw.language === "nl" || raw.language === "fr" ? raw.language : "en",
     topics: cleanTopics(raw.topics),
+    seoPages: raw.seoPages === true,
+    seoPagesPerWeek: intIn(raw.seoPagesPerWeek, SEO_PAGE_LIMITS.perWeek),
+    pageTopics: cleanPageTopics(raw.pageTopics),
+    aiVisibility: raw.aiVisibility === true,
+    visibilityQuestions: cleanQuestions(raw.visibilityQuestions),
   };
 }
 
@@ -102,16 +120,16 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
 export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): { ok: true; value: AutopilotConfig } | { ok: false; error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "Send the settings to change" };
   const input = body as Record<string, unknown>;
-  const next: AutopilotConfig = { ...current, topics: [...current.topics] };
-  for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest"] as const) {
+  const next: AutopilotConfig = { ...current, topics: [...current.topics], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions] };
+  for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility"] as const) {
     if (key in input) {
       if (typeof input[key] !== "boolean") return { ok: false, error: `${key} must be true or false` };
       next[key] = input[key] as boolean;
     }
   }
-  for (const key of ["postsPerWeek", "newsletterEveryDays", "aiCallsPerRun"] as const) {
+  for (const key of ["postsPerWeek", "newsletterEveryDays", "aiCallsPerRun", "seoPagesPerWeek"] as const) {
     if (key in input) {
-      const range = AUTOPILOT_LIMITS[key];
+      const range = key === "seoPagesPerWeek" ? SEO_PAGE_LIMITS.perWeek : AUTOPILOT_LIMITS[key];
       const value = input[key];
       if (typeof value !== "number" || !Number.isInteger(value) || value < range.min || value > range.max) {
         return { ok: false, error: `${key} must be a whole number from ${range.min} to ${range.max}` };
@@ -127,6 +145,16 @@ export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): {
     if (!Array.isArray(input.topics) || input.topics.some((item) => typeof item !== "string")) return { ok: false, error: "topics must be a list of text" };
     if (input.topics.length > AUTOPILOT_LIMITS.topics.max) return { ok: false, error: `At most ${AUTOPILOT_LIMITS.topics.max} topics` };
     next.topics = cleanTopics(input.topics);
+  }
+  if ("pageTopics" in input) {
+    if (!Array.isArray(input.pageTopics) || input.pageTopics.some((item) => typeof item !== "string")) return { ok: false, error: "pageTopics must be a list of text" };
+    if (input.pageTopics.length > SEO_PAGE_LIMITS.pageTopics.max) return { ok: false, error: `At most ${SEO_PAGE_LIMITS.pageTopics.max} services` };
+    next.pageTopics = cleanPageTopics(input.pageTopics);
+  }
+  if ("visibilityQuestions" in input) {
+    if (!Array.isArray(input.visibilityQuestions) || input.visibilityQuestions.some((item) => typeof item !== "string")) return { ok: false, error: "visibilityQuestions must be a list of text" };
+    if (input.visibilityQuestions.length > VISIBILITY_LIMITS.questions.max) return { ok: false, error: `At most ${VISIBILITY_LIMITS.questions.max} questions` };
+    next.visibilityQuestions = cleanQuestions(input.visibilityQuestions);
   }
   return { ok: true, value: next };
 }
@@ -206,6 +234,9 @@ export interface AutopilotState {
   /** Pending SEO suggestions; no new scan while many still wait. */
   pendingSeoTasks: number;
   advice: LimitAdvice[];
+  /** Gemini with Google Search is available (needed for the AI visibility check). */
+  research: boolean;
+  lastVisibilityAt: string | null;
 }
 
 export type AutopilotTaskKind =
@@ -216,6 +247,7 @@ export type AutopilotTaskKind =
   | "first_messages"
   | "seo_scan"
   | "creator_scan"
+  | "ai_visibility"
   | "limits";
 
 export interface PlannedTask {
@@ -229,6 +261,7 @@ export interface PlannedTask {
   actionId?: string;
   leadIds?: string[];
   advice?: LimitAdvice[];
+  questions?: string[];
   /** AI calls the task may use. */
   aiCalls: number;
 }
@@ -248,6 +281,7 @@ export const TASK_LABELS: Record<AutopilotTaskKind, string> = {
   first_messages: "First messages to new leads",
   seo_scan: "SEO scan",
   creator_scan: "Creator search",
+  ai_visibility: "AI visibility check",
   limits: "Daily limits",
 };
 
@@ -359,7 +393,17 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
   else if (creatorAge !== null && creatorAge < SCAN_OVERDUE_DAYS) { /* ran this week */ }
   else wanted.push({ kind: "creator_scan", agent: "influencer", reason: creatorAge === null ? "The creator search never ran." : `The last creator search was ${Math.floor(creatorAge)} days ago.`, aiCalls: 0 });
 
-  // 7. Daily limits from the results (no AI).
+  // 7. Weekly AI visibility check: read-only, one AI call per question.
+  const visibilityAge = daysSince(state.lastVisibilityAt, now);
+  if (!config.aiVisibility) skip("ai_visibility", "The AI visibility check is off.");
+  else if (!state.research) skip("ai_visibility", noAi, true);
+  else if (visibilityAge !== null && visibilityAge < VISIBILITY_LIMITS.everyDays - 0.5) { /* checked this week */ }
+  else {
+    const questions = (config.visibilityQuestions.length ? config.visibilityQuestions : DEFAULT_VISIBILITY_QUESTIONS).slice(0, VISIBILITY_LIMITS.perCheck);
+    wanted.push({ kind: "ai_visibility", agent: "seo", questions, reason: visibilityAge === null ? "The AI visibility check never ran." : `The last check was ${Math.floor(visibilityAge)} days ago.`, aiCalls: questions.length });
+  }
+
+  // 8. Daily limits from the results (no AI).
   if (state.advice.length) {
     if (config.autoLimits) wanted.push({ kind: "limits", agent: "manager", advice: state.advice, reason: "Your approvals and results suggest new daily limits.", aiCalls: 0 });
     else skip("limits", `${state.advice.length} daily limit suggestions wait for you (Results).`);

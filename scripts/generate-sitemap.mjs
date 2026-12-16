@@ -33,7 +33,14 @@ const commonUrls = [
 const pageFiles = fs.readdirSync(pagesDir).filter((file) =>
   file.startsWith("cancel-") && file.endsWith(".tsx") && file !== "cancel-custom.tsx"
 );
-const urls = [...commonUrls, ...pageFiles.map((file) => `/${path.basename(file, ".tsx")}`)].sort((a, b) => a.localeCompare(b));
+// Guides written by the marketing SEO agent (client/src/content/generated-guides), dated by their last check.
+const generatedDir = path.resolve("client/src/content/generated-guides");
+const generated = new Map();
+for (const file of fs.existsSync(generatedDir) ? fs.readdirSync(generatedDir).filter((name) => /^cancel-[a-z0-9-]+\.json$/.test(name)) : []) {
+  const guide = JSON.parse(fs.readFileSync(path.join(generatedDir, file), "utf8"));
+  generated.set(guide.path, guide.lastChecked);
+}
+const urls = Array.from(new Set([...commonUrls, ...pageFiles.map((file) => `/${path.basename(file, ".tsx")}`), ...generated.keys()])).sort((a, b) => a.localeCompare(b));
 
 const lines = [
   '<?xml version="1.0" encoding="UTF-8"?>',
@@ -48,7 +55,7 @@ for (const url of urls) {
 
   lines.push("  <url>");
   lines.push(`    <loc>https://subveris.com${url}</loc>`);
-  lines.push(`    <lastmod>${LAST_MODIFIED}</lastmod>`);
+  lines.push(`    <lastmod>${generated.get(url) ?? LAST_MODIFIED}</lastmod>`);
   lines.push("  </url>");
 }
 

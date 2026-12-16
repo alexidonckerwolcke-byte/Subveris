@@ -1,5 +1,6 @@
 import { Link } from "wouter";
 import { PRODUCT_POSITIONING } from "@/lib/product-positioning";
+import { generatedGuideLinks } from "@/content/generated-guides";
 
 export const cancelPages = [
   { href: "/cancel-netflix", label: "Netflix" },
@@ -23,6 +24,7 @@ export const cancelPages = [
   { href: "/cancel-viaplay", label: "Viaplay" },
   { href: "/cancel-adobe", label: "Adobe" },
   { href: "/cancel-chatgpt-plus", label: "ChatGPT Plus" },
+  ...generatedGuideLinks,
   { href: "/cancel-custom", label: "Other subscriptions" },
 ];
 

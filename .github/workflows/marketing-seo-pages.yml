@@ -1,0 +1,179 @@
+name: Marketing SEO pages
+
+# Every day the API decides whether a new cancellation guide is due (at most the
+# number a week set under Marketing > Autopilot, never more than 2) and whether
+# an admin took a page down. A new page goes live only when the type check, the
+# unit tests, the production build and the SEO audit all pass with it.
+# The log is public: it shows paths and outcomes, never page text or errors.
+
+on:
+  schedule:
+    - cron: '17 6 * * *' # Every day 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: marketing-seo-pages
+  cancel-in-progress: false
+
+jobs:
+  seo-pages:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 40
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      ADMIN_API_KEY: ${{ secrets.ADMIN_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Ask the API for work
+        id: ask
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_ANON_KEY}" ] || [ -z "${ADMIN_API_KEY}" ]; then
+            echo "SUPABASE_URL, SUPABASE_ANON_KEY, and ADMIN_API_KEY must be configured in the production environment."
+            exit 1
+          fi
+
+          # Every path on the site now, so the API never writes a page that exists.
+          python3 - > "${RUNNER_TEMP}/request.json" <<'PY'
+          import json, re
+          with open("client/public/sitemap.xml", encoding="utf-8") as sitemap:
+              paths = re.findall(r"<loc>https://subveris\.com(/[^<]*)</loc>", sitemap.read())
+          with open("client/src/App.tsx", encoding="utf-8") as app:
+              paths += re.findall(r'path="(/[^"*:]*)"', app.read())
+          print(json.dumps({"existingPaths": sorted(set(paths))}))
+          PY
+
+          status_code="$(curl --silent --show-error --max-time 240 --output "${RUNNER_TEMP}/next.json" --write-out '%{http_code}' \
+            --request POST \
+            --header "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+            --header "apikey: ${SUPABASE_ANON_KEY}" \
+            --header "x-api-key: ${ADMIN_API_KEY}" \
+            --header "Content-Type: application/json" \
+            --data @"${RUNNER_TEMP}/request.json" \
+            "${SUPABASE_URL}/functions/v1/api/marketing/jobs/seo-pages/next")"
+
+          if [ "${status_code}" -lt 200 ] || [ "${status_code}" -ge 300 ]; then
+            python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('error') or d.get('reason') or '')" "${RUNNER_TEMP}/next.json" || true
+            echo "The API answered HTTP ${status_code}."
+            exit 1
+          fi
+
+          python3 - "${RUNNER_TEMP}/next.json" >> "${GITHUB_OUTPUT}" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              payload = json.load(handle)
+          status = payload.get("status")
+          page = payload.get("page") or {}
+          remove = payload.get("remove") or []
+          log = sys.stderr
+          if status == "ready":
+              print(f"New page: {page.get('path')}", file=log)
+          else:
+              print(f"No new page: {payload.get('reason', '')}", file=log)
+          for item in remove:
+              print(f"Take down: {item.get('path')}", file=log)
+          print(f"work={'yes' if status == 'ready' or remove else 'no'}")
+          PY
+
+      - uses: actions/setup-node@v4
+        if: steps.ask.outputs.work == 'yes'
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.ask.outputs.work == 'yes'
+        run: npm ci
+
+      - name: Add or remove the pages
+        id: apply
+        if: steps.ask.outputs.work == 'yes'
+        run: |
+          set -euo pipefail
+          npx tsx scripts/generated-guides.ts apply "${RUNNER_TEMP}/next.json" "${RUNNER_TEMP}/summary.json"
+          npm run sitemap:build
+          changed="$(git status --porcelain -- client/src/content/generated-guides client/public/sitemap.xml)"
+          echo "changed=$([ -n "${changed}" ] && echo yes || echo no)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check the pages
+        if: steps.apply.outputs.changed == 'yes'
+        run: |
+          set -euo pipefail
+          npx tsx scripts/generated-guides.ts check
+          npm run typecheck
+          npm test
+          npm run build
+          npm run seo:check
+
+      - name: Publish
+        id: publish
+        if: steps.apply.outputs.changed == 'yes'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- client/src/content/generated-guides client/public/sitemap.xml
+          added="$(python3 -c "import json,sys; s=json.load(open(sys.argv[1])); print((s.get('added') or {}).get('path') or '')" "${RUNNER_TEMP}/summary.json")"
+          git commit -m "SEO: ${added:+add guide ${added}}${added:+; }update generated guides" -m "Written by the marketing SEO agent and checked by the type check, unit tests, build and SEO audit in the Marketing SEO pages workflow."
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then break; fi
+            if [ "${attempt}" = 3 ]; then echo "Push failed."; exit 1; fi
+            sleep $((attempt * 10))
+            git -c rebase.autoStash=true pull --rebase origin main
+          done
+          echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+
+      - name: Report to the API
+        if: always() && steps.ask.outputs.work == 'yes'
+        env:
+          PUBLISHED: ${{ steps.publish.outcome == 'success' && 'yes' || 'no' }}
+          NOTHING_CHANGED: ${{ steps.apply.outputs.changed == 'no' && 'yes' || 'no' }}
+          COMMIT: ${{ steps.publish.outputs.sha }}
+        run: |
+          set -euo pipefail
+          python3 - "${RUNNER_TEMP}/next.json" "${RUNNER_TEMP}/summary.json" > "${RUNNER_TEMP}/reports.jsonl" <<'PY'
+          import json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              payload = json.load(handle)
+          try:
+              with open(sys.argv[2], encoding="utf-8") as handle:
+                  summary = json.load(handle)
+          except (OSError, ValueError):
+              summary = {"added": None, "removed": [], "rejected": None}
+          ok = os.environ["PUBLISHED"] == "yes"
+          unchanged = os.environ["NOTHING_CHANGED"] == "yes"
+          commit = os.environ.get("COMMIT") or None
+          page = payload.get("page") if payload.get("status") == "ready" else None
+          if summary.get("rejected"):
+              print(json.dumps({"id": summary["rejected"]["id"], "status": "failed", "errors": summary["rejected"]["errors"]}))
+          elif page:
+              if ok:
+                  print(json.dumps({"id": page["id"], "status": "published", "commit": commit}))
+              else:
+                  print(json.dumps({"id": page["id"], "status": "failed", "errors": ["The type check, unit tests, build or SEO audit failed with this page, so it was not published. See the Marketing SEO pages run on GitHub Actions."]}))
+          # A removal counts once the file is gone from main (or was never there).
+          if ok or unchanged:
+              for item in summary.get("removed") or []:
+                  print(json.dumps({"id": item["id"], "status": "removed", "commit": commit if ok else None}))
+          PY
+
+          while IFS= read -r report; do
+            [ -z "${report}" ] && continue
+            status_code="$(curl --silent --show-error --max-time 60 --output /dev/null --write-out '%{http_code}' \
+              --request POST \
+              --header "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+              --header "apikey: ${SUPABASE_ANON_KEY}" \
+              --header "x-api-key: ${ADMIN_API_KEY}" \
+              --header "Content-Type: application/json" \
+              --data "${report}" \
+              "${SUPABASE_URL}/functions/v1/api/marketing/jobs/seo-pages/report")"
+            echo "Reported $(echo "${report}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])'): HTTP ${status_code}"
+          done < "${RUNNER_TEMP}/reports.jsonl"

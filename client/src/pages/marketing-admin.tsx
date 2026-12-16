@@ -1442,7 +1442,15 @@ const TASK_LABELS: Record<string, string> = {
   first_messages: "First messages to new leads",
   seo_scan: "SEO scan",
   creator_scan: "Creator search",
+  ai_visibility: "AI visibility check",
   limits: "Daily limits",
+};
+const PAGE_STATUS: Record<string, { label: string; tone: string }> = {
+  ready: { label: "Publishing", tone: "bg-sky-100 text-sky-800 border-sky-200" },
+  published: { label: "Live", tone: "bg-emerald-100 text-emerald-800 border-emerald-200" },
+  failed: { label: "Failed its checks", tone: "bg-red-100 text-red-800 border-red-200" },
+  remove_requested: { label: "Being taken down", tone: "bg-amber-100 text-amber-800 border-amber-200" },
+  removed: { label: "Taken down", tone: "bg-muted text-muted-foreground" },
 };
 const TASK_STATUS: Record<string, { label: string; tone: string }> = {
   done: { label: "Done", tone: "bg-emerald-100 text-emerald-800 border-emerald-200" },
@@ -1455,20 +1463,31 @@ const TASK_STATUS: Record<string, { label: string; tone: string }> = {
 type AutopilotConfigView = {
   enabled: boolean; hold: boolean; autoNewsletter: boolean; autoLimits: boolean; digest: boolean;
   postsPerWeek: number; newsletterEveryDays: number; aiCallsPerRun: number; language: string; topics: string[];
+  seoPages: boolean; seoPagesPerWeek: number; pageTopics: string[]; aiVisibility: boolean; visibilityQuestions: string[];
 };
+type AutopilotForm = { postsPerWeek: string; newsletterEveryDays: string; aiCallsPerRun: string; language: string; topics: string; seoPagesPerWeek: string; pageTopics: string; visibilityQuestions: string };
+
+function autopilotForm(config: AutopilotConfigView): AutopilotForm {
+  return {
+    postsPerWeek: String(config.postsPerWeek), newsletterEveryDays: String(config.newsletterEveryDays), aiCallsPerRun: String(config.aiCallsPerRun),
+    language: config.language, topics: config.topics.join("\n"), seoPagesPerWeek: String(config.seoPagesPerWeek),
+    pageTopics: config.pageTopics.join("\n"), visibilityQuestions: config.visibilityQuestions.join("\n"),
+  };
+}
+const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
 function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void; openTab: (tab: string) => void }) {
   const page = useQuery<any>({
     queryKey: ["/api/marketing/autopilot", userId],
     queryFn: async () => (await apiRequest("GET", "/api/marketing/autopilot")).json(),
   });
-  const [form, setForm] = useState<{ postsPerWeek: string; newsletterEveryDays: string; aiCallsPerRun: string; language: string; topics: string } | null>(null);
-  const [choice, setChoice] = useState<Partial<Record<"enabled" | "autoNewsletter" | "autoLimits" | "digest" | "linkedin", boolean>>>({});
+  const [form, setForm] = useState<AutopilotForm | null>(null);
+  const [choice, setChoice] = useState<Partial<Record<"enabled" | "autoNewsletter" | "autoLimits" | "digest" | "linkedin" | "seoPages" | "aiVisibility", boolean>>>({});
   const config: AutopilotConfigView | undefined = page.data?.config;
 
   useEffect(() => {
     if (config && !form) {
-      setForm({ postsPerWeek: String(config.postsPerWeek), newsletterEveryDays: String(config.newsletterEveryDays), aiCallsPerRun: String(config.aiCallsPerRun), language: config.language, topics: config.topics.join("\n") });
+      setForm(autopilotForm(config));
     }
   }, [config, form]);
 
@@ -1505,6 +1524,11 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
     },
     onError: (error) => { say(errorMessage(error, "Autopilot could not run."), "error"); refreshAll(); },
   });
+  const takeDown = useMutation({
+    mutationFn: async (id: string) => (await apiRequest("POST", `/api/marketing/seo-pages/${id}/remove`)).json(),
+    onSuccess: () => { say("The page is taken down on the next publish run (every day at 06:17 UTC)."); refreshAll(); },
+    onError: (error) => { say(errorMessage(error, "Could not take the page down."), "error"); refreshAll(); },
+  });
 
   if (page.isLoading || !config || !form) return page.isError ? <ReportError error={page.error} fallback="Autopilot could not load." /> : <p className="text-sm text-muted-foreground">Loading…</p>;
   const data = page.data;
@@ -1521,11 +1545,10 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
   if (other > 0) needItems.push({ count: other, label: other === 1 ? "other item to approve" : "other items to approve" });
   const blockers = (data.preview?.skipped ?? []).filter((item: any) => item.blocker);
   const notToday = (data.preview?.skipped ?? []).filter((item: any) => !item.blocker);
-  const formChanged = form.postsPerWeek !== String(config.postsPerWeek) || form.newsletterEveryDays !== String(config.newsletterEveryDays)
-    || form.aiCallsPerRun !== String(config.aiCallsPerRun) || form.language !== config.language || form.topics !== config.topics.join("\n");
+  const formChanged = JSON.stringify(form) !== JSON.stringify(autopilotForm(config));
   const linkedinAutomatic = choice.linkedin ?? data.socialMode === "automatic";
 
-  const toggle = (key: "autoNewsletter" | "autoLimits" | "digest", value: boolean) => {
+  const toggle = (key: "autoNewsletter" | "autoLimits" | "digest" | "seoPages" | "aiVisibility", value: boolean) => {
     setChoice({ ...choice, [key]: value });
     saveConfig.mutate({ [key]: value });
   };
@@ -1566,7 +1589,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
         <Card>
           <CardHeader>
             <CardTitle className="text-base">What needs you</CardTitle>
-            <CardDescription>First emails to new people, the first newsletter and website changes always wait for you.</CardDescription>
+            <CardDescription>First emails to new people, the first newsletter and changes to existing pages always wait for you.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             {needItems.length ? (
@@ -1647,12 +1670,29 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
               <span className="block text-muted-foreground">{data.emailReady ? "Only on days when something happened or something waits for you." : "Needs the RESEND_API_KEY secret."}</span>
             </span>
           </label>
+          <label className="flex items-start gap-3">
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={choice.seoPages ?? config.seoPages} disabled={saveConfig.isPending} onChange={(event) => toggle("seoPages", event.target.checked)} />
+            <span>
+              <span className="font-medium">Write and publish new guide pages</span>
+              <span className="block text-muted-foreground">
+                A cancellation guide for a service that has none yet, written with Google Search and checked against the service's own help pages. It goes live only when the type check, tests, build and SEO audit pass. {data.searchReady ? "" : "Needs the GEMINI_API_KEY secret."}
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={choice.aiVisibility ?? config.aiVisibility} disabled={saveConfig.isPending} onChange={(event) => toggle("aiVisibility", event.target.checked)} />
+            <span>
+              <span className="font-medium">Check every week whether Google's AI cites Subveris</span>
+              <span className="block text-muted-foreground">Asks Gemini with Google Search up to 5 questions and records whether subveris.com is a source. One AI call per question, within the AI budget of a run. {data.searchReady ? "" : "Needs the GEMINI_API_KEY secret."}</span>
+            </span>
+          </label>
 
           <form className="grid gap-3 border-t pt-4 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => {
             event.preventDefault();
             saveConfig.mutate({
               postsPerWeek: Number(form.postsPerWeek), newsletterEveryDays: Number(form.newsletterEveryDays), aiCallsPerRun: Number(form.aiCallsPerRun),
-              language: form.language, topics: form.topics.split("\n").map((line) => line.trim()).filter(Boolean),
+              language: form.language, topics: lines(form.topics), seoPagesPerWeek: Number(form.seoPagesPerWeek),
+              pageTopics: lines(form.pageTopics), visibilityQuestions: lines(form.visibilityQuestions),
             });
           }}>
             <div className="space-y-1">
@@ -1677,12 +1717,29 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
               <Label htmlFor="ap-topics">Topics for posts and newsletters, one per line</Label>
               <Textarea id="ap-topics" rows={4} value={form.topics} placeholder="Empty: Autopilot uses its own list about subscriptions, plus what people search for on Google." onChange={(event) => setForm({ ...form, topics: event.target.value })} />
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="ap-pages">New guide pages a week</Label>
+              <select id="ap-pages" className={`${selectClass} w-full`} value={form.seoPagesPerWeek} onChange={(event) => setForm({ ...form, seoPagesPerWeek: event.target.value })}>
+                <option value="1">1</option><option value="2">2</option>
+              </select>
+            </div>
+            <div className="space-y-1 sm:col-span-2 lg:col-span-4">
+              <Label htmlFor="ap-page-topics">Services to write guides for first, one per line</Label>
+              <Textarea id="ap-page-topics" rows={3} value={form.pageTopics} placeholder="Empty: services people search for on Google, then a built-in list of popular subscriptions." onChange={(event) => setForm({ ...form, pageTopics: event.target.value })} />
+            </div>
+            <div className="space-y-1 sm:col-span-2 lg:col-span-4">
+              <Label htmlFor="ap-questions">Questions for the AI visibility check, one per line</Label>
+              <Textarea id="ap-questions" rows={3} value={form.visibilityQuestions} placeholder="Empty: 5 questions people ask about tracking and cancelling subscriptions." onChange={(event) => setForm({ ...form, visibilityQuestions: event.target.value })} />
+            </div>
             <div className="sm:col-span-2 lg:col-span-4">
               <Button type="submit" size="sm" disabled={!formChanged || saveConfig.isPending}>Save</Button>
             </div>
           </form>
         </CardContent>
       </Card>
+
+      <SeoPagesCard data={data} enabled={enabled && (choice.seoPages ?? config.seoPages)} takeDown={(id) => takeDown.mutate(id)} busy={takeDown.isPending} />
+      <VisibilityCard rows={data.visibility ?? []} enabled={choice.aiVisibility ?? config.aiVisibility} />
 
       <Card>
         <CardHeader>
@@ -1715,6 +1772,91 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+function SeoPagesCard({ data, enabled, takeDown, busy }: { data: any; enabled: boolean; takeDown: (id: string) => void; busy: boolean }) {
+  const pages: any[] = data.seoPages?.pages ?? [];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">New guide pages</CardTitle>
+        <CardDescription>
+          The publish workflow on GitHub checks {data.seoPages?.schedule ?? "every day"}, up to {data.config?.seoPagesPerWeek ?? 2} new {data.config?.seoPagesPerWeek === 1 ? "page" : "pages"} a week. {enabled ? (data.seoPages?.notDue ?? "A new page is due on the next run.") : "Turned off."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {!pages.length && <p className="text-muted-foreground">No pages yet.</p>}
+        {pages.map((item) => {
+          const status = PAGE_STATUS[item.status] ?? PAGE_STATUS.failed;
+          const live = item.status === "published" || item.status === "remove_requested";
+          return (
+            <div key={item.id} className="space-y-1 border-b pb-3 last:border-0 last:pb-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline" className={status.tone}>{status.label}</Badge>
+                {live ? <a className="font-medium underline" href={item.path} target="_blank" rel="noreferrer">{item.path}</a> : <span className="font-medium">{item.path}</span>}
+                <span className="text-muted-foreground">{item.topic} · {formatDateTime(item.createdAt)}</span>
+                {(item.status === "published" || item.status === "ready") && (
+                  <Button size="sm" variant="outline" className="ml-auto" disabled={busy}
+                    onClick={() => { if (window.confirm(`Take ${item.path} off the site? The next publish run removes it.`)) takeDown(item.id); }}>
+                    Take down
+                  </Button>
+                )}
+              </div>
+              {item.title && <p>{item.title}</p>}
+              {item.sources?.length > 0 && (
+                <p className="text-muted-foreground">Sources: {item.sources.map((source: any, index: number) => (
+                  <span key={source.url}>{index ? ", " : ""}<a className="underline" href={source.url} target="_blank" rel="noreferrer">{source.label}</a></span>
+                ))}</p>
+              )}
+              {item.status === "failed" && item.errors?.length > 0 && (
+                <ul className="list-disc pl-5 text-red-700">{item.errors.map((error: string) => <li key={error}>{error}</li>)}</ul>
+              )}
+            </div>
+          );
+        })}
+      </CardContent>
+    </Card>
+  );
+}
+
+function VisibilityCard({ rows, enabled }: { rows: any[]; enabled: boolean }) {
+  const latestDay = rows.find((row) => row.status === "ok")?.checkedOn ?? null;
+  const latest = rows.filter((row) => row.checkedOn === latestDay && row.status === "ok");
+  const cited = latest.filter((row) => row.cited).length;
+  const named = latest.filter((row) => row.mentioned).length;
+  const failed = rows.filter((row) => row.status === "failed").slice(0, 1)[0];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">AI visibility</CardTitle>
+        <CardDescription>
+          Measures Google's AI answers only (Gemini with Google Search). ChatGPT, Perplexity and other assistants are not measured. {enabled ? "Checked once a week by Autopilot." : "Turned off."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {!latest.length && <p className="text-muted-foreground">No check yet.</p>}
+        {latest.length > 0 && (
+          <>
+            <p><strong>{latestDay}:</strong> subveris.com was a source in {cited} of {latest.length} answers; Subveris was named in {named} of {latest.length}.</p>
+            <ul className="space-y-2">
+              {latest.map((row) => (
+                <li key={row.id} className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className={row.cited ? TASK_STATUS.done.tone : TASK_STATUS.skipped.tone}>{row.cited ? "Cited" : "Not cited"}</Badge>
+                    {row.mentioned && <Badge variant="outline" className={TASK_STATUS.waiting.tone}>Named</Badge>}
+                    <span>{row.question}</span>
+                  </div>
+                  {row.citedUrls?.length > 0 && <p className="text-muted-foreground">Cited page: {row.citedUrls.map((url: string, index: number) => <span key={url}>{index ? ", " : ""}<a className="underline" href={url} target="_blank" rel="noreferrer">{url.replace(/^https:\/\//, "")}</a></span>)}</p>}
+                  {row.otherDomains?.length > 0 && <p className="text-muted-foreground">Other sources: {row.otherDomains.join(", ")}</p>}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {failed && (!latestDay || failed.checkedOn >= latestDay) && <p className="text-red-700">Last problem: {failed.error}</p>}
+      </CardContent>
+    </Card>
   );
 }
 

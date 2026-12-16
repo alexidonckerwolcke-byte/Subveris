@@ -85,6 +85,21 @@ import {
   readAutopilotConfig,
   type TaskOutcome,
 } from "./marketing-autopilot.ts";
+import {
+  analyzeVisibility,
+  buildGuidePrompt,
+  buildVisibilityPrompt,
+  type GroundingChunk,
+  groundingDomains,
+  pageNotDueReason,
+  parseJsonObject,
+  pickPageTopic,
+  resolveGroundingUrls,
+  type ResearchResult,
+  SEO_PAGE_LIMITS,
+  validateGuide,
+  verifySources,
+} from "./marketing-seo-pages.ts";
 
 type Json = (body: unknown, init?: ResponseInit) => Response;
 
@@ -107,6 +122,8 @@ export interface LlmProvider {
   name: string;
   /** Plain text, or { text, inputTokens, outputTokens, model } when the provider reports token use. */
   generate(prompt: string): Promise<string | { text: string | null; inputTokens?: number | null; outputTokens?: number | null; model?: string | null } | null>;
+  /** The same with Google Search grounding: the answer plus the pages Google returned. Optional. */
+  research?(prompt: string): Promise<ResearchResult>;
 }
 
 export interface MarketingContext {
@@ -582,6 +599,28 @@ async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purp
     console.error("[Marketing] AI draft failed:", error);
     await recordAiCall(ctx, { ...meta, status: "failed", prompt, output: null, inputTokens: null, outputTokens: 0, model: null });
     return { ok: false, status: 502, error: "The AI request failed. Try again in a minute." };
+  }
+}
+
+/** An AI call with Google Search. Counts against the same daily AI limit and cost overview. */
+async function generateResearch(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string; chunks: GroundingChunk[]; queries: string[] } | { ok: false; status: number; error: string }> {
+  if (!ctx.llm?.research) return { ok: false, status: 503, error: "AI with Google Search is off: GEMINI_API_KEY is not set on the server." };
+  if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI calls is reached. Try again tomorrow.` };
+  try {
+    const result = await ctx.llm.research(prompt);
+    const usage = normalizeLlmResult(result);
+    const text = usage.text?.trim();
+    await recordAiCall(ctx, { ...meta, status: text ? "ok" : "failed", prompt, output: text ?? null, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, model: usage.model });
+    if (!text) return { ok: false, status: 502, error: "The AI returned no text." };
+    const chunks = Array.isArray(result?.chunks) ? result.chunks.filter((item) => item && typeof item === "object").slice(0, 40) : [];
+    const queries = Array.isArray(result?.queries) ? result.queries.filter((item): item is string => typeof item === "string").slice(0, 20) : [];
+    return { ok: true, text: text.slice(0, 40000), chunks, queries };
+  } catch (error: any) {
+    console.error("[Marketing] AI search call failed:", error?.message || error);
+    await recordAiCall(ctx, { ...meta, status: "failed", prompt, output: null, inputTokens: null, outputTokens: 0, model: null });
+    const message = String(error?.message || error);
+    if (/google_search|googleSearch|grounding|tool/i.test(message)) return { ok: false, status: 502, error: "Google Search is not available for this Gemini model or API key. Set the GEMINI_SEARCH_MODEL secret to a model that supports it." };
+    return { ok: false, status: 502, error: "The AI request failed. It is tried again on the next run." };
   }
 }
 
@@ -1340,6 +1379,7 @@ async function runWeeklyReportJob(ctx: MarketingContext) {
 
 export const HELD_MESSAGE = "Marketing is stopped: nothing is published or sent. Resume it under Marketing > Autopilot.";
 /** The daily job (GitHub Actions, marketing-autopilot.yml). */
+export const SEO_PAGES_SCHEDULE = "every day at 06:17 UTC";
 export const AUTOPILOT_SCHEDULE = "every day at 07:41 UTC";
 /** Tasks that would start after this much time wait for the next run (edge function time limit). */
 const AUTOPILOT_TIME_BUDGET_MS = 110_000;
@@ -1359,7 +1399,7 @@ async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): P
   const { db } = ctx;
   const now = nowOf(ctx);
   const today = startOfUtcDay(now);
-  const [settings, rows, influencerConfig, actions, outreachActions, newsletterSent, runs, leads, outreachSends, subscribers, resultData] = await Promise.all([
+  const [settings, rows, influencerConfig, actions, outreachActions, newsletterSent, runs, leads, outreachSends, subscribers, resultData, visibility] = await Promise.all([
     getSettings(db),
     integrationRows(db),
     getAgentConfig(db, "influencer"),
@@ -1371,8 +1411,9 @@ async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): P
     db.from("marketing_email_sends").select("lead_id, status, created_at").eq("kind", "outreach").limit(20000),
     db.from("notification_preferences").select("user_id").eq("product_news", true).limit(5000),
     loadResultData(ctx, ADVICE_WINDOW_DAYS),
+    db.from("marketing_ai_visibility").select("created_at").order("created_at", { ascending: false }).limit(1),
   ]);
-  for (const result of [actions, outreachActions, newsletterSent, runs, leads, outreachSends, subscribers]) if (result.error) throw result.error;
+  for (const result of [actions, outreachActions, newsletterSent, runs, leads, outreachSends, subscribers, visibility]) if (result.error) throw result.error;
   const actionRows: any[] = actions.data ?? [];
 
   const autopilotPosts = actionRows.filter((row) => isAutopilotItem(row) && row.action_type === "post" && row.platform !== "newsletter");
@@ -1444,6 +1485,8 @@ async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): P
     newLeads: newCandidates.filter(allowed).sort((a: any, b: any) => Number(b.score) - Number(a.score)).map(ref),
     pendingSeoTasks: actionRows.filter((row) => row.agent === "seo" && row.status === "pending").length,
     advice: limitAdvice(resultData, settings, now),
+    research: Boolean(ctx.llm?.research),
+    lastVisibilityAt: visibility.data?.[0]?.created_at ?? null,
   };
 }
 
@@ -1608,7 +1651,173 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
     return changes.length ? { ...base, status: "done", note: `Changed daily limits: ${changes.join(", ")}.` } : { ...base, status: "skipped", note: "The limits are already where they should be." };
   }
 
+  if (task.kind === "ai_visibility") {
+    const questions = task.questions ?? [];
+    const day = nowOf(ctx).toISOString().slice(0, 10);
+    // The public site is always subveris.com, whatever origin the admin page runs on.
+    const site = "subveris.com";
+    const started = Date.now();
+    let asked = 0;
+    let cited = 0;
+    let mentioned = 0;
+    let lastError: string | null = null;
+    for (const question of questions) {
+      // Each question is a search plus an answer; stop early rather than run out of time.
+      if (Date.now() - started > 60_000) break;
+      const answer = await generateResearch(ctx, buildVisibilityPrompt(question), { purpose: "ai_visibility", agent: "seo" });
+      if (!answer.ok) {
+        lastError = answer.error;
+        await db.from("marketing_ai_visibility").insert({ checked_on: day, question, status: "failed", error: answer.error.slice(0, 500) });
+        if (answer.status === 429 || answer.status === 503) break;
+        continue;
+      }
+      // Only links to our own site are followed, to show which page was cited.
+      const own = answer.chunks.filter((chunk) => typeof chunk.title === "string" && (chunk.title.toLowerCase().replace(/^www\./, "") === site || chunk.title.toLowerCase().endsWith(`.${site}`)));
+      const resolved = own.length ? await resolveGroundingUrls(own, ctx.fetch ?? ((input, init) => fetch(input, init)), 5) : [];
+      const result = analyzeVisibility(question, answer.text, answer.chunks, resolved, site);
+      const { error } = await db.from("marketing_ai_visibility").insert({
+        checked_on: day,
+        question,
+        status: "ok",
+        mentioned: result.mentioned,
+        cited: result.cited,
+        cited_urls: result.citedUrls,
+        other_domains: result.otherDomains,
+        model: null,
+      });
+      if (error) throw error;
+      asked++;
+      if (result.cited) cited++;
+      if (result.mentioned) mentioned++;
+    }
+    if (!asked) return { ...base, status: "failed", note: lastError ?? "No question could be asked." };
+    const of = (n: number) => `${n} of ${asked}`;
+    return { ...base, status: "done", note: `Asked Google's AI ${asked === 1 ? "1 question" : `${asked} questions`}: subveris.com was a source in ${of(cited)} answers and Subveris was named in ${of(mentioned)}.` };
+  }
+
   return { ...base, status: "skipped", note: "Unknown task." };
+}
+
+// ---------------------------------------------------------------------------
+// New SEO pages: written here, published by the GitHub workflow
+// (.github/workflows/marketing-seo-pages.yml) after its checks pass.
+// ---------------------------------------------------------------------------
+
+const SEO_PAGE_STATUSES_LIVE = ["ready", "published", "remove_requested", "removed"];
+
+function mapSeoPage(row: any) {
+  const guide = row.guide && typeof row.guide === "object" ? row.guide : null;
+  return {
+    id: row.id,
+    path: row.path,
+    topic: row.topic,
+    source: row.source ?? null,
+    status: row.status,
+    title: guide?.title ?? null,
+    sources: Array.isArray(guide?.sources) ? guide.sources : [],
+    errors: Array.isArray(row.errors) ? row.errors : [],
+    commit: row.commit_sha ?? null,
+    publishedAt: row.published_at ?? null,
+    removedAt: row.removed_at ?? null,
+    createdAt: row.created_at,
+  };
+}
+
+/** Called by the workflow: pages to take down, and a new page when one is due. */
+async function seoPagesNext(ctx: MarketingContext, body: any): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { db } = ctx;
+  const now = nowOf(ctx);
+  const existingPaths = Array.isArray(body?.existingPaths)
+    ? body.existingPaths.filter((item: unknown): item is string => typeof item === "string" && item.startsWith("/") && item.length <= 200).slice(0, 5000)
+    : null;
+  if (!existingPaths) return { status: 400, body: { error: "Send existingPaths: the paths that are on the site" } };
+
+  // A page handed out earlier whose workflow never reported back.
+  const staleBefore = new Date(now.getTime() - SEO_PAGE_LIMITS.staleReadyHours * 3_600_000).toISOString();
+  const stale = await db.from("marketing_seo_pages").update({ status: "failed", errors: ["The publish workflow did not report back."], updated_at: now.toISOString() }).eq("status", "ready").lt("created_at", staleBefore);
+  if (stale.error) throw stale.error;
+
+  const { data, error } = await db.from("marketing_seo_pages").select("id, path, topic, status, created_at").order("created_at", { ascending: false }).limit(1000);
+  if (error) throw error;
+  const rows: any[] = data ?? [];
+  const remove = rows.filter((row) => row.status === "remove_requested").map((row) => ({ id: row.id, path: row.path }));
+  const skip = (reason: string) => ({ status: 200, body: { status: "skipped", reason, remove } });
+
+  const config = readAutopilotConfig(await readConfig(db, "autopilot"));
+  if (config.hold) return skip(HELD_MESSAGE);
+  if (!config.enabled) return skip("Autopilot is off.");
+  if (!config.seoPages) return skip("New SEO pages are off (Marketing > Autopilot).");
+  if (!ctx.llm?.research) return skip("AI is off: set the GEMINI_API_KEY secret in Supabase.");
+  const notDue = pageNotDueReason(rows, config.seoPagesPerWeek, now);
+  if (notDue) return skip(notDue);
+
+  const retryAfter = now.getTime() - SEO_PAGE_LIMITS.retryFailedDays * DAY_MS;
+  const blockedPaths = rows.filter((row) => SEO_PAGE_STATUSES_LIVE.includes(row.status) || (row.status === "failed" && new Date(row.created_at).getTime() > retryAfter)).map((row) => row.path);
+  const seoRows = await db.from("marketing_actions").select("metadata").eq("agent", "seo").gte("created_at", new Date(now.getTime() - 90 * DAY_MS).toISOString()).limit(1000);
+  if (seoRows.error) throw seoRows.error;
+  const searchQueries = (seoRows.data ?? []).map((row: any) => row.metadata?.query).filter((item: unknown): item is string => typeof item === "string");
+  const choice = pickPageTopic({ queue: config.pageTopics, searchQueries, existingPaths, blockedPaths });
+  if (!choice) return skip("Every service on the list has a guide. Add services under Marketing > Autopilot.");
+
+  const today = now.toISOString().slice(0, 10);
+  const fail = async (errors: string[]) => {
+    const { error: insertError } = await db.from("marketing_seo_pages").insert({ path: choice.path, topic: choice.topic.slice(0, 80), source: choice.source, status: "failed", errors: errors.map((item) => item.slice(0, 300)).slice(0, 15), created_at: now.toISOString(), updated_at: now.toISOString() });
+    if (insertError) throw insertError;
+    await audit(ctx, "seo_page.failed", "seo_page", choice.path, { topic: choice.topic, errors: errors.length });
+    // Only the topic and a count: the job log is public.
+    return { status: 200, body: { status: "failed", reason: `The page for ${choice.topic} did not pass its checks (${errors.length === 1 ? "1 problem" : `${errors.length} problems`}). Details under Marketing > Autopilot.`, remove } };
+  };
+
+  const answer = await generateResearch(ctx, buildGuidePrompt(choice.topic, today), { purpose: "seo_page", agent: "seo" });
+  if (!answer.ok) return fail([answer.error]);
+  const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
+  const raw = parseJsonObject(answer.text);
+  const errors: string[] = [];
+  if (!answer.chunks.length) errors.push("Google Search returned no sources, so the steps could not be checked.");
+  const resolved = await resolveGroundingUrls(answer.chunks, fetchImpl);
+  const verified = await verifySources(raw?.sources, raw?.officialDomain, { urls: resolved, domains: groundingDomains(answer.chunks, resolved) }, fetchImpl);
+  errors.push(...verified.errors);
+  const checked = validateGuide(raw, { path: choice.path, topic: choice.topic, today, sources: verified.sources });
+  if (!checked.ok) errors.push(...checked.errors);
+  if (errors.length || !checked.ok) return fail(errors);
+
+  const { data: inserted, error: insertError } = await db.from("marketing_seo_pages")
+    .insert({ path: choice.path, topic: choice.topic.slice(0, 80), source: choice.source, status: "ready", guide: checked.guide, created_at: now.toISOString(), updated_at: now.toISOString() })
+    .select("id").single();
+  if (insertError) {
+    if (insertError.code === "23505") return skip("This page is already being published.");
+    throw insertError;
+  }
+  await audit(ctx, "seo_page.written", "seo_page", inserted.id, { path: choice.path, topic: choice.topic, sources: checked.guide.sources.length });
+  return { status: 200, body: { status: "ready", page: { id: inserted.id, path: choice.path, topic: choice.topic, guide: checked.guide }, remove } };
+}
+
+/** Called by the workflow when a page went live, failed a check, or was taken down. */
+async function seoPagesReport(ctx: MarketingContext, body: any): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { db } = ctx;
+  if (!isUuid(body?.id)) return { status: 400, body: { error: "Send the page id" } };
+  const outcome = body?.status;
+  if (outcome !== "published" && outcome !== "failed" && outcome !== "removed") return { status: 400, body: { error: "status must be published, failed or removed" } };
+  const commit = typeof body?.commit === "string" && /^[0-9a-f]{7,40}$/.test(body.commit) ? body.commit : null;
+  const { data: row, error } = await db.from("marketing_seo_pages").select("id, path, status").eq("id", body.id).maybeSingle();
+  if (error) throw error;
+  if (!row) return { status: 404, body: { error: "Page not found" } };
+  const stamp = nowOf(ctx).toISOString();
+  let update: Record<string, unknown> | null = null;
+  if (outcome === "published" && (row.status === "ready" || row.status === "remove_requested")) {
+    // Taken down while it was being published: it stays marked for removal.
+    update = { status: row.status === "ready" ? "published" : "remove_requested", published_at: stamp, commit_sha: commit, updated_at: stamp };
+  } else if (outcome === "failed" && row.status === "ready") {
+    const errors = Array.isArray(body?.errors) ? body.errors.filter((item: unknown): item is string => typeof item === "string").map((item: string) => item.slice(0, 300)).slice(0, 10) : [];
+    update = { status: "failed", errors: errors.length ? errors : ["A check in the publish workflow failed. See the GitHub Actions run."], updated_at: stamp };
+  } else if (outcome === "removed" && row.status === "remove_requested") {
+    update = { status: "removed", removed_at: stamp, commit_sha: commit, updated_at: stamp };
+  }
+  if (!update) return { status: 409, body: { error: `The page is ${row.status}; it cannot become ${outcome}.` } };
+  const { error: updateError } = await db.from("marketing_seo_pages").update(update).eq("id", row.id).eq("status", row.status);
+  if (updateError) throw updateError;
+  await audit(ctx, `seo_page.${outcome}`, "seo_page", row.id, { path: row.path, commit });
+  return { status: 200, body: { ok: true, status: update.status } };
 }
 
 function mapAutopilotRun(row: any) {
@@ -1704,13 +1913,16 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
 async function autopilotPayload(ctx: MarketingContext) {
   const { db } = ctx;
   const config = readAutopilotConfig(await readConfig(db, "autopilot"));
-  const [state, needs, runs, settings] = await Promise.all([
+  const [state, needs, runs, settings, pages, visibility] = await Promise.all([
     autopilotState(ctx, config),
     needsYou(ctx),
     db.from("marketing_autopilot_runs").select("*").order("created_at", { ascending: false }).limit(14),
     getSettings(db),
+    db.from("marketing_seo_pages").select("*").order("created_at", { ascending: false }).limit(30),
+    db.from("marketing_ai_visibility").select("*").order("created_at", { ascending: false }).limit(40),
   ]);
-  if (runs.error) throw runs.error;
+  for (const result of [runs, pages, visibility]) if (result.error) throw result.error;
+  const pageRows: any[] = pages.data ?? [];
   return {
     config,
     schedule: AUTOPILOT_SCHEDULE,
@@ -1723,6 +1935,23 @@ async function autopilotPayload(ctx: MarketingContext) {
     subscribers: state.subscribers,
     emailReady: Boolean(ctx.email?.apiKey),
     aiReady: Boolean(ctx.llm),
+    searchReady: Boolean(ctx.llm?.research),
+    seoPages: {
+      schedule: SEO_PAGES_SCHEDULE,
+      notDue: pageNotDueReason(pageRows, config.seoPagesPerWeek, nowOf(ctx)),
+      pages: pageRows.map(mapSeoPage),
+    },
+    visibility: (visibility.data ?? []).map((row: any) => ({
+      id: row.id,
+      checkedOn: row.checked_on,
+      question: row.question,
+      status: row.status,
+      mentioned: row.mentioned === true,
+      cited: row.cited === true,
+      citedUrls: Array.isArray(row.cited_urls) ? row.cited_urls : [],
+      otherDomains: Array.isArray(row.other_domains) ? row.other_domains : [],
+      error: row.error ?? null,
+    })),
   };
 }
 
@@ -1752,10 +1981,10 @@ function databaseSetupError(json: Json, error: any): Response | null {
   const message = String(error?.message || error);
   const all = "Run supabase/marketing-migrations-all.sql in the Supabase SQL editor (it only adds what is missing)";
   if (error?.code === "42703" || /column .* does not exist|Could not find the '.*' column/i.test(message)) {
-    return json({ error: `The database is missing newer marketing columns. ${all}, or the migrations in order up to 20261217_000000_marketing_autopilot.sql.` }, { status: 503 });
+    return json({ error: `The database is missing newer marketing columns. ${all}, or the migrations in order up to 20261218_000000_marketing_seo_pages.sql.` }, { status: 503 });
   }
   if (error?.code === "42P01" || /relation .*marketing_.* does not exist|Could not find the table/i.test(message)) {
-    return json({ error: `Marketing tables are missing. ${all}, or the migrations in order: 20261216_000000_marketing_platform.sql, 20261216_120000_marketing_phase2.sql, 20261216_180000_marketing_phase3.sql, 20261216_220000_marketing_phase4.sql, 20261217_000000_marketing_autopilot.sql.` }, { status: 503 });
+    return json({ error: `Marketing tables are missing. ${all}, or the migrations in order: 20261216_000000_marketing_platform.sql, 20261216_120000_marketing_phase2.sql, 20261216_180000_marketing_phase3.sql, 20261216_220000_marketing_phase4.sql, 20261217_000000_marketing_autopilot.sql, 20261218_000000_marketing_seo_pages.sql.` }, { status: 503 });
   }
   if (error?.code === "23514" && /marketing_config_key_check/.test(message)) {
     return json({ error: `Autopilot settings cannot be saved yet. ${all}, or 20261217_000000_marketing_autopilot.sql.` }, { status: 503 });
@@ -1861,6 +2090,20 @@ async function handlePublicMarketingRoute(req: Request, pathname: string, url: U
       return json(result);
     } catch (error: any) {
       console.error("[Marketing] Autopilot failed:", error?.message || error);
+      return databaseSetupError(json, error) ?? json({ status: "failed", reason: "Unexpected error; see the function logs." }, { status: 500 });
+    }
+  }
+
+  if (pathname === "/marketing/jobs/seo-pages/next" || pathname === "/marketing/jobs/seo-pages/report") {
+    if (!ctx.isJob) return json({ error: "Forbidden" }, { status: 403 });
+    if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+    if (!db) return json({ error: "Database unavailable" }, { status: 503 });
+    try {
+      const body = await readBody(req);
+      const result = pathname.endsWith("/next") ? await seoPagesNext(ctx, body) : await seoPagesReport(ctx, body);
+      return json(result.body, { status: result.status });
+    } catch (error: any) {
+      console.error("[Marketing] SEO pages job failed:", error?.message || error);
       return databaseSetupError(json, error) ?? json({ status: "failed", reason: "Unexpected error; see the function logs." }, { status: 500 });
     }
   }
@@ -2487,6 +2730,19 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
 
     if (pathname === "/marketing/autopilot/run" && method === "POST") {
       return json(await runAutopilot(ctx, "admin"));
+    }
+
+    const takeDown = pathname.match(/^\/marketing\/seo-pages\/([^/]+)\/remove$/);
+    if (takeDown && method === "POST") {
+      if (!isUuid(takeDown[1])) return json({ error: "Page not found" }, { status: 404 });
+      const { data: row, error } = await db.from("marketing_seo_pages").select("id, path, status").eq("id", takeDown[1]).maybeSingle();
+      if (error) throw error;
+      if (!row) return json({ error: "Page not found" }, { status: 404 });
+      if (row.status !== "published" && row.status !== "ready") return json({ error: `The page is ${row.status}; only a live page can be taken down.` }, { status: 409 });
+      const { error: updateError } = await db.from("marketing_seo_pages").update({ status: "remove_requested", remove_requested_by: ctx.userId, updated_at: nowOf(ctx).toISOString() }).eq("id", row.id).eq("status", row.status);
+      if (updateError) throw updateError;
+      await audit(ctx, "seo_page.remove_requested", "seo_page", row.id, { path: row.path });
+      return json({ ok: true, status: "remove_requested" });
     }
 
     // ---- Results (Phase 4) ------------------------------------------------

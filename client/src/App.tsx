@@ -1,5 +1,6 @@
 import { Switch, Route, Link, Redirect } from "wouter";
 import { useState, useEffect, lazy, Suspense } from "react";
+import { generatedGuideLinks } from "@/content/generated-guides";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -80,6 +81,7 @@ const CancelNordVPNPage = lazy(() => import("./pages/cancel-nordvpn.js"));
 const CancelAudiblePage = lazy(() => import("./pages/cancel-audible.js"));
 const CancelReadlyPage = lazy(() => import("./pages/cancel-readly.js"));
 const CancelCustomPage = lazy(() => import("./pages/cancel-custom.js"));
+const GeneratedGuidePage = lazy(() => import("./pages/generated-guide.js"));
 const Terms = lazy(() => import("./pages/terms.js"));
 const Security = lazy(() => import("./pages/security.js"));
 const AuthCallback = lazy(() => import("./pages/auth-callback.js"));
@@ -180,6 +182,7 @@ function Router({ user }: { user: any }) {
     <Route key="cancel-audible" path="/cancel-audible" component={CancelAudiblePage} />,
     <Route key="cancel-readly" path="/cancel-readly" component={CancelReadlyPage} />,
     <Route key="cancel-custom" path="/cancel-custom" component={CancelCustomPage} />,
+    ...generatedGuideLinks.map((link) => <Route key={link.href} path={link.href} component={GeneratedGuidePage} />),
     <Route key="support" path="/support" component={Support} />,
     <Route key="files" path="/files" component={Files} />,
     <Route key="auth-callback" path="/auth/callback" component={AuthCallback} />,
@@ -239,6 +242,7 @@ function Router({ user }: { user: any }) {
     <Route key="cancel-audible" path="/cancel-audible" component={CancelAudiblePage} />,
     <Route key="cancel-readly" path="/cancel-readly" component={CancelReadlyPage} />,
     <Route key="cancel-custom" path="/cancel-custom" component={CancelCustomPage} />,
+    ...generatedGuideLinks.map((link) => <Route key={link.href} path={link.href} component={GeneratedGuidePage} />),
     <Route key="auth-callback" path="/auth/callback" component={AuthCallback} />,
     <Route key="auth-callback-trailing" path="/auth/callback/" component={AuthCallback} />,
     ...APP_ONLY_PATHS.map((path) => (

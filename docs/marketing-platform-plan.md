@@ -1,6 +1,6 @@
 # Subveris marketing platform: audit and implementation plan
 
-Status: Phases 1 to 4 and Autopilot (Phase 5) built (see sections 6 to 9 and 11). The `api` function deploys itself from main once `SUPABASE_ACCESS_TOKEN` is set (section 10).
+Status: Phases 1 to 4, Autopilot (Phase 5) and new SEO pages plus GEO built (see sections 6 to 9, 11 and 12). The `api` function deploys itself from main once `SUPABASE_ACCESS_TOKEN` is set (section 10).
 Last updated: 2026-12-16.
 
 ## 1. Audit of the existing codebase
@@ -286,7 +286,7 @@ A daily manager plans the marketing work and hands each task to the agent that o
 5. The SEO scan and the creator search when the Monday job did not run for 8 days.
 6. Daily limits from the Results advice, between 1 and 20 ("Adjust daily limits from the results").
 
-Each run has an AI budget (1 to 30 drafts, default 8) and a time budget; what does not fit is planned again next run. Agents on Manual are skipped. Website pages are never changed.
+Each run has an AI budget (1 to 30 drafts, default 8) and a time budget; what does not fit is planned again next run. Agents on Manual are skipped. Existing pages are never changed; new guide pages are section 12.
 
 **Stop everything** blocks every publish and send, by Autopilot, by the hourly job and by hand, until you press Resume.
 
@@ -298,3 +298,32 @@ Setup:
 1. Run `supabase/marketing-migrations-all.sql` (or `20261217_000000_marketing_autopilot.sql`) in the Supabase SQL editor.
 2. Deploy the `api` function and Render.
 3. `/marketing` → Autopilot → Turn on Autopilot. To unlock more: connect LinkedIn and Google (Integrations), set `RESEND_API_KEY` and `GEMINI_API_KEY`.
+
+## 12. New SEO pages and GEO
+
+**New guide pages (fully automatic, off until you turn it on).** Marketing > Autopilot > "Write and publish new guide pages", 1 or 2 a week (never more), at least 3 days apart, one try a day.
+
+How a page is made and published:
+1. `.github/workflows/marketing-seo-pages.yml` runs every day at 06:17 UTC and calls `POST /marketing/jobs/seo-pages/next` with every path on the site.
+2. The API picks a service with no guide yet: your list first, then services people search for ("cancel X" queries from the SEO agent), then a built-in list. Paths that exist, are live, were taken down, or failed in the last 14 days are skipped.
+3. Gemini with Google Search grounding writes the guide as JSON in the CancelGuide shape (`marketing-seo-pages.ts`).
+4. Strict checks: every field and length, no prices, no links or markup in the text, 3 to 6 FAQs with different answers, unique headings, at least 250 words. Sources: the service's own website must be among the domains Google Search returned, at least one source must be on it, and every source must be a page Google returned or one that loads now. A page that fails is stored with its reasons (shown on the Autopilot tab) and nothing is published.
+5. The workflow re-checks the guide (`scripts/generated-guides.ts`), writes `client/src/content/generated-guides/<path>.json`, rebuilds the index and sitemap, then runs the type check, unit tests, production build (prerender, FAQ checks) and SEO audit. Only when all pass does it commit to main (Render deploys it) and report `published`; otherwise it reports `failed`.
+6. **Take down**: the button on the Autopilot tab marks the page; the next workflow run deletes the JSON file, commits and reports `removed`. Hand-written pages are never touched. A taken-down page is not written again automatically.
+
+Generated pages get a route, the prerendered HTML with HowTo, FAQPage, Article and breadcrumb data, a place in the sitemap, the guides hub ("More services") and related-guide lists.
+
+Limits to know: the AI can still misread a help page. The checks prove the sources exist and come from the service's own site; they cannot prove every step is right. The page shows the sources and the check date. Look at new pages now and then and use Take down when one is wrong. A push to main can be refused if branch protection is added later; the run then reports failed.
+
+**GEO (AI search).**
+- `llms.txt` is written at build time with every public page, its title and description (`https://subveris.com/llms.txt`).
+- Guides already carry the structured data AI answers read.
+- **AI visibility check** (Autopilot, weekly, off until turned on): Gemini with Google Search answers up to 5 questions (yours or the defaults); each answer is stored with whether subveris.com was a source, whether Subveris was named, and the other domains cited. This measures Google's AI only; ChatGPT, Perplexity and others have no API for this and are not measured.
+
+Secrets: `GEMINI_API_KEY` (already used). Optional `GEMINI_SEARCH_MODEL` when the default model does not support Google Search. Google Search grounding is billed by Google per search on paid tiers; check ai.google.dev/gemini-api/docs/pricing.
+
+Setup:
+1. Run `supabase/marketing-migrations-all.sql` (or `20261218_000000_marketing_seo_pages.sql`).
+2. Deploy the `api` function.
+3. The workflow uses the same GitHub secrets as the other marketing jobs (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ADMIN_API_KEY` in the production environment) and the built-in `GITHUB_TOKEN` to push.
+4. Marketing > Autopilot: turn on "Write and publish new guide pages" and "Check every week whether Google's AI cites Subveris".

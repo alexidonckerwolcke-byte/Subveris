@@ -26,6 +26,8 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     marketing_campaign_visits: [],
     marketing_signup_attributions: [],
     marketing_autopilot_runs: [],
+    marketing_seo_pages: [],
+    marketing_ai_visibility: [],
   };
   // Each id gets its own first block, like real random uuids (campaign tags use it).
   const uuid = () => {
@@ -44,6 +46,8 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     if (table === "marketing_reports") return { id: uuid(), created_at: now, updated_at: now, recipients: 0, summary: {}, error: null, ...row };
     if (table === "marketing_signup_attributions") return { created_at: now, ...row };
     if (table === "marketing_autopilot_runs") return { id: uuid(), created_at: now, updated_at: now, tasks: [], summary: {}, error: null, digest_sent_at: null, ...row };
+    if (table === "marketing_seo_pages") return { id: uuid(), created_at: now, updated_at: now, guide: null, errors: [], commit_sha: null, published_at: null, removed_at: null, remove_requested_by: null, ...row };
+    if (table === "marketing_ai_visibility") return { id: uuid(), created_at: now, mentioned: false, cited: false, cited_urls: [], other_domains: [], error: null, model: null, ...row };
     return { ...row };
   };
   // Unique keys of the real tables.
@@ -59,6 +63,11 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     if (table === "marketing_signup_attributions") return others.some((other) => other.user_id === row.user_id);
     // Partial unique index: one scheduled run per day.
     if (table === "marketing_autopilot_runs") return row.trigger === "schedule" && others.some((other) => other.trigger === "schedule" && other.day === row.day);
+    // Partial unique index: a path is live (or on its way) only once.
+    if (table === "marketing_seo_pages") {
+      const live = (item: Row) => ["ready", "published", "remove_requested"].includes(item.status);
+      return live(row) && others.some((other) => live(other) && other.path === row.path);
+    }
     return false;
   };
 
