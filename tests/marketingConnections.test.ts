@@ -456,7 +456,7 @@ describe("integration catalog", () => {
     expect(integrationStatus(linkedin, null, []).status).toBe("not_configured");
     expect(integrationStatus(linkedin, null, ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "MARKETING_TOKEN_KEY"]).status).toBe("ready_to_connect");
     expect(integrationStatus(linkedin, { status: "connected", scopes: ["openid"] }, []).status).toBe("missing_permission");
-    const meta = INTEGRATIONS.find((spec) => spec.provider === "meta")!;
-    expect(integrationStatus(meta, { status: "connected" }, ["META_APP_ID", "META_APP_SECRET", "MARKETING_TOKEN_KEY"]).status).toBe("not_built");
+    const instagram = INTEGRATIONS.find((spec) => spec.provider === "instagram")!;
+    expect(integrationStatus(instagram, { status: "connected" }, ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"]).status).toBe("not_built");
   });
 });

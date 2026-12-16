@@ -1,12 +1,17 @@
 // Marketing platform, Phase 2: OAuth connections and the platform API calls.
 // Only official APIs: Google (Search Console, GA4, YouTube Data), LinkedIn
-// (Share on LinkedIn) and Bing Webmaster. Tokens are stored encrypted
+// (Share on LinkedIn), Facebook Pages (Graph API), X (API v2), TikTok
+// (Content Posting API, photo posts sent to the inbox) and Bing Webmaster. Tokens are stored encrypted
 // (AES-GCM, MARKETING_TOKEN_KEY) and never leave the server.
 // Kept free of Deno-only APIs so it can be unit tested with vitest.
 
 import { decryptToken, encryptToken } from "./marketing-crypto.ts";
 
-export type OAuthProvider = "google" | "linkedin";
+export type OAuthProvider = "google" | "linkedin" | "facebook" | "x" | "tiktok";
+export const OAUTH_PROVIDER_IDS: readonly OAuthProvider[] = ["google", "linkedin", "facebook", "x", "tiktok"];
+export function isOAuthProvider(value: unknown): value is OAuthProvider {
+  return typeof value === "string" && (OAUTH_PROVIDER_IDS as readonly string[]).includes(value);
+}
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface OAuthClient {
@@ -22,6 +27,32 @@ export interface ConnectionContext {
   oauthClients: Partial<Record<OAuthProvider, OAuthClient>>;
   appOrigin: string;
   now: () => Date;
+  /** Graph API version, e.g. "v26.0" (FACEBOOK_GRAPH_VERSION). */
+  facebookGraphVersion?: string;
+  /** Facebook Login for Business configuration id (FACEBOOK_LOGIN_CONFIG_ID); replaces the scope list when set. */
+  facebookConfigId?: string | null;
+  /** Page to post to when the account manages several (FACEBOOK_PAGE_ID). */
+  facebookPageId?: string | null;
+}
+
+export const PROVIDER_LABELS: Record<OAuthProvider, string> = { google: "Google", linkedin: "LinkedIn", facebook: "Facebook", x: "X", tiktok: "TikTok" };
+export const FACEBOOK_GRAPH_VERSION = "v26.0";
+export const FACEBOOK_SCOPES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts"];
+export const X_SCOPES = ["tweet.read", "tweet.write", "users.read", "offline.access"];
+export const TIKTOK_SCOPES = ["user.info.basic", "video.upload"];
+export const X_MAX_POST_LENGTH = 280;
+export const FACEBOOK_MAX_POST_LENGTH = 5000;
+export const TIKTOK_TITLE_MAX = 90;
+export const TIKTOK_DESCRIPTION_MAX = 4000;
+export const TIKTOK_MAX_PHOTOS = 35;
+
+function graphVersion(ctx: ConnectionContext): string {
+  const version = ctx.facebookGraphVersion?.trim();
+  return version && /^v\d{1,3}\.\d$/.test(version) ? version : FACEBOOK_GRAPH_VERSION;
+}
+
+function graphUrl(ctx: ConnectionContext, path: string): string {
+  return `https://graph.facebook.com/${graphVersion(ctx)}/${path.replace(/^\//, "")}`;
 }
 
 export const GOOGLE_SCOPES = {
@@ -37,6 +68,11 @@ export const OAUTH_PROVIDERS: Record<OAuthProvider, {
   scopes: string[];
   pkce: boolean;
   extraParams: Record<string, string>;
+  /** TikTok calls the client id "client_key" and separates scopes with commas. */
+  clientIdParam?: string;
+  scopeSeparator?: string;
+  /** X: confidential clients authenticate at the token endpoints with HTTP Basic. */
+  basicAuth?: boolean;
 }> = {
   google: {
     authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
@@ -56,7 +92,50 @@ export const OAUTH_PROVIDERS: Record<OAuthProvider, {
     pkce: false,
     extraParams: {},
   },
+  facebook: {
+    // The version is filled in from the context (graphVersion); these are the v26.0 defaults.
+    authorizeUrl: `https://www.facebook.com/${FACEBOOK_GRAPH_VERSION}/dialog/oauth`,
+    tokenUrl: `https://graph.facebook.com/${FACEBOOK_GRAPH_VERSION}/oauth/access_token`,
+    revokeUrl: `https://graph.facebook.com/${FACEBOOK_GRAPH_VERSION}/me/permissions`,
+    scopes: FACEBOOK_SCOPES,
+    pkce: false,
+    extraParams: {},
+    scopeSeparator: ",",
+  },
+  x: {
+    authorizeUrl: "https://x.com/i/oauth2/authorize",
+    tokenUrl: "https://api.x.com/2/oauth2/token",
+    revokeUrl: "https://api.x.com/2/oauth2/revoke",
+    scopes: X_SCOPES,
+    pkce: true,
+    extraParams: {},
+    basicAuth: true,
+  },
+  tiktok: {
+    authorizeUrl: "https://www.tiktok.com/v2/auth/authorize/",
+    tokenUrl: "https://open.tiktokapis.com/v2/oauth/token/",
+    revokeUrl: "https://open.tiktokapis.com/v2/oauth/revoke/",
+    // video.upload sends posts to the TikTok inbox; the account owner finishes and posts them in the app.
+    scopes: TIKTOK_SCOPES,
+    // PKCE is only for TikTok's desktop and mobile clients; web apps keep the secret on the server.
+    pkce: false,
+    extraParams: {},
+    clientIdParam: "client_key",
+    scopeSeparator: ",",
+  },
 };
+
+const SETUP_SECRETS: Record<OAuthProvider, string> = {
+  google: "GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET",
+  linkedin: "LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET",
+  facebook: "FACEBOOK_APP_ID and FACEBOOK_APP_SECRET",
+  x: "X_CLIENT_ID and X_CLIENT_SECRET",
+  tiktok: "TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET",
+};
+
+function basicAuth(client: OAuthClient): string {
+  return `Basic ${btoa(`${client.clientId}:${client.clientSecret}`)}`;
+}
 
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 export const LINKEDIN_MAX_POST_LENGTH = 3000;
@@ -103,9 +182,7 @@ export function missingConnectionSetup(ctx: ConnectionContext, provider: OAuthPr
   if (!ctx.tokenKey) return "Set the MARKETING_TOKEN_KEY secret first (openssl rand -base64 32).";
   const client = ctx.oauthClients[provider];
   if (!client?.clientId || !client?.clientSecret) {
-    return provider === "google"
-      ? "Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET first."
-      : "Set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET first.";
+    return `Set ${SETUP_SECRETS[provider]} first.`;
   }
   return null;
 }
@@ -129,12 +206,18 @@ export async function startOAuth(ctx: ConnectionContext, provider: OAuthProvider
   if (error) throw error;
   const params = new URLSearchParams({
     response_type: "code",
-    client_id: ctx.oauthClients[provider]!.clientId,
+    [config.clientIdParam ?? "client_id"]: ctx.oauthClients[provider]!.clientId,
     redirect_uri: oauthRedirectUri(ctx.appOrigin),
-    scope: config.scopes.join(" "),
+    scope: config.scopes.join(config.scopeSeparator ?? " "),
     state,
     ...config.extraParams,
   });
+  if (provider === "facebook" && ctx.facebookConfigId) {
+    // Facebook Login for Business: the configuration holds the permissions.
+    params.delete("scope");
+    params.set("config_id", ctx.facebookConfigId);
+  }
+  if (provider === "facebook") return `https://www.facebook.com/${graphVersion(ctx)}/dialog/oauth?${params}`;
   if (verifier) {
     params.set("code_challenge", await pkceChallenge(verifier));
     params.set("code_challenge_method", "S256");
@@ -152,8 +235,122 @@ async function readJson(response: Response): Promise<any> {
 }
 
 function platformError(body: any, fallback: string): string {
-  const message = body?.error_description || body?.error?.message || body?.message || (typeof body?.error === "string" ? body.error : null);
+  const message = body?.error_description || body?.error?.message || body?.detail || body?.errors?.[0]?.message || body?.message || body?.title || (typeof body?.error === "string" ? body.error : null);
   return String(message || fallback).slice(0, 300);
+}
+
+interface ConnectedAccount {
+  accountId: string | null;
+  accountLabel: string | null;
+  scopes: string[];
+  accessToken: string;
+  refreshToken: string | null;
+  expiresIn: number | null;
+  metadata?: Record<string, unknown>;
+}
+
+async function postForm(ctx: ConnectionContext, url: string, form: Record<string, string>, client?: OAuthClient): Promise<{ response: Response; body: any }> {
+  const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" };
+  if (client) headers.Authorization = basicAuth(client);
+  const response = await ctx.fetch(url, { method: "POST", headers, body: new URLSearchParams(form).toString() });
+  return { response, body: await readJson(response) };
+}
+
+/** Exchanges the code for tokens at the platform's token endpoint. */
+async function exchangeCode(ctx: ConnectionContext, provider: OAuthProvider, client: OAuthClient, code: string, verifier: string | null): Promise<{ response: Response; body: any }> {
+  const redirectUri = oauthRedirectUri(ctx.appOrigin);
+  if (provider === "facebook") {
+    const query = new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, redirect_uri: redirectUri, code });
+    const response = await ctx.fetch(`${graphUrl(ctx, "oauth/access_token")}?${query}`, { headers: { Accept: "application/json" } });
+    return { response, body: await readJson(response) };
+  }
+  const config = OAUTH_PROVIDERS[provider];
+  const form: Record<string, string> = { grant_type: "authorization_code", code, redirect_uri: redirectUri };
+  if (provider === "tiktok") {
+    form.client_key = client.clientId;
+    form.client_secret = client.clientSecret;
+  } else if (config.basicAuth) {
+    form.client_id = client.clientId;
+  } else {
+    form.client_id = client.clientId;
+    form.client_secret = client.clientSecret;
+  }
+  if (verifier) form.code_verifier = verifier;
+  return postForm(ctx, config.tokenUrl, form, config.basicAuth ? client : undefined);
+}
+
+function scopeList(value: unknown, fallback: string[]): string[] {
+  return typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : fallback;
+}
+
+/** Facebook: long-lived user token, the granted permissions and the Pages the account can post to. */
+async function facebookAccount(ctx: ConnectionContext, client: OAuthClient, shortToken: string, previous: any): Promise<ConnectedAccount> {
+  const exchange = new URLSearchParams({ grant_type: "fb_exchange_token", client_id: client.clientId, client_secret: client.clientSecret, fb_exchange_token: shortToken });
+  const longResponse = await ctx.fetch(`${graphUrl(ctx, "oauth/access_token")}?${exchange}`, { headers: { Accept: "application/json" } });
+  const longBody = await readJson(longResponse);
+  if (!longResponse.ok || typeof longBody.access_token !== "string") throw new ConnectionError(`Facebook did not give a long-lived token: ${platformError(longBody, `HTTP ${longResponse.status}`)}`, 502);
+  const userToken = longBody.access_token as string;
+
+  const permissionsResponse = await ctx.fetch(`${graphUrl(ctx, "me/permissions")}?${new URLSearchParams({ access_token: userToken })}`, { headers: { Accept: "application/json" } });
+  const permissions = await readJson(permissionsResponse);
+  const scopes = Array.isArray(permissions?.data) ? permissions.data.filter((item: any) => item?.status === "granted").map((item: any) => String(item.permission)) : [];
+  if (!scopes.includes("pages_manage_posts")) {
+    throw new ConnectionError("Facebook did not grant permission to post to your Pages (pages_manage_posts). Connect again and allow it for your Page.", 400);
+  }
+
+  const pagesResponse = await ctx.fetch(`${graphUrl(ctx, "me/accounts")}?${new URLSearchParams({ fields: "id,name,access_token,tasks", limit: "100", access_token: userToken })}`, { headers: { Accept: "application/json" } });
+  const pagesBody = await readJson(pagesResponse);
+  if (!pagesResponse.ok) throw new ConnectionError(`Facebook did not list your Pages: ${platformError(pagesBody, `HTTP ${pagesResponse.status}`)}`, 502);
+  const pages = (Array.isArray(pagesBody?.data) ? pagesBody.data : [])
+    .filter((page: any) => typeof page?.id === "string" && typeof page?.access_token === "string")
+    .filter((page: any) => !Array.isArray(page.tasks) || page.tasks.includes("CREATE_CONTENT"));
+  if (!pages.length) throw new ConnectionError("No Facebook Page found that this account can post to. Pick your Page during the Facebook sign-in, or ask the Page owner for a role that can create content.", 400);
+  const wanted = [ctx.facebookPageId, previous?.metadata?.pageId].find((id) => id && pages.some((page: any) => page.id === id));
+  const page = pages.find((item: any) => item.id === wanted) ?? pages[0];
+  return {
+    accountId: page.id,
+    accountLabel: typeof page.name === "string" ? page.name.slice(0, 200) : null,
+    scopes,
+    // A Page token made from a long-lived user token does not expire.
+    accessToken: page.access_token,
+    // Kept to switch Pages and to revoke the permissions on disconnect.
+    refreshToken: userToken,
+    expiresIn: null,
+    metadata: { ...(previous?.metadata ?? {}), pageId: page.id, pages: pages.map((item: any) => ({ id: item.id, name: typeof item.name === "string" ? item.name.slice(0, 200) : item.id })).slice(0, 50) },
+  };
+}
+
+async function xAccount(ctx: ConnectionContext, tokens: any): Promise<ConnectedAccount> {
+  const response = await ctx.fetch("https://api.x.com/2/users/me", { headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: "application/json" } });
+  const body = await readJson(response);
+  const user = body?.data;
+  if (!response.ok || typeof user?.id !== "string") throw new ConnectionError(`X did not return your account: ${platformError(body, `HTTP ${response.status}`)}`, 502);
+  const username = typeof user.username === "string" ? user.username : null;
+  return {
+    accountId: user.id,
+    accountLabel: username ? `@${username}` : typeof user.name === "string" ? user.name : null,
+    scopes: scopeList(tokens.scope, X_SCOPES),
+    accessToken: tokens.access_token,
+    refreshToken: typeof tokens.refresh_token === "string" ? tokens.refresh_token : null,
+    expiresIn: Number(tokens.expires_in) || null,
+    metadata: { username },
+  };
+}
+
+async function tiktokAccount(ctx: ConnectionContext, tokens: any): Promise<ConnectedAccount> {
+  const response = await ctx.fetch("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name", { headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: "application/json" } });
+  const body = await readJson(response);
+  const user = body?.data?.user;
+  const openId = typeof user?.open_id === "string" ? user.open_id : typeof tokens.open_id === "string" ? tokens.open_id : null;
+  if (!response.ok || !openId) throw new ConnectionError(`TikTok did not return your account: ${platformError(body, `HTTP ${response.status}`)}`, 502);
+  return {
+    accountId: openId,
+    accountLabel: typeof user?.display_name === "string" ? user.display_name.slice(0, 200) : null,
+    scopes: scopeList(tokens.scope, TIKTOK_SCOPES),
+    accessToken: tokens.access_token,
+    refreshToken: typeof tokens.refresh_token === "string" ? tokens.refresh_token : null,
+    expiresIn: Number(tokens.expires_in) || null,
+  };
 }
 
 /** Step 2: the callback page sends back code + state; exchange and store the tokens. */
@@ -166,63 +363,69 @@ export async function completeOAuth(ctx: ConnectionContext, input: { state: stri
   if (!row) throw new ConnectionError("This sign-in link was already used or is unknown. Start again from Integrations.", 400);
   if (new Date(row.expires_at).getTime() < ctx.now().getTime()) throw new ConnectionError("The sign-in took longer than 10 minutes. Start again.", 400);
   if (row.user_id !== ctx.userId) throw new ConnectionError("This connection was started by another admin account.", 403);
-  const provider = row.provider as OAuthProvider;
+  if (!isOAuthProvider(row.provider)) throw new ConnectionError("Unknown platform.", 400);
+  const provider: OAuthProvider = row.provider;
+  const label = PROVIDER_LABELS[provider];
   const client = ctx.oauthClients[provider];
   if (!client) throw new ConnectionError("This platform is not configured on the server.", 503);
 
-  const body = new URLSearchParams({
-    grant_type: "authorization_code",
-    code: input.code,
-    redirect_uri: oauthRedirectUri(ctx.appOrigin),
-    client_id: client.clientId,
-    client_secret: client.clientSecret,
-  });
-  if (row.code_verifier) body.set("code_verifier", row.code_verifier);
-  const response = await ctx.fetch(OAUTH_PROVIDERS[provider].tokenUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body: body.toString(),
-  });
-  const tokens = await readJson(response);
+  const { response, body: tokens } = await exchangeCode(ctx, provider, client, input.code, row.code_verifier ?? null);
   if (!response.ok || typeof tokens.access_token !== "string") {
-    throw new ConnectionError(`${provider === "google" ? "Google" : "LinkedIn"} refused the sign-in: ${platformError(tokens, `HTTP ${response.status}`)}`, 502);
+    throw new ConnectionError(`${label} refused the sign-in: ${platformError(tokens, `HTTP ${response.status}`)}`, 502);
   }
 
-  const scopes = typeof tokens.scope === "string" ? tokens.scope.split(/[\s,]+/).filter(Boolean) : OAUTH_PROVIDERS[provider].scopes;
-  let accountLabel: string | null = null;
-  let accountId: string | null = null;
-  const idToken = decodeJwtPayload(tokens.id_token);
+  const { data: existing } = await ctx.db.from("marketing_integrations").select("refresh_token_encrypted, metadata").eq("provider", provider).maybeSingle();
+  let account: ConnectedAccount;
   if (provider === "google") {
-    accountLabel = typeof idToken?.email === "string" ? idToken.email : null;
-    accountId = typeof idToken?.sub === "string" ? idToken.sub : null;
-  } else {
+    const idToken = decodeJwtPayload(tokens.id_token);
+    account = {
+      accountId: typeof idToken?.sub === "string" ? idToken.sub : null,
+      accountLabel: typeof idToken?.email === "string" ? idToken.email : null,
+      scopes: scopeList(tokens.scope, OAUTH_PROVIDERS.google.scopes),
+      accessToken: tokens.access_token,
+      refreshToken: typeof tokens.refresh_token === "string" ? tokens.refresh_token : null,
+      expiresIn: Number(tokens.expires_in) || null,
+    };
+  } else if (provider === "linkedin") {
     const info = await ctx.fetch("https://api.linkedin.com/v2/userinfo", { headers: { Authorization: `Bearer ${tokens.access_token}` } });
     const profile = await readJson(info);
     if (!info.ok || typeof profile.sub !== "string") throw new ConnectionError(`LinkedIn did not return your profile: ${platformError(profile, `HTTP ${info.status}`)}`, 502);
-    accountId = `urn:li:person:${profile.sub}`;
-    accountLabel = typeof profile.name === "string" ? profile.name : null;
+    account = {
+      accountId: `urn:li:person:${profile.sub}`,
+      accountLabel: typeof profile.name === "string" ? profile.name : null,
+      scopes: scopeList(tokens.scope, OAUTH_PROVIDERS.linkedin.scopes),
+      accessToken: tokens.access_token,
+      refreshToken: typeof tokens.refresh_token === "string" ? tokens.refresh_token : null,
+      expiresIn: Number(tokens.expires_in) || null,
+    };
+  } else if (provider === "facebook") {
+    account = await facebookAccount(ctx, client, tokens.access_token, existing);
+  } else if (provider === "x") {
+    account = await xAccount(ctx, tokens);
+  } else {
+    account = await tiktokAccount(ctx, tokens);
   }
 
   const now = ctx.now();
-  const expiresIn = Number(tokens.expires_in);
-  const { data: existing } = await ctx.db.from("marketing_integrations").select("refresh_token_encrypted").eq("provider", provider).maybeSingle();
+  const expiresIn = Number(account.expiresIn);
   const { error } = await ctx.db.from("marketing_integrations").upsert({
     provider,
     status: "connected",
-    account_label: accountLabel,
-    account_id: accountId,
-    scopes,
-    access_token_encrypted: await encryptToken(tokens.access_token, ctx.tokenKey),
+    account_label: account.accountLabel,
+    account_id: account.accountId,
+    scopes: account.scopes,
+    access_token_encrypted: await encryptToken(account.accessToken, ctx.tokenKey),
     // Google sends a refresh token only on the first consent; keep the old one otherwise.
-    refresh_token_encrypted: typeof tokens.refresh_token === "string" ? await encryptToken(tokens.refresh_token, ctx.tokenKey) : existing?.refresh_token_encrypted ?? null,
+    refresh_token_encrypted: account.refreshToken ? await encryptToken(account.refreshToken, ctx.tokenKey) : existing?.refresh_token_encrypted ?? null,
     token_expires_at: Number.isFinite(expiresIn) && expiresIn > 0 ? new Date(now.getTime() + expiresIn * 1000).toISOString() : null,
     last_error: null,
     connected_by: ctx.userId,
     connected_at: now.toISOString(),
     updated_at: now.toISOString(),
+    ...(account.metadata ? { metadata: account.metadata } : {}),
   }, { onConflict: "provider" });
   if (error) throw error;
-  return { provider, accountLabel, scopes };
+  return { provider, accountLabel: account.accountLabel, scopes: account.scopes };
 }
 
 async function markConnectionProblem(ctx: ConnectionContext, provider: OAuthProvider, status: "expired" | "error", message: string) {
@@ -235,7 +438,7 @@ export async function getAccessToken(ctx: ConnectionContext, provider: OAuthProv
   const { data: row, error } = await ctx.db.from("marketing_integrations").select("*").eq("provider", provider).maybeSingle();
   if (error) throw error;
   if (!row || !row.access_token_encrypted || (row.status !== "connected" && row.status !== "error")) {
-    throw new ConnectionError(`${provider === "google" ? "Google" : "LinkedIn"} is not connected.`, 409, row?.status === "expired");
+    throw new ConnectionError(`${PROVIDER_LABELS[provider]} is not connected.`, 409, row?.status === "expired");
   }
   const expiresAt = row.token_expires_at ? new Date(row.token_expires_at).getTime() : Infinity;
   if (expiresAt - ctx.now().getTime() > 60_000) {
@@ -243,23 +446,23 @@ export async function getAccessToken(ctx: ConnectionContext, provider: OAuthProv
   }
   if (!row.refresh_token_encrypted) {
     await markConnectionProblem(ctx, provider, "expired", "The access token expired. Connect again.");
-    throw new ConnectionError(`The ${provider === "google" ? "Google" : "LinkedIn"} connection expired. Connect again.`, 409, true);
+    throw new ConnectionError(`The ${PROVIDER_LABELS[provider]} connection expired. Connect again.`, 409, true);
   }
   const client = ctx.oauthClients[provider];
   if (!client) throw new ConnectionError("This platform is not configured on the server.", 503);
-  const response = await ctx.fetch(OAUTH_PROVIDERS[provider].tokenUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body: new URLSearchParams({
-      grant_type: "refresh_token",
-      refresh_token: await decryptToken(row.refresh_token_encrypted, ctx.tokenKey),
-      client_id: client.clientId,
-      client_secret: client.clientSecret,
-    }).toString(),
-  });
-  const tokens = await readJson(response);
+  const config = OAUTH_PROVIDERS[provider];
+  const form: Record<string, string> = { grant_type: "refresh_token", refresh_token: await decryptToken(row.refresh_token_encrypted, ctx.tokenKey) };
+  if (provider === "tiktok") {
+    form.client_key = client.clientId;
+    form.client_secret = client.clientSecret;
+  } else {
+    form.client_id = client.clientId;
+    if (!config.basicAuth) form.client_secret = client.clientSecret;
+  }
+  const { response, body: tokens } = await postForm(ctx, config.tokenUrl, form, config.basicAuth ? client : undefined);
   if (!response.ok || typeof tokens.access_token !== "string") {
-    const revoked = tokens?.error === "invalid_grant";
+    // X answers a used or revoked refresh token with 400 invalid_request; TikTok and Google with invalid_grant.
+    const revoked = tokens?.error === "invalid_grant" || (provider === "x" && (response.status === 400 || response.status === 401));
     const message = revoked ? "Access was revoked or expired. Connect again." : `Token refresh failed: ${platformError(tokens, `HTTP ${response.status}`)}`;
     await markConnectionProblem(ctx, provider, revoked ? "expired" : "error", message);
     throw new ConnectionError(message, revoked ? 409 : 502, revoked);
@@ -278,33 +481,83 @@ export async function getAccessToken(ctx: ConnectionContext, provider: OAuthProv
   return { token: tokens.access_token, row: { ...row, ...update } };
 }
 
+async function revokeAtPlatform(ctx: ConnectionContext, provider: OAuthProvider, row: any, tokenKey: string): Promise<boolean> {
+  const client = ctx.oauthClients[provider];
+  const access = await decryptToken(row.access_token_encrypted, tokenKey);
+  const refresh = row.refresh_token_encrypted ? await decryptToken(row.refresh_token_encrypted, tokenKey) : null;
+  if (provider === "facebook") {
+    // The stored refresh token is the long-lived user token; deleting its permissions removes the app.
+    const response = await ctx.fetch(`${graphUrl(ctx, "me/permissions")}?${new URLSearchParams({ access_token: refresh ?? access })}`, { method: "DELETE" });
+    return response.ok;
+  }
+  if (provider === "tiktok") {
+    if (!client) return false;
+    return (await postForm(ctx, OAUTH_PROVIDERS.tiktok.revokeUrl, { client_key: client.clientId, client_secret: client.clientSecret, token: access })).response.ok;
+  }
+  if (provider === "x") {
+    if (!client) return false;
+    const form: Record<string, string> = refresh ? { token: refresh, token_type_hint: "refresh_token" } : { token: access, token_type_hint: "access_token" };
+    form.client_id = client.clientId;
+    return (await postForm(ctx, OAUTH_PROVIDERS.x.revokeUrl, form, client)).response.ok;
+  }
+  const form: Record<string, string> = { token: refresh ?? access };
+  if (provider === "linkedin" && client) {
+    form.client_id = client.clientId;
+    form.client_secret = client.clientSecret;
+  }
+  const response = await ctx.fetch(OAUTH_PROVIDERS[provider].revokeUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form).toString(),
+  });
+  return response.ok;
+}
+
 export async function disconnect(ctx: ConnectionContext, provider: OAuthProvider): Promise<{ revoked: boolean }> {
   const { data: row } = await ctx.db.from("marketing_integrations").select("*").eq("provider", provider).maybeSingle();
   let revoked = false;
   if (row?.access_token_encrypted && ctx.tokenKey) {
     try {
-      const token = row.refresh_token_encrypted
-        ? await decryptToken(row.refresh_token_encrypted, ctx.tokenKey)
-        : await decryptToken(row.access_token_encrypted, ctx.tokenKey);
-      const client = ctx.oauthClients[provider];
-      const body = new URLSearchParams({ token });
-      if (provider === "linkedin" && client) {
-        body.set("client_id", client.clientId);
-        body.set("client_secret", client.clientSecret);
-      }
-      const response = await ctx.fetch(OAUTH_PROVIDERS[provider].revokeUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: body.toString(),
-      });
-      revoked = response.ok;
+      revoked = await revokeAtPlatform(ctx, provider, row, ctx.tokenKey);
     } catch (error) {
-      console.warn("[Marketing] Token revoke failed:", error);
+      console.warn("[Marketing] Token revoke failed:", error instanceof Error ? error.message : "unknown error");
     }
   }
   const { error } = await ctx.db.from("marketing_integrations").delete().eq("provider", provider);
   if (error) throw error;
   return { revoked };
+}
+
+/** Facebook: switch the Page that posts go to, among the Pages found at connect time. */
+export async function selectFacebookPage(ctx: ConnectionContext, pageId: string): Promise<{ pageId: string; pageName: string | null }> {
+  if (!ctx.tokenKey) throw new ConnectionError("MARKETING_TOKEN_KEY is not set.", 503);
+  const { data: row, error } = await ctx.db.from("marketing_integrations").select("*").eq("provider", "facebook").maybeSingle();
+  if (error) throw error;
+  if (!row || row.status !== "connected" || !row.refresh_token_encrypted) throw new ConnectionError("Facebook is not connected.", 409);
+  const known = Array.isArray(row.metadata?.pages) ? row.metadata.pages : [];
+  if (!known.some((page: any) => page?.id === pageId)) throw new ConnectionError("That Page was not found on the connected account. Connect Facebook again to refresh the list.", 400);
+  const userToken = await decryptToken(row.refresh_token_encrypted, ctx.tokenKey);
+  const response = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(pageId))}?${new URLSearchParams({ fields: "id,name,access_token", access_token: userToken })}`, { headers: { Accept: "application/json" } });
+  const body = await readJson(response);
+  if (!response.ok || typeof body?.access_token !== "string") {
+    if (body?.error?.code === 190) {
+      await markConnectionProblem(ctx, "facebook", "expired", "Facebook sign-in expired. Connect again.");
+      throw new ConnectionError("The Facebook sign-in expired. Connect Facebook again to switch Pages.", 409, true);
+    }
+    throw new ConnectionError(`Facebook did not give access to that Page: ${platformError(body, `HTTP ${response.status}`)}`, 502);
+  }
+  const pageName = typeof body.name === "string" ? body.name.slice(0, 200) : null;
+  const now = ctx.now().toISOString();
+  const { error: updateError } = await ctx.db.from("marketing_integrations").update({
+    access_token_encrypted: await encryptToken(body.access_token, ctx.tokenKey),
+    account_id: pageId,
+    account_label: pageName,
+    metadata: { ...(row.metadata ?? {}), pageId },
+    last_error: null,
+    updated_at: now,
+  }).eq("provider", "facebook");
+  if (updateError) throw updateError;
+  return { pageId, pageName };
 }
 
 // ---------------------------------------------------------------------------
@@ -505,6 +758,102 @@ export async function publishToLinkedIn(ctx: ConnectionContext, text: string): P
   }
   const id = response.headers.get("x-restli-id") ?? (await readJson(response))?.id ?? null;
   return { id, url: id ? `https://www.linkedin.com/feed/update/${id}/` : null };
+}
+
+// ---------------------------------------------------------------------------
+// Facebook Page, X and TikTok publishing
+// ---------------------------------------------------------------------------
+
+/** Length as X counts it: every link is 23 characters, emoji and CJK count double. */
+export function xPostLength(text: string): number {
+  let length = 0;
+  const withoutLinks = text.replace(/https?:\/\/[^\s]+/gi, () => {
+    length += 23;
+    return "";
+  });
+  for (const char of withoutLinks) {
+    const code = char.codePointAt(0) ?? 0;
+    const light = code <= 0x10ff || (code >= 0x2000 && code <= 0x200d) || (code >= 0x2010 && code <= 0x201f) || (code >= 0x2032 && code <= 0x2037);
+    length += light ? 1 : 2;
+  }
+  return length;
+}
+
+export async function publishToFacebook(ctx: ConnectionContext, text: string): Promise<{ url: string | null; id: string | null }> {
+  if (!text.trim()) throw new ConnectionError("The post is empty.", 400);
+  if (text.length > FACEBOOK_MAX_POST_LENGTH) throw new ConnectionError(`Facebook posts from Subveris can be at most ${FACEBOOK_MAX_POST_LENGTH} characters; this one has ${text.length}.`, 400);
+  const { token, row } = await getAccessToken(ctx, "facebook");
+  if (!row.account_id) throw new ConnectionError("The Facebook connection has no Page. Connect Facebook again.", 409);
+  const response = await ctx.fetch(graphUrl(ctx, `${encodeURIComponent(row.account_id)}/feed`), {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: new URLSearchParams({ message: text, access_token: token }).toString(),
+  });
+  const body = await readJson(response);
+  if (!response.ok || typeof body?.id !== "string") {
+    // 190: the token is no longer valid (password change, removed app, lost Page role).
+    const expired = body?.error?.code === 190;
+    if (expired) await markConnectionProblem(ctx, "facebook", "expired", "Facebook rejected the Page token. Connect again.");
+    throw new ConnectionError(`Facebook did not publish: ${platformError(body, `HTTP ${response.status}`)}`, expired ? 409 : 502, expired);
+  }
+  return { id: body.id, url: `https://www.facebook.com/${body.id}` };
+}
+
+export async function publishToX(ctx: ConnectionContext, text: string): Promise<{ url: string | null; id: string | null }> {
+  if (!text.trim()) throw new ConnectionError("The post is empty.", 400);
+  const length = xPostLength(text);
+  if (length > X_MAX_POST_LENGTH) throw new ConnectionError(`X posts can be at most ${X_MAX_POST_LENGTH} characters (links count as 23); this one has ${length}. Shorten it.`, 400);
+  const { token, row } = await getAccessToken(ctx, "x");
+  if (!Array.isArray(row.scopes) || !row.scopes.includes("tweet.write")) throw new ConnectionError("The X connection cannot post (tweet.write missing). Connect again.", 409);
+  const response = await ctx.fetch("https://api.x.com/2/tweets", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  const body = await readJson(response);
+  const id = typeof body?.data?.id === "string" ? body.data.id : null;
+  if (!response.ok || !id) {
+    if (response.status === 401) await markConnectionProblem(ctx, "x", "expired", "X rejected the token. Connect again.");
+    const hint = response.status === 402 || /credit|payment|enrolled|tier/i.test(JSON.stringify(body ?? {})) ? " Check that your X developer account has API credits for posting." : "";
+    throw new ConnectionError(`X did not publish: ${platformError(body, `HTTP ${response.status}`)}.${hint}`, response.status === 401 ? 409 : 502, response.status === 401);
+  }
+  const username = typeof row.metadata?.username === "string" ? row.metadata.username : null;
+  return { id, url: username ? `https://x.com/${username}/status/${id}` : `https://x.com/i/web/status/${id}` };
+}
+
+/**
+ * TikTok photo post sent to the account's TikTok inbox (MEDIA_UPLOAD). TikTok's rules
+ * leave the final Post tap to the account owner in the app, so this never goes public by itself.
+ * The images must be on a domain or URL prefix verified in the TikTok developer portal.
+ */
+export async function sendTikTokPhotos(ctx: ConnectionContext, input: { title: string; description: string; imageUrls: string[] }): Promise<{ url: string | null; id: string | null }> {
+  const imageUrls = input.imageUrls.filter((url) => /^https:\/\//.test(url)).slice(0, TIKTOK_MAX_PHOTOS);
+  if (!imageUrls.length) throw new ConnectionError("A TikTok photo post needs at least one image.", 400);
+  if (input.description.length > TIKTOK_DESCRIPTION_MAX) throw new ConnectionError(`TikTok captions can be at most ${TIKTOK_DESCRIPTION_MAX} characters; this one has ${input.description.length}.`, 400);
+  const { token, row } = await getAccessToken(ctx, "tiktok");
+  if (!Array.isArray(row.scopes) || !row.scopes.includes("video.upload")) throw new ConnectionError("The TikTok connection cannot upload (video.upload missing). Connect again.", 409);
+  const response = await ctx.fetch("https://open.tiktokapis.com/v2/post/publish/content/init/", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", Accept: "application/json" },
+    body: JSON.stringify({
+      post_info: { title: Array.from(input.title).slice(0, TIKTOK_TITLE_MAX).join(""), description: input.description },
+      source_info: { source: "PULL_FROM_URL", photo_cover_index: 0, photo_images: imageUrls },
+      post_mode: "MEDIA_UPLOAD",
+      media_type: "PHOTO",
+    }),
+  });
+  const body = await readJson(response);
+  const code = typeof body?.error?.code === "string" ? body.error.code : null;
+  const publishId = typeof body?.data?.publish_id === "string" ? body.data.publish_id : null;
+  if (!response.ok || (code && code !== "ok") || !publishId) {
+    const expired = code === "access_token_invalid" || response.status === 401;
+    if (expired) await markConnectionProblem(ctx, "tiktok", "expired", "TikTok rejected the token. Connect again.");
+    const hint = code === "url_ownership_unverified"
+      ? " Verify your site's domain (or the /marketing/tiktok/ URL prefix) in the TikTok developer portal."
+      : code === "spam_risk_too_many_pending_share" ? " Too many posts wait in your TikTok inbox: post or delete them in the app first." : "";
+    throw new ConnectionError(`TikTok did not take the post: ${platformError(body, code ?? `HTTP ${response.status}`)}.${hint}`, expired ? 409 : 502, expired);
+  }
+  return { id: publishId, url: null };
 }
 
 // ---------------------------------------------------------------------------

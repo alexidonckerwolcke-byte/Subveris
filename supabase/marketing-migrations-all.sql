@@ -1,6 +1,6 @@
--- Subveris marketing: all six migrations in order (Phase 1 to SEO pages). Safe to run more than once.
+-- Subveris marketing: all seven migrations in order (Phase 1 to social connections). Safe to run more than once.
 -- Paste into Supabase -> SQL Editor -> New query -> Run.
--- Generated from the six files in supabase/migrations (those stay the source); kept outside that folder so it never runs as an extra migration.
+-- Generated from the seven files in supabase/migrations (those stay the source); kept outside that folder so it never runs as an extra migration.
 
 -- ===== 20261216_000000_marketing_platform.sql =====
 -- Marketing platform, Phase 1: CRM leads, approval queue, content drafts,
@@ -405,3 +405,14 @@ CREATE INDEX IF NOT EXISTS marketing_ai_visibility_created_idx ON public.marketi
 
 ALTER TABLE public.marketing_ai_visibility ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.marketing_ai_visibility FROM anon, authenticated;
+
+-- ===== 20261219_000000_marketing_social.sql =====
+-- Marketing Stage 2: Facebook Page, X and TikTok connections.
+-- Sign-ins for the new platforms use the same single-use state table.
+-- Their tokens go in marketing_integrations (already accepts any provider name),
+-- encrypted with MARKETING_TOKEN_KEY like Google and LinkedIn.
+
+ALTER TABLE public.marketing_oauth_states DROP CONSTRAINT IF EXISTS marketing_oauth_states_provider_check;
+ALTER TABLE public.marketing_oauth_states ADD CONSTRAINT marketing_oauth_states_provider_check
+  CHECK (provider IN ('google', 'linkedin', 'facebook', 'x', 'tiktok'));
+

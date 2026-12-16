@@ -1103,6 +1103,14 @@ function isRenewalDateToday(date: Date, now = new Date()): boolean {
   return date.getTime() === today.getTime();
 }
 
+/** An OAuth client from two Supabase secrets, or undefined while either is missing. */
+function marketingClient(idName: string, secretName: string): { clientId: string; clientSecret: string } | undefined {
+  const runtime = (globalThis as any).Deno;
+  const clientId = runtime?.env?.get(idName)?.trim();
+  const clientSecret = runtime?.env?.get(secretName)?.trim();
+  return clientId && clientSecret ? { clientId, clientSecret } : undefined;
+}
+
 function getAdminApiKey(): string | null {
   return Deno?.env?.get("ADMIN_API_KEY")?.trim() ?? null;
 }
@@ -2187,6 +2195,14 @@ runtimeDeno?.serve?.(async (req: Request) => {
         linkedin: runtimeDeno?.env?.get("LINKEDIN_CLIENT_ID")?.trim() && runtimeDeno?.env?.get("LINKEDIN_CLIENT_SECRET")?.trim()
           ? { clientId: runtimeDeno.env.get("LINKEDIN_CLIENT_ID").trim(), clientSecret: runtimeDeno.env.get("LINKEDIN_CLIENT_SECRET").trim() }
           : undefined,
+        facebook: marketingClient("FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET"),
+        x: marketingClient("X_CLIENT_ID", "X_CLIENT_SECRET"),
+        tiktok: marketingClient("TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"),
+      },
+      facebook: {
+        graphVersion: runtimeDeno?.env?.get("FACEBOOK_GRAPH_VERSION")?.trim() || null,
+        configId: runtimeDeno?.env?.get("FACEBOOK_LOGIN_CONFIG_ID")?.trim() || null,
+        pageId: runtimeDeno?.env?.get("FACEBOOK_PAGE_ID")?.trim() || null,
       },
       appOrigin: runtimeDeno?.env?.get("MARKETING_APP_ORIGIN")?.trim() || "https://subveris.com",
       isJob: isAdminRequest(req, getAdminApiKey()),

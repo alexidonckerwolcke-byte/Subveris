@@ -4,8 +4,10 @@
 // Pure functions only, so the decisions can be unit tested.
 //
 // What runs without the admin, and what waits for them:
-// - LinkedIn posts publish by themselves only while LinkedIn is connected and
-//   the Social agent is on Automatic; otherwise they wait for approval.
+// - Posts (LinkedIn, Facebook Page, X) publish by themselves only while that
+//   account is connected and the Social agent is on Automatic; otherwise they
+//   wait for approval. TikTok posts go to the TikTok inbox: TikTok leaves the
+//   final Post tap to the account owner.
 // - A newsletter goes out by itself only after the admin sent one by hand
 //   before, and only to users who turned on product news.
 // - Messages to leads (first contact and follow-ups) are always drafts that
@@ -17,6 +19,7 @@
 
 import { escapeHtml } from "./marketing-email.ts";
 import type { LimitAdvice } from "./marketing-reports.ts";
+import { CHANNEL_LABELS, cleanChannels, SOCIAL_CHANNELS, type SocialChannel } from "./marketing-social.ts";
 import { cleanPageTopics, cleanQuestions, DEFAULT_VISIBILITY_QUESTIONS, SEO_PAGE_LIMITS, VISIBILITY_LIMITS } from "./marketing-seo-pages.ts";
 
 export const AUTOPILOT_DEFAULT_TOPICS = [
@@ -63,6 +66,8 @@ export interface AutopilotConfig {
   aiCallsPerRun: number;
   language: AutopilotLanguage;
   topics: string[];
+  /** Where Autopilot posts on posting days. */
+  channels: SocialChannel[];
   /** New cancellation guides, published by the GitHub workflow. */
   seoPages: boolean;
   seoPagesPerWeek: number;
@@ -108,6 +113,7 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
     aiCallsPerRun: intIn(raw.aiCallsPerRun, AUTOPILOT_LIMITS.aiCallsPerRun),
     language: raw.language === "nl" || raw.language === "fr" ? raw.language : "en",
     topics: cleanTopics(raw.topics),
+    channels: cleanChannels(raw.channels),
     seoPages: raw.seoPages === true,
     seoPagesPerWeek: intIn(raw.seoPagesPerWeek, SEO_PAGE_LIMITS.perWeek),
     pageTopics: cleanPageTopics(raw.pageTopics),
@@ -120,7 +126,7 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
 export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): { ok: true; value: AutopilotConfig } | { ok: false; error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "Send the settings to change" };
   const input = body as Record<string, unknown>;
-  const next: AutopilotConfig = { ...current, topics: [...current.topics], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions] };
+  const next: AutopilotConfig = { ...current, topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions] };
   for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility"] as const) {
     if (key in input) {
       if (typeof input[key] !== "boolean") return { ok: false, error: `${key} must be true or false` };
@@ -145,6 +151,12 @@ export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): {
     if (!Array.isArray(input.topics) || input.topics.some((item) => typeof item !== "string")) return { ok: false, error: "topics must be a list of text" };
     if (input.topics.length > AUTOPILOT_LIMITS.topics.max) return { ok: false, error: `At most ${AUTOPILOT_LIMITS.topics.max} topics` };
     next.topics = cleanTopics(input.topics);
+  }
+  if ("channels" in input) {
+    if (!Array.isArray(input.channels) || input.channels.some((item) => !(SOCIAL_CHANNELS as readonly unknown[]).includes(item))) {
+      return { ok: false, error: `channels must be a list of: ${SOCIAL_CHANNELS.join(", ")}` };
+    }
+    next.channels = cleanChannels(input.channels);
   }
   if ("pageTopics" in input) {
     if (!Array.isArray(input.pageTopics) || input.pageTopics.some((item) => typeof item !== "string")) return { ok: false, error: "pageTopics must be a list of text" };
@@ -209,18 +221,19 @@ export interface AutopilotState {
   config: AutopilotConfig;
   modes: Record<string, "manual" | "approval" | "automatic">;
   llm: boolean;
-  linkedinConnected: boolean;
+  /** Channels whose account is connected and can publish. */
+  connectedChannels: SocialChannel[];
   searchConsole: boolean;
   youtube: boolean;
   influencerQueries: number;
   newsletterSetupMissing: string[];
   subscribers: number;
-  /** Autopilot posts made today (UTC). */
-  postsToday: number;
+  /** Autopilot posts made today (UTC), per channel. */
+  postsToday: Partial<Record<SocialChannel, number>>;
   /** Topics of earlier Autopilot posts, newest first. */
   recentTopics: string[];
-  /** Autopilot posts not published yet: waiting for approval or to be posted by hand. */
-  waitingPosts: number;
+  /** Autopilot posts not published yet (waiting for approval or to be posted by hand), per channel. */
+  waitingPosts: Partial<Record<SocialChannel, number>>;
   /** Search terms from recent SEO suggestions, best first. */
   searchQueries: string[];
   lastNewsletterSentAt: string | null;
@@ -242,6 +255,9 @@ export interface AutopilotState {
 export type AutopilotTaskKind =
   | "newsletter_continue"
   | "linkedin_post"
+  | "facebook_post"
+  | "x_post"
+  | "tiktok_post"
   | "newsletter"
   | "follow_ups"
   | "first_messages"
@@ -256,6 +272,7 @@ export interface PlannedTask {
   /** Why the manager picked this task today. */
   reason: string;
   topic?: string;
+  channel?: SocialChannel;
   publish?: boolean;
   send?: boolean;
   actionId?: string;
@@ -276,6 +293,9 @@ export interface SkippedTask {
 export const TASK_LABELS: Record<AutopilotTaskKind, string> = {
   newsletter_continue: "Finish sending the newsletter",
   linkedin_post: "LinkedIn post",
+  facebook_post: "Facebook post",
+  x_post: "X post",
+  tiktok_post: "TikTok post",
   newsletter: "Newsletter",
   follow_ups: "Follow-ups to leads",
   first_messages: "First messages to new leads",
@@ -305,31 +325,43 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     wanted.push({ kind: "newsletter_continue", agent: "email", reason: open.error ?? "The newsletter has subscribers left.", actionId: open.id, aiCalls: 0 });
   }
 
-  // 2. LinkedIn post on posting days.
+  // 2. Posts on posting days, one per chosen channel, all on the same topic.
   const days = postDays(config.postsPerWeek);
-  if (config.postsPerWeek === 0) skip("linkedin_post", "Posts are set to 0 a week.");
-  else if (modes.social === "manual") skip("linkedin_post", "The Social agent is on Manual, so Autopilot writes no posts.");
-  else if (!days.includes(now.getUTCDay())) skip("linkedin_post", `Not a posting day. Next post: ${nextPostDay(now, days)}.`);
-  else if (state.postsToday > 0) skip("linkedin_post", "Today's post is already done.");
-  else if (!state.llm) skip("linkedin_post", noAi, true);
-  else if (state.waitingPosts >= MAX_WAITING_POSTS) {
-    skip("linkedin_post", state.linkedinConnected
-      ? `${state.waitingPosts} earlier posts still wait for your approval. Approve or reject them, or set the Social agent to Automatic.`
-      : `${state.waitingPosts} posts wait for you to post them by hand. Connect LinkedIn (Integrations) so Autopilot can publish them itself.`, true);
-  } else {
-    const publish = state.linkedinConnected && modes.social === "automatic";
-    wanted.push({
-      kind: "linkedin_post",
-      agent: "social",
-      topic: pickTopic(config.topics, state.searchQueries, state.recentTopics),
-      publish,
-      reason: publish
-        ? `Posting day (${config.postsPerWeek} a week). LinkedIn is connected and the Social agent is on Automatic, so it is published right away.`
-        : state.linkedinConnected
-          ? `Posting day (${config.postsPerWeek} a week). The Social agent is on Approval, so the post waits for you.`
-          : `Posting day (${config.postsPerWeek} a week). LinkedIn is not connected, so you post it by hand.`,
-      aiCalls: 1,
-    });
+  let topic: string | null = null;
+  for (const channel of config.channels) {
+    const kind = `${channel}_post` as AutopilotTaskKind;
+    const label = CHANNEL_LABELS[channel];
+    const connected = state.connectedChannels.includes(channel);
+    const waiting = state.waitingPosts[channel] ?? 0;
+    if (config.postsPerWeek === 0) skip(kind, "Posts are set to 0 a week.");
+    else if (modes.social === "manual") skip(kind, "The Social agent is on Manual, so Autopilot writes no posts.");
+    else if (!days.includes(now.getUTCDay())) skip(kind, `Not a posting day. Next post: ${nextPostDay(now, days)}.`);
+    else if ((state.postsToday[channel] ?? 0) > 0) skip(kind, `Today's ${label} post is already done.`);
+    else if (!state.llm) skip(kind, noAi, true);
+    else if (waiting >= MAX_WAITING_POSTS) {
+      skip(kind, connected
+        ? `${waiting} earlier ${label} posts still wait for your approval. Approve or reject them, or set the Social agent to Automatic.`
+        : `${waiting} ${label} posts wait for you to post them by hand. Connect ${label} (Integrations) so Autopilot can ${channel === "tiktok" ? "send them to your TikTok inbox" : "publish them itself"}.`, true);
+    } else {
+      topic ??= pickTopic(config.topics, state.searchQueries, state.recentTopics);
+      const publish = connected && modes.social === "automatic";
+      const week = `Posting day (${config.postsPerWeek} a week).`;
+      wanted.push({
+        kind,
+        agent: "social",
+        channel,
+        topic,
+        publish,
+        reason: publish
+          ? channel === "tiktok"
+            ? `${week} TikTok is connected and the Social agent is on Automatic, so the slides and caption go to your TikTok inbox. You add a sound and tap Post in the app.`
+            : `${week} ${label} is connected and the Social agent is on Automatic, so it is published right away.`
+          : connected
+            ? `${week} The Social agent is on Approval, so the post waits for you.`
+            : `${week} ${label} is not connected, so you post it by hand.`,
+        aiCalls: 1,
+      });
+    }
   }
 
   // 3. Newsletter.

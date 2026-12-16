@@ -1,6 +1,6 @@
 # Subveris marketing platform: audit and implementation plan
 
-Status: Phases 1 to 4, Autopilot (Phase 5) and new SEO pages plus GEO built (see sections 6 to 9, 11 and 12). The `api` function deploys itself from main once `SUPABASE_ACCESS_TOKEN` is set (section 10).
+Status: Phases 1 to 4, Autopilot (Phase 5), new SEO pages plus GEO, and Facebook Page, X and TikTok posting built (see sections 6 to 9 and 11 to 13). The `api` function deploys itself from main once `SUPABASE_ACCESS_TOKEN` is set (section 10).
 Last updated: 2026-12-16.
 
 ## 1. Audit of the existing codebase
@@ -23,11 +23,11 @@ No password collection, no scraping, no fake accounts, no CAPTCHA bypass, no bul
 | Platform | Posting | Reading own stats | Finding people or sending DMs | What it takes |
 |---|---|---|---|---|
 | LinkedIn | Own profile and Company Page posts (`w_member_social`, Community Management API for pages) | Page stats with Community Management approval | Not allowed: no people search, no messaging API for normal apps | LinkedIn developer app; page posting needs product approval |
-| Facebook Page | Yes (Pages API) | Yes | Replies only to people who wrote first (24-hour window) | Meta app, business verification, app review |
+| Facebook Page | Yes (Pages API) | Yes | Replies only to people who wrote first (24-hour window) | Meta app; posting to your own Page works in Development mode for people with a role on the app. App review only to let other people connect |
 | Instagram (Business) | Yes (Content Publishing API) | Yes | No user search; DM replies only to inbound messages | Same Meta app; Instagram must be a business account linked to a Page |
-| X | Yes | Limited | DMs are possible but cold DMs break the rules | Paid API tier |
+| X | Yes | Limited | DMs are possible but cold DMs break the rules | API credits (pay per use; posts with a link cost more) |
 | Reddit | Technically yes | Yes | Automated promotion breaks subreddit rules and Reddit's terms | Commercial use needs Reddit's approval; plan: manual only |
-| TikTok | Content Posting API | Basic | No | App audit by TikTok before public posting |
+| TikTok | Content Posting API: uploads to the inbox (the owner taps Post); direct public posting needs TikTok's audit | Basic | No | Developer app with Login Kit and Content Posting API; image domain verified |
 | YouTube | Uploads and comments | Yes (YouTube Analytics) | No | Google Cloud OAuth app, verification for sensitive scopes |
 | Google Search Console | n/a | Yes (Search Analytics API) | n/a | Google OAuth, read-only scope |
 | GA4 | n/a | Yes (Data API) | n/a | Google OAuth or service account |
@@ -56,7 +56,7 @@ What this means for lead generation: no platform gives an API for finding strang
 4. Tests for the gate, scoring, modes, queue transitions, encryption and input checks.
 
 ### Phase 2: connections and analytics (built)
-OAuth connect flows for Google (Search Console, GA4, YouTube) and LinkedIn (own profile), encrypted token storage and refresh, publishing approved LinkedIn posts now or at a set time (hourly job), an Analytics tab (Search Console with SEO opportunities, GA4, Bing), and YouTube channel search for creator leads. Meta, X and TikTok wait for each platform's app review or paid tier; they stay "Needs platform approval first".
+OAuth connect flows for Google (Search Console, GA4, YouTube) and LinkedIn (own profile), encrypted token storage and refresh, publishing approved LinkedIn posts now or at a set time (hourly job), an Analytics tab (Search Console with SEO opportunities, GA4, Bing), and YouTube channel search for creator leads. Facebook Page, X and TikTok were added later (section 13); Instagram still waits for Meta's app review.
 
 ### Phase 3: agents (built)
 SEO agent (GSC queries with impressions but low CTR → page suggestions in the queue), influencer agent (YouTube Data API channel search → leads; accepted creators → affiliate program), email agent (B2B outreach one at a time and newsletter to opted-in users, with unsubscribe and suppression list).
@@ -327,3 +327,29 @@ Setup:
 2. Deploy the `api` function.
 3. The workflow uses the same GitHub secrets as the other marketing jobs (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ADMIN_API_KEY` in the production environment) and the built-in `GITHUB_TOKEN` to push.
 4. Marketing > Autopilot: turn on "Write and publish new guide pages" and "Check every week whether Google's AI cites Subveris".
+
+## 13. Facebook Page, X and TikTok
+
+Autopilot now posts on up to four channels on each posting day: LinkedIn, Facebook Page, X and TikTok (Marketing > Autopilot > "Where Autopilot posts"). One topic per day, a separate text per channel. Old settings keep LinkedIn only until you tick more.
+
+| Channel | What Subveris does | What stays with you |
+|---|---|---|
+| Facebook Page | Publishes approved (or, on Automatic, every) post to your Page through the Graph API (`POST /{page-id}/feed`, v26.0 by default). | Pick the Page under Integrations when you manage several. |
+| X | Publishes from your account (`POST /2/tweets`). Posts are written without links: X charges more for posts with a URL, and the text must fit 280 characters (links count as 23). | Each post uses your X API credits. With no credits X refuses and the item shows the reason. |
+| TikTok | Sends a photo post (4 brand slides from `subveris.com/marketing/tiktok/` plus the caption) to your TikTok inbox (`MEDIA_UPLOAD`). | TikTok leaves the last step to you: open TikTok, add a sound, tap Post. Direct public posting needs TikTok's audit and its rules want you to choose visibility each time, so Subveris does not do it. |
+
+Without a connection a channel still gets its post, to copy and post yourself (TikTok: the caption and the slide links). The Social agent's mode applies to all channels: Automatic publishes at once, Approval waits in Approvals. Each channel stops getting new posts while 3 of its earlier ones wait.
+
+Tokens are encrypted with `MARKETING_TOKEN_KEY` like the others. Facebook stores a Page token (does not expire) and the long-lived user token (to switch Pages and to remove the app on Disconnect). X and TikTok refresh their tokens themselves; X rotates its refresh token on every refresh.
+
+Setup (redirect URL for all three: `https://subveris.com/marketing/oauth/callback`):
+1. Run `supabase/marketing-migrations-all.sql` again (or only `20261219_000000_marketing_social.sql`): it lets the new platforms through the sign-in table.
+2. **Facebook**: at developers.facebook.com create an app with Facebook Login, add the redirect URL, and request `pages_show_list`, `pages_read_engagement` and `pages_manage_posts`. You need a role on the app (admin, developer or tester) and on the Page. Secrets: `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET`. Optional: `FACEBOOK_LOGIN_CONFIG_ID` (for a Business app that uses Facebook Login for Business), `FACEBOOK_PAGE_ID` (which Page to use first), `FACEBOOK_GRAPH_VERSION` (default `v26.0`). If no Page shows up, sign in again and tick the Page in Facebook's dialog.
+3. **X**: at developer.x.com create an app, turn on OAuth 2.0 with type "Web App" (confidential client), read and write, add the redirect URL, and add credits to the developer account. Secrets: `X_CLIENT_ID`, `X_CLIENT_SECRET`.
+4. **TikTok**: at developers.tiktok.com create an app with Login Kit and the Content Posting API, add the redirect URL, and verify the domain `subveris.com` (or the URL prefix `https://subveris.com/marketing/tiktok/`) for pulling images. Secrets: `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`. Until TikTok audits the app, inbox uploads work for the account owner; the audit is only needed for direct public posting.
+5. Deploy the `api` function, connect each account under Integrations, then tick the channels under Autopilot.
+
+The slides are made from real app screenshots by `node scripts/render-tiktok-slides.mjs` (English, Dutch and French; Autopilot uses the language set on the Autopilot tab). Run it again after changing the texts or screenshots.
+
+Limits: Instagram is not built. Facebook groups and personal profiles cannot be posted to through the API. Nothing reads likes or comments back yet; clicks from posts show up under Results through the campaign tags.
+

@@ -12,6 +12,12 @@ import {
   completeOAuth,
   disconnect,
   type FetchLike,
+  isOAuthProvider,
+  PROVIDER_LABELS,
+  publishToFacebook,
+  publishToX,
+  selectFacebookPage,
+  sendTikTokPhotos,
   GOOGLE_SCOPES,
   type OAuthClient,
   type OAuthProvider,
@@ -100,6 +106,7 @@ import {
   validateGuide,
   verifySources,
 } from "./marketing-seo-pages.ts";
+import { CHANNEL_GUIDES, CHANNEL_LABELS, isSocialChannel, type SocialChannel, tiktokSlides } from "./marketing-social.ts";
 
 type Json = (body: unknown, init?: ResponseInit) => Response;
 
@@ -140,6 +147,8 @@ export interface MarketingContext {
   /** MARKETING_TOKEN_KEY: 32 bytes, base64. Without it nothing can be connected. */
   tokenKey?: string | null;
   oauthClients?: Partial<Record<OAuthProvider, OAuthClient>>;
+  /** FACEBOOK_GRAPH_VERSION, FACEBOOK_LOGIN_CONFIG_ID, FACEBOOK_PAGE_ID. */
+  facebook?: { graphVersion?: string | null; configId?: string | null; pageId?: string | null };
   /** Where the admin page lives; the OAuth redirect URI is {appOrigin}/marketing/oauth/callback. */
   appOrigin?: string;
   /** True for the scheduled job request (x-api-key checked in index.ts). */
@@ -192,16 +201,23 @@ export const INTEGRATIONS: IntegrationSpec[] = [
   { provider: "youtube", label: "YouTube", canDo: "Finds channels on a topic through the Data API, to add as creator leads.", cannotDo: "No contact details from the API; no comments or messages.", needs: ["Google OAuth client", "YouTube Data API v3 enabled"], secrets: GOOGLE_SECRETS, availability: "built", connection: "google", scope: GOOGLE_SCOPES.youtube },
   { provider: "linkedin", label: "LinkedIn (your profile)", canDo: "Publishes approved posts to your own LinkedIn profile.", cannotDo: "No people search and no messaging. Company Page posts need LinkedIn's Community Management approval.", needs: ["LinkedIn developer app with 'Sign In with LinkedIn using OpenID Connect' and 'Share on LinkedIn'"], secrets: ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "linkedin", scope: "w_member_social" },
   { provider: "bing_webmaster", label: "Bing Webmaster Tools", canDo: "Reads Bing search queries and clicks.", cannotDo: "Read only.", needs: ["Bing Webmaster API key"], secrets: ["BING_WEBMASTER_API_KEY"], availability: "built" },
-  { provider: "meta", label: "Facebook Page and Instagram", canDo: "Planned: posts to your Page and Instagram business account.", cannotDo: "No user search and no cold DMs.", needs: ["Meta app", "Business verification", "App review for pages_manage_posts and instagram_content_publish"], secrets: ["META_APP_ID", "META_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "planned" },
-  { provider: "x", label: "X", canDo: "Planned: posts from your account.", cannotDo: "No cold DMs.", needs: ["Paid X API tier"], secrets: ["X_CLIENT_ID", "X_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "planned" },
-  { provider: "tiktok", label: "TikTok", canDo: "Planned: posts videos once TikTok audits the app.", cannotDo: "Unaudited apps can only post privately.", needs: ["TikTok developer app", "Content Posting API audit"], secrets: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "planned" },
+  { provider: "facebook", label: "Facebook Page", canDo: "Publishes approved posts to your Facebook Page.", cannotDo: "No user search, no messages and no posts in groups or on personal profiles.", needs: ["Meta app with Facebook Login (you need a role on the app; Development mode is enough for your own Page)", "Permissions pages_show_list, pages_read_engagement, pages_manage_posts"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "facebook", scope: "pages_manage_posts" },
+  { provider: "instagram", label: "Instagram", canDo: "Planned: posts to an Instagram business account.", cannotDo: "No user search and no cold DMs.", needs: ["Meta app review for instagram_content_publish"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "planned" },
+  { provider: "x", label: "X", canDo: "Publishes approved posts from your X account.", cannotDo: "No cold DMs, no following or liking. Each post costs X API credits.", needs: ["X developer app with OAuth 2.0 (type: Web App, confidential client)", "API credits on your X developer account"], secrets: ["X_CLIENT_ID", "X_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "x", scope: "tweet.write" },
+  { provider: "tiktok", label: "TikTok", canDo: "Sends photo posts (brand slides and a caption) to your TikTok inbox. You add a sound and tap Post in the app.", cannotDo: "TikTok leaves the final Post tap to you; no videos, no comments, no messages.", needs: ["TikTok developer app with Login Kit and the Content Posting API", "Your site's domain verified in the TikTok developer portal (for the slide images)"], secrets: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "tiktok", scope: "video.upload" },
   { provider: "reddit", label: "Reddit", canDo: "Kept manual: drafts only, you post them yourself.", cannotDo: "Automated promotion breaks subreddit rules; commercial API use needs Reddit's approval.", needs: ["Nothing: by hand only"], secrets: [], availability: "manual" },
   { provider: "resend", label: "Email (Resend)", canDo: "Sends approved one-to-one business emails and the newsletter to users who turned on product news, each with an unsubscribe link.", cannotDo: "No bulk cold email. Nobody gets the newsletter without opting in.", needs: ["RESEND_API_KEY secret (already used by reminders)", "UNSUBSCRIBE_TOKEN_SECRET (already used by reminders)", "MARKETING_SENDER_ADDRESS: the business address in every footer", "MARKETING_REPLY_TO for outreach replies"], secrets: ["RESEND_API_KEY", "UNSUBSCRIBE_TOKEN_SECRET", "MARKETING_SENDER_ADDRESS"], availability: "built" },
   { provider: "make", label: "Make", canDo: "Planned: receives approved items through a webhook.", cannotDo: "Only what your Make scenario does.", needs: ["A Make webhook URL"], secrets: ["MAKE_WEBHOOK_URL"], availability: "later" },
 ];
 
 /** Platforms the server can publish to, and the connection each needs. */
-export const PUBLISHERS: Record<string, OAuthProvider> = { linkedin: "linkedin" };
+export const PUBLISHERS: Record<string, OAuthProvider> = { linkedin: "linkedin", facebook: "facebook", x: "x", tiktok: "tiktok" };
+
+/** TikTok takes photo posts only: a video script drafted by the Content agent is posted by hand. */
+function publishable(actionType: string, platform: string | null, metadata: any): boolean {
+  if (actionType !== "post" || !platform || !PUBLISHERS[platform]) return false;
+  return platform !== "tiktok" || metadata?.tiktokPhoto === true;
+}
 /** Agents whose drafts can be published by a connected account. */
 const PUBLISHING_AGENTS: ReadonlySet<string> = new Set(["content", "social"]);
 
@@ -497,13 +513,13 @@ const PLATFORM_GUIDES: Record<string, string> = {
   newsletter: "a newsletter email to users who asked for product news: the first line is 'Subject: ' and the subject, then a blank line, then 120-180 words",
 };
 
-export function buildContentPrompt(input: { platform: string; topic: string; angle?: string | null; language?: string | null }): string {
+export function buildContentPrompt(input: { platform: string; topic: string; angle?: string | null; language?: string | null; guide?: string }): string {
   const language = input.language === "nl" ? "Dutch (Flemish, natural)" : input.language === "fr" ? "French" : "English";
   return [
     "You write marketing drafts for Subveris, a subscription tracker for individuals and families (subveris.com).",
     "Facts you may use: it tracks subscriptions without connecting a bank account; a browser extension can find subscriptions and measure how often you use them; it shows cost per use, renewal reminders and cancel guides; free plan available; made in Belgium.",
     "Do not invent numbers, reviews, customers, awards or features. Do not claim Subveris cancels subscriptions for people. No emoji walls, no hype words such as 'game-changer' or 'revolutionary'.",
-    `Write ${PLATFORM_GUIDES[input.platform] ?? PLATFORM_GUIDES.linkedin}.`,
+    `Write ${input.guide ?? PLATFORM_GUIDES[input.platform] ?? PLATFORM_GUIDES.linkedin}.`,
     `Language: ${language}.`,
     `Topic: ${input.topic}`,
     input.angle ? `Angle or extra instructions from the founder: ${input.angle}` : "",
@@ -697,7 +713,7 @@ function trackedText(ctx: MarketingContext, row: any, text: string): { text: str
 
 async function queueAction(ctx: MarketingContext, input: { agent: Agent; actionType: string; platform: string | null; title: string; body: string; leadId?: string | null; aiGenerated: boolean; metadata?: Record<string, unknown>; dedupeKey?: string }) {
   // "connected" = the server can publish this platform once its account is connected.
-  const execution = input.actionType === "post" && input.platform && PUBLISHERS[input.platform] ? "connected" : "by_hand";
+  const execution = publishable(input.actionType, input.platform, input.metadata) ? "connected" : "by_hand";
   const { data, error } = await ctx.db
     .from("marketing_actions")
     .insert({
@@ -733,6 +749,9 @@ function connectionContext(ctx: MarketingContext): ConnectionContext {
     oauthClients: ctx.oauthClients ?? {},
     appOrigin: ctx.appOrigin ?? "https://subveris.com",
     now: () => (ctx.now ? ctx.now() : new Date()),
+    facebookGraphVersion: ctx.facebook?.graphVersion ?? undefined,
+    facebookConfigId: ctx.facebook?.configId ?? null,
+    facebookPageId: ctx.facebook?.pageId ?? null,
   };
 }
 
@@ -763,7 +782,10 @@ async function publishAction(ctx: MarketingContext, row: any, trigger: "admin" |
   if (row.status !== "approved") return { ok: false, action: mapAction(row), error: "Only approved items can be published", status: 409 };
   if (await marketingHeld(ctx.db)) return { ok: false, action: mapAction(row), error: HELD_MESSAGE, status: 423 };
   const provider = row.platform ? PUBLISHERS[row.platform] : undefined;
-  if (!provider || row.action_type !== "post") return { ok: false, action: mapAction(row), error: "Subveris cannot publish to this platform. Post it by hand.", status: 409 };
+  if (!provider || !publishable(row.action_type, row.platform, row.metadata)) {
+    const error = row.platform === "tiktok" ? "This TikTok draft is a video script: film it and post it yourself." : "Subveris cannot publish to this platform. Post it by hand.";
+    return { ok: false, action: mapAction(row), error, status: 409 };
+  }
   const settings = await getSettings(ctx.db);
   const agent = (AGENTS as readonly string[]).includes(row.agent) ? (row.agent as Agent) : "content";
   const { data: todayRows, error: countError } = await ctx.db.from("marketing_actions").select("id, execution").eq("status", "executed").eq("agent", agent).gte("executed_at", startOfUtcDay(now));
@@ -777,9 +799,20 @@ async function publishAction(ctx: MarketingContext, row: any, trigger: "admin" |
   let failure: ConnectionError | null = null;
   try {
     const tracked = trackedText(ctx, row, row.body);
-    const result = await publishToLinkedIn(connectionContext(ctx), tracked.text);
+    const connection = connectionContext(ctx);
+    let extra: Record<string, unknown> = {};
+    let result: { url: string | null; id: string | null };
+    if (provider === "facebook") result = await publishToFacebook(connection, tracked.text);
+    else if (provider === "x") result = await publishToX(connection, tracked.text);
+    else if (provider === "tiktok") {
+      const images = Array.isArray(row.metadata?.images) && row.metadata.images.length
+        ? row.metadata.images.map(String)
+        : tiktokSlides(String(row.metadata?.topic ?? row.title ?? ""), String(row.metadata?.language ?? "en"), connection.appOrigin);
+      result = await sendTikTokPhotos(connection, { title: String(row.title ?? ""), description: tracked.text, imageUrls: images });
+      extra = { images, tiktokPublishId: result.id, tiktokInbox: true };
+    } else result = await publishToLinkedIn(connection, tracked.text);
     update = { status: "executed", execution: "connected", executed_at: now.toISOString(), result_url: result.url, error: null, publish_at: null, updated_at: now.toISOString() };
-    if (tracked.campaign) update.metadata = { ...(row.metadata ?? {}), campaign: tracked.campaign };
+    if (tracked.campaign || Object.keys(extra).length) update.metadata = { ...(row.metadata ?? {}), ...(tracked.campaign ? { campaign: tracked.campaign } : {}), ...extra };
   } catch (error) {
     if (!(error instanceof ConnectionError)) throw error;
     failure = error;
@@ -1395,6 +1428,15 @@ function isAutopilotItem(row: any): boolean {
   return row?.metadata?.autopilot === true;
 }
 
+function countByChannel(rows: any[]): Partial<Record<SocialChannel, number>> {
+  const counts: Partial<Record<SocialChannel, number>> = {};
+  for (const row of rows) {
+    const channel: unknown = row.platform;
+    if (isSocialChannel(channel)) counts[channel] = (counts[channel] ?? 0) + 1;
+  }
+  return counts;
+}
+
 async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): Promise<AutopilotState> {
   const { db } = ctx;
   const now = nowOf(ctx);
@@ -1466,15 +1508,15 @@ async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): P
     config,
     modes: Object.fromEntries(AGENTS.map((agent) => [agent, settings[agent].mode])),
     llm: Boolean(ctx.llm),
-    linkedinConnected: connectedPublishers(rows).includes("linkedin"),
+    connectedChannels: connectedPublishers(rows).filter(isSocialChannel),
     searchConsole: hasGoogleScope(rows, GOOGLE_SCOPES.searchConsole),
     youtube: hasGoogleScope(rows, GOOGLE_SCOPES.youtube),
     influencerQueries: readInfluencerConfig(influencerConfig).queries.length,
     newsletterSetupMissing: [...emailSetupMissing(ctx, "newsletter"), ...(ctx.getUserEmail ? [] : ["(user emails cannot be read on this server)"])],
     subscribers: (subscribers.data ?? []).length,
-    postsToday: autopilotPosts.filter((row) => row.created_at >= today).length,
+    postsToday: countByChannel(autopilotPosts.filter((row) => row.created_at >= today)),
     recentTopics,
-    waitingPosts: autopilotPosts.filter((row) => row.status === "pending" || row.status === "approved").length,
+    waitingPosts: countByChannel(autopilotPosts.filter((row) => row.status === "pending" || row.status === "approved")),
     searchQueries: Array.from(queryImpressions.entries()).sort((a, b) => b[1] - a[1]).map(([query]) => query),
     lastNewsletterSentAt: newsletterSent.data?.[0]?.created_at ?? null,
     newsletterEverSent: Boolean(newsletterSent.data?.length),
@@ -1544,21 +1586,36 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
   const { db } = ctx;
   const base = { kind: task.kind, agent: task.agent, reason: task.reason };
 
-  if (task.kind === "linkedin_post") {
+  if (task.kind === "linkedin_post" || task.kind === "facebook_post" || task.kind === "x_post" || task.kind === "tiktok_post") {
+    const channel: SocialChannel = task.channel ?? (task.kind.replace(/_post$/, "") as SocialChannel);
+    const label = CHANNEL_LABELS[channel];
     const topic = task.topic ?? "Subscriptions";
-    const draft = await generateDraft(ctx, buildContentPrompt({ platform: "linkedin", topic, language: config.language }), { purpose: "linkedin_draft", agent: "social" });
+    const prompt = buildContentPrompt({ platform: channel, topic, language: config.language, guide: CHANNEL_GUIDES[channel] });
+    const draft = await generateDraft(ctx, prompt, { purpose: `${channel}_draft`, agent: "social" });
     if (!draft.ok) return { ...base, status: "failed", note: draft.error };
-    const action = await queueAction(ctx, { agent: "social", actionType: "post", platform: "linkedin", title: topic, body: draft.text, aiGenerated: true, metadata: { autopilot: true, topic } });
+    const metadata: Record<string, unknown> = { autopilot: true, topic };
+    if (channel === "tiktok") {
+      metadata.tiktokPhoto = true;
+      metadata.language = config.language;
+      metadata.images = tiktokSlides(topic, config.language, ctx.appOrigin ?? "https://subveris.com");
+    }
+    const action = await queueAction(ctx, { agent: "social", actionType: "post", platform: channel, title: topic, body: draft.text, aiGenerated: true, metadata });
     if (!task.publish) {
-      const connected = connectedPublishers(await integrationRows(db)).includes("linkedin");
-      return { ...base, status: "waiting", note: `Post ready (topic: ${topic}). ${connected ? "It waits for your approval." : "Approve it, then copy it and post it on LinkedIn yourself."}`, actionIds: [action.id] };
+      const connected = connectedPublishers(await integrationRows(db)).includes(channel);
+      const byHand = channel === "tiktok"
+        ? "Approve it, then post the caption with the slides (listed on the item) in TikTok yourself."
+        : `Approve it, then copy it and post it on ${label} yourself.`;
+      return { ...base, status: "waiting", note: `${label} post ready (topic: ${topic}). ${connected ? "It waits for your approval." : byHand}`, actionIds: [action.id] };
     }
     const approved = await autopilotApprove(ctx, action.id);
-    if (!approved) return { ...base, status: "waiting", note: `The post (topic: ${topic}) changed before it could be published. Check Approvals.`, actionIds: [action.id] };
+    if (!approved) return { ...base, status: "waiting", note: `The ${label} post (topic: ${topic}) changed before it could be published. Check Approvals.`, actionIds: [action.id] };
     const published = await publishAction(ctx, approved, "automatic");
-    if (published.ok) return { ...base, status: "done", note: `Published a post on LinkedIn (topic: ${topic}).`, actionIds: [action.id], url: published.action?.resultUrl ?? null };
-    if (published.status === 429 || published.status === 423) return { ...base, status: "waiting", note: `The post (topic: ${topic}) is approved but not published: ${published.error}`, actionIds: [action.id] };
-    return { ...base, status: "failed", note: `Publishing the post (topic: ${topic}) failed: ${published.error}`, actionIds: [action.id] };
+    if (published.ok && channel === "tiktok") {
+      return { ...base, status: "waiting", note: `Sent to your TikTok inbox (topic: ${topic}). Open TikTok, add a sound and tap Post.`, actionIds: [action.id] };
+    }
+    if (published.ok) return { ...base, status: "done", note: `Published a post on ${label} (topic: ${topic}).`, actionIds: [action.id], url: published.action?.resultUrl ?? null };
+    if (published.status === 429 || published.status === 423) return { ...base, status: "waiting", note: `The ${label} post (topic: ${topic}) is approved but not published: ${published.error}`, actionIds: [action.id] };
+    return { ...base, status: "failed", note: `Publishing the ${label} post (topic: ${topic}) failed: ${published.error}`, actionIds: [action.id] };
   }
 
   if (task.kind === "newsletter") {
@@ -1930,7 +1987,8 @@ async function autopilotPayload(ctx: MarketingContext) {
     needs,
     runs: (runs.data ?? []).map(mapAutopilotRun),
     socialMode: settings.social.mode,
-    linkedinConnected: state.linkedinConnected,
+    linkedinConnected: state.connectedChannels.includes("linkedin"),
+    connectedChannels: state.connectedChannels,
     newsletterEverSent: state.newsletterEverSent,
     subscribers: state.subscribers,
     emailReady: Boolean(ctx.email?.apiKey),
@@ -2364,7 +2422,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       await audit(ctx, "ai.draft", "content", null, { platform, agent });
       if (settings[agent].mode === "manual") return json({ draft: draft.text, queued: false });
       const action = await queueAction(ctx, { agent, actionType: "post", platform, title: topic, body: draft.text, aiGenerated: true });
-      if (settings[agent].mode === "automatic" && PUBLISHERS[platform]) {
+      if (settings[agent].mode === "automatic" && publishable("post", platform, null)) {
         const rows = await integrationRows(db);
         if (connectedPublishers(rows).includes(platform)) {
           const { data: approved, error: approveError } = await db.from("marketing_actions")
@@ -2385,7 +2443,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
     if (pathname === "/marketing/oauth/start" && method === "POST") {
       const body = await readBody(req);
       const provider = body?.provider;
-      if (provider !== "google" && provider !== "linkedin") return json({ error: "Unknown platform" }, { status: 400 });
+      if (!isOAuthProvider(provider)) return json({ error: "Unknown platform" }, { status: 400 });
       const authorizeUrl = await startOAuth(connectionContext(ctx), provider);
       await audit(ctx, "connection.started", "integration", provider, {});
       return json({ url: authorizeUrl, redirectUri: oauthRedirectUri(ctx.appOrigin ?? "https://subveris.com") });
@@ -2407,14 +2465,23 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
     if (pathname === "/marketing/integrations/disconnect" && method === "POST") {
       const body = await readBody(req);
       const provider = body?.provider;
-      if (provider !== "google" && provider !== "linkedin") return json({ error: "Unknown platform" }, { status: 400 });
+      if (!isOAuthProvider(provider)) return json({ error: "Unknown platform" }, { status: 400 });
       const result = await disconnect(connectionContext(ctx), provider);
-      // Automatic mode depends on a connected publisher; fall back to approval.
-      if (provider === "linkedin") {
+      // Automatic mode depends on a connected publisher; fall back to approval when none is left.
+      if (provider !== "google" && connectedPublishers(await integrationRows(db)).length === 0) {
         await db.from("marketing_settings").update({ mode: "approval", updated_by: ctx.userId, updated_at: now.toISOString() }).eq("mode", "automatic");
       }
       await audit(ctx, "connection.disconnected", "integration", provider, { revokedAtPlatform: result.revoked });
       return json({ disconnected: true, revoked: result.revoked });
+    }
+
+    if (pathname === "/marketing/integrations/facebook/page" && method === "POST") {
+      const body = await readBody(req);
+      const pageId = typeof body?.pageId === "string" && /^\d{1,30}$/.test(body.pageId) ? body.pageId : null;
+      if (!pageId) return json({ error: "Choose a Page" }, { status: 400 });
+      const result = await selectFacebookPage(connectionContext(ctx), pageId);
+      await audit(ctx, "connection.page_selected", "integration", "facebook", { pageId: result.pageId, page: result.pageName });
+      return json({ selected: true, ...result });
     }
 
     if (pathname === "/marketing/analytics/search-console" && method === "GET") {
@@ -2672,7 +2739,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
         if (body.publishAt === null || body.publishAt === "") update.publish_at = null;
         else {
           if (targetStatus !== "approved") return json({ error: "Only approved items can get a publish time" }, { status: 409 });
-          if (!current.platform || !PUBLISHERS[current.platform]) return json({ error: "Subveris cannot publish to this platform; post it by hand." }, { status: 409 });
+          if (!publishable(current.action_type, current.platform, current.metadata)) return json({ error: "Subveris cannot publish to this platform; post it by hand." }, { status: 409 });
           const when = new Date(String(body.publishAt));
           if (Number.isNaN(when.getTime())) return json({ error: "Invalid publish time" }, { status: 400 });
           if (when.getTime() > now.getTime() + 90 * 86_400_000) return json({ error: "Schedule at most 90 days ahead" }, { status: 400 });
@@ -2697,8 +2764,16 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       return json({
         integrations: integrationList(ctx, rows),
         connections: {
-          google: { setupMissing: missingSetup(ctx, "google"), account: rows.get("google")?.account_label ?? null, status: rows.get("google")?.status ?? "not_connected" },
-          linkedin: { setupMissing: missingSetup(ctx, "linkedin"), account: rows.get("linkedin")?.account_label ?? null, status: rows.get("linkedin")?.status ?? "not_connected" },
+          ...Object.fromEntries((["google", "linkedin", "facebook", "x", "tiktok"] as const).map((provider) => [provider, {
+            setupMissing: missingSetup(ctx, provider),
+            account: rows.get(provider)?.account_label ?? null,
+            status: rows.get(provider)?.status ?? "not_connected",
+            lastError: rows.get(provider)?.last_error ?? null,
+          }])),
+        },
+        facebookPages: {
+          selected: rows.get("facebook")?.metadata?.pageId ?? null,
+          pages: (Array.isArray(rows.get("facebook")?.metadata?.pages) ? rows.get("facebook").metadata.pages : []).map((page: any) => ({ id: String(page?.id ?? ""), name: String(page?.name ?? "") })).filter((page: any) => page.id),
         },
         redirectUri: oauthRedirectUri(ctx.appOrigin ?? "https://subveris.com"),
       });

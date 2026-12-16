@@ -233,7 +233,7 @@ function Overview({ data, loading }: { data: any; loading: boolean }) {
           <p>
             Publishing: {data.publishers?.length
               ? `approved ${data.publishers.map((item: string) => PLATFORM_LABELS[item] ?? item).join(", ")} posts can be published from Approvals, now or at a set time (checked every hour). Other platforms you post by hand.`
-              : "no publishing account is connected, so approved posts are copied and posted by you, then marked done here. Connect LinkedIn under Integrations to publish from here."}
+              : "no publishing account is connected, so approved posts are copied and posted by you, then marked done here. Connect LinkedIn, Facebook, X or TikTok under Integrations to publish from here."}
           </p>
         </CardContent>
       </Card>
@@ -630,6 +630,20 @@ function Approvals({ userId, say, refreshAll, publishers }: { userId: string; sa
                   Links to Subveris get the campaign tag <code>{action.campaign}</code> when published, sent or copied, so visits and sign-ups show up under Results.
                 </p>
               )}
+              {action.platform === "tiktok" && Array.isArray(action.metadata?.images) && action.metadata.images.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs text-muted-foreground">
+                    {action.metadata.tiktokInbox ? "Sent to your TikTok inbox with these slides. Open TikTok, add a sound and tap Post." : "Slides for this TikTok photo post (open one to save it):"}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {action.metadata.images.map((src: string, index: number) => (
+                      <a key={src} href={src} target="_blank" rel="noreferrer noopener" className="block overflow-hidden rounded-md border">
+                        <img src={src} alt={`Slide ${index + 1}`} width={54} height={96} loading="lazy" className="h-24 w-[54px] object-cover" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
               {action.error && <p className="text-sm text-red-700">{action.error}</p>}
               {action.resultUrl && <a className="inline-flex items-center gap-1 text-sm underline" href={action.resultUrl} target="_blank" rel="noreferrer noopener">View the post<ExternalLink className="h-3 w-3" /></a>}
               <div className="flex flex-wrap gap-2">
@@ -777,13 +791,18 @@ function ContentWriter({ say, refreshAll, aiAvailable, settings }: { say: (text:
   );
 }
 
-const CONNECTIONS: { provider: "google" | "linkedin"; label: string; covers: string }[] = [
+const CONNECTIONS: { provider: "google" | "linkedin" | "facebook" | "x" | "tiktok"; label: string; covers: string }[] = [
   { provider: "google", label: "Google", covers: "Search Console, Google Analytics 4 and YouTube search (read only)" },
   { provider: "linkedin", label: "LinkedIn", covers: "Publishing approved posts to your own profile" },
+  { provider: "facebook", label: "Facebook", covers: "Publishing approved posts to your Facebook Page" },
+  { provider: "x", label: "X", covers: "Publishing approved posts from your X account (uses your X API credits)" },
+  { provider: "tiktok", label: "TikTok", covers: "Sending photo posts to your TikTok inbox; you add a sound and tap Post in the app" },
 ];
 
+const PROVIDER_NAMES: Record<string, string> = { google: "Google", linkedin: "LinkedIn", facebook: "Facebook", x: "X", tiktok: "TikTok" };
+
 function Integrations({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
-  const integrations = useQuery<{ integrations: any[]; connections: Record<string, { setupMissing: string | null; account: string | null; status: string }>; redirectUri: string }>({
+  const integrations = useQuery<{ integrations: any[]; connections: Record<string, { setupMissing: string | null; account: string | null; status: string; lastError?: string | null }>; facebookPages?: { selected: string | null; pages: { id: string; name: string }[] }; redirectUri: string }>({
     queryKey: ["/api/marketing/integrations", userId],
     queryFn: async () => (await apiRequest("GET", "/api/marketing/integrations")).json(),
   });
@@ -797,6 +816,11 @@ function Integrations({ userId, say, refreshAll }: { userId: string; say: (text:
     onSuccess: (result) => { say(result.revoked ? "Disconnected and access revoked." : "Disconnected. Also remove Subveris from the account's connected apps to be sure."); refreshAll(); },
     onError: (error) => say(errorMessage(error, "Could not disconnect."), "error"),
   });
+  const pickPage = useMutation({
+    mutationFn: async (pageId: string) => (await apiRequest("POST", "/api/marketing/integrations/facebook/page", { pageId })).json(),
+    onSuccess: (result) => { say(`Posts now go to the Facebook Page ${result.pageName ?? result.pageId}.`); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not switch the Page."), "error"),
+  });
   if (integrations.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (integrations.isError) return <p className="text-sm text-red-700">{errorMessage(integrations.error, "Integrations could not load.")}</p>;
   const data = integrations.data!;
@@ -805,7 +829,7 @@ function Integrations({ userId, say, refreshAll }: { userId: string; say: (text:
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Connected accounts</CardTitle>
-          <CardDescription>You sign in on Google's or LinkedIn's own page. Subveris never sees your password; it stores an encrypted access token you can revoke at any time.</CardDescription>
+          <CardDescription>You sign in on the platform's own page (Google, LinkedIn, Facebook, X or TikTok). Subveris never sees your password; it stores an encrypted access token you can revoke at any time.</CardDescription>
         </CardHeader>
         <CardContent className="divide-y">
           {CONNECTIONS.map((item) => {
@@ -818,7 +842,16 @@ function Integrations({ userId, say, refreshAll }: { userId: string; say: (text:
                   <p className="font-medium">{item.label}{connection?.account ? <span className="font-normal text-muted-foreground"> · {connection.account}</span> : null}</p>
                   <p className="text-sm text-muted-foreground">{item.covers}</p>
                   {connection?.setupMissing && <p className="text-xs text-amber-700">{connection.setupMissing}</p>}
-                  {problem && <p className="text-xs text-red-700">The connection {connection.status === "expired" ? "expired" : "has an error"}. Connect again.</p>}
+                  {problem && <p className="text-xs text-red-700">The connection {connection.status === "expired" ? "expired" : "has an error"}{connection.lastError ? `: ${connection.lastError}` : ""}. Connect again.</p>}
+                  {item.provider === "facebook" && connected && (data.facebookPages?.pages.length ?? 0) > 1 && (
+                    <label className="mt-2 flex items-center gap-2 text-sm">
+                      <span className="text-muted-foreground">Post to</span>
+                      <select className="h-9 rounded-md border bg-background px-2 text-sm" value={data.facebookPages?.selected ?? ""} disabled={pickPage.isPending}
+                        onChange={(event) => pickPage.mutate(event.target.value)} aria-label="Facebook Page to post to">
+                        {data.facebookPages!.pages.map((page) => <option key={page.id} value={page.id}>{page.name}</option>)}
+                      </select>
+                    </label>
+                  )}
                 </div>
                 <div className="flex gap-2">
                   <Button size="sm" variant={connected ? "outline" : "default"} disabled={Boolean(connection?.setupMissing) || connect.isPending} onClick={() => connect.mutate(item.provider)}>
@@ -831,7 +864,7 @@ function Integrations({ userId, say, refreshAll }: { userId: string; say: (text:
               </div>
             );
           })}
-          <p className="pt-3 text-xs text-muted-foreground">Redirect URL to register in the Google and LinkedIn developer consoles: <code className="rounded bg-muted px-1">{data.redirectUri}</code></p>
+          <p className="pt-3 text-xs text-muted-foreground">Redirect URL to register in each developer console (Google, LinkedIn, Meta, X and TikTok): <code className="rounded bg-muted px-1">{data.redirectUri}</code></p>
         </CardContent>
       </Card>
       <div className="grid gap-3 md:grid-cols-2">
@@ -1437,6 +1470,9 @@ function Results({ userId, say, refreshAll }: { userId: string; say: (text: stri
 const TASK_LABELS: Record<string, string> = {
   newsletter_continue: "Finish sending the newsletter",
   linkedin_post: "LinkedIn post",
+  facebook_post: "Facebook post",
+  x_post: "X post",
+  tiktok_post: "TikTok post",
   newsletter: "Newsletter",
   follow_ups: "Follow-ups to leads",
   first_messages: "First messages to new leads",
@@ -1460,9 +1496,16 @@ const TASK_STATUS: Record<string, { label: string; tone: string }> = {
   running: { label: "Running", tone: "bg-sky-100 text-sky-800 border-sky-200" },
 };
 
+const SOCIAL_CHANNELS = [
+  { id: "linkedin", label: "LinkedIn", connected: "Connected: published on your profile." },
+  { id: "facebook", label: "Facebook Page", connected: "Connected: published on your Page." },
+  { id: "x", label: "X", connected: "Connected: published from your account. Each post uses X API credits; posts carry no links (cheaper)." },
+  { id: "tiktok", label: "TikTok", connected: "Connected: slides and caption go to your TikTok inbox. You add a sound and tap Post." },
+] as const;
+
 type AutopilotConfigView = {
   enabled: boolean; hold: boolean; autoNewsletter: boolean; autoLimits: boolean; digest: boolean;
-  postsPerWeek: number; newsletterEveryDays: number; aiCallsPerRun: number; language: string; topics: string[];
+  postsPerWeek: number; newsletterEveryDays: number; aiCallsPerRun: number; language: string; topics: string[]; channels: string[];
   seoPages: boolean; seoPagesPerWeek: number; pageTopics: string[]; aiVisibility: boolean; visibilityQuestions: string[];
 };
 type AutopilotForm = { postsPerWeek: string; newsletterEveryDays: string; aiCallsPerRun: string; language: string; topics: string; seoPagesPerWeek: string; pageTopics: string; visibilityQuestions: string };
@@ -1483,6 +1526,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
   });
   const [form, setForm] = useState<AutopilotForm | null>(null);
   const [choice, setChoice] = useState<Partial<Record<"enabled" | "autoNewsletter" | "autoLimits" | "digest" | "linkedin" | "seoPages" | "aiVisibility", boolean>>>({});
+  const [channelChoice, setChannelChoice] = useState<string[] | null>(null);
   const config: AutopilotConfigView | undefined = page.data?.config;
 
   useEffect(() => {
@@ -1497,13 +1541,14 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
       if ("enabled" in input) say(input.enabled ? "Autopilot is on. It runs every day by itself." : "Autopilot is off. Nothing runs by itself any more.");
       else say("Autopilot settings saved.");
       setChoice({});
+      setChannelChoice(null);
       refreshAll();
     },
-    onError: (error) => { setChoice({}); say(errorMessage(error, "Could not save the Autopilot settings."), "error"); refreshAll(); },
+    onError: (error) => { setChoice({}); setChannelChoice(null); say(errorMessage(error, "Could not save the Autopilot settings."), "error"); refreshAll(); },
   });
   const linkedin = useMutation({
     mutationFn: async (automatic: boolean) => (await apiRequest("POST", "/api/marketing/settings", { agent: "social", mode: automatic ? "automatic" : "approval" })).json(),
-    onSuccess: (_data, automatic) => { setChoice({}); say(automatic ? "LinkedIn posts from Autopilot now go out without asking you." : "LinkedIn posts from Autopilot now wait for your approval."); refreshAll(); },
+    onSuccess: (_data, automatic) => { setChoice({}); say(automatic ? "Posts from Autopilot now go out without asking you on the connected accounts." : "Posts from Autopilot now wait for your approval."); refreshAll(); },
     onError: (error) => { setChoice({}); say(errorMessage(error, "Could not change the Social agent."), "error"); refreshAll(); },
   });
   const hold = useMutation({
@@ -1547,6 +1592,14 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
   const notToday = (data.preview?.skipped ?? []).filter((item: any) => !item.blocker);
   const formChanged = JSON.stringify(form) !== JSON.stringify(autopilotForm(config));
   const linkedinAutomatic = choice.linkedin ?? data.socialMode === "automatic";
+
+  const connectedChannels: string[] = data.connectedChannels ?? [];
+  const channels: string[] = channelChoice ?? config.channels ?? ["linkedin"];
+  const toggleChannel = (channel: string, on: boolean) => {
+    const next = SOCIAL_CHANNELS.map((item) => item.id).filter((id) => (id === channel ? on : channels.includes(id)));
+    setChannelChoice(next);
+    saveConfig.mutate({ channels: next });
+  };
 
   const toggle = (key: "autoNewsletter" | "autoLimits" | "digest" | "seoPages" | "aiVisibility", value: boolean) => {
     setChoice({ ...choice, [key]: value });
@@ -1641,12 +1694,30 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
           <CardDescription>Every agent keeps its daily limit. Stop everything pauses all of it at once.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 text-sm">
+          <fieldset className="space-y-2">
+            <legend className="font-medium">Where Autopilot posts</legend>
+            <p className="text-muted-foreground">One post per channel on each posting day, all on the same topic, each written for that channel.</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {SOCIAL_CHANNELS.map((item) => (
+                <label key={item.id} className="flex items-start gap-3 rounded-md border p-3">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4" checked={channels.includes(item.id)} disabled={saveConfig.isPending}
+                    onChange={(event) => toggleChannel(item.id, event.target.checked)} />
+                  <span>
+                    <span className="font-medium">{item.label}</span>
+                    <span className="block text-muted-foreground">
+                      {connectedChannels.includes(item.id) ? item.connected : `Not connected: ${item.id === "tiktok" ? "you get the caption and slides to post yourself" : "you get each post to copy and post yourself"}. Connect it under Integrations.`}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <label className="flex items-start gap-3">
-            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={linkedinAutomatic} disabled={!data.linkedinConnected || linkedin.isPending}
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={linkedinAutomatic} disabled={!connectedChannels.length || linkedin.isPending}
               onChange={(event) => { setChoice({ ...choice, linkedin: event.target.checked }); linkedin.mutate(event.target.checked); }} />
             <span>
-              <span className="font-medium">Publish LinkedIn posts without asking me</span>
-              <span className="block text-muted-foreground">{data.linkedinConnected ? "Sets the Social agent to Automatic. Off: posts wait in Approvals." : "Connect LinkedIn under Integrations first. Until then you get each post to copy and post yourself."}</span>
+              <span className="font-medium">Publish posts without asking me</span>
+              <span className="block text-muted-foreground">{connectedChannels.length ? "Sets the Social agent to Automatic, for the connected accounts. Off: posts wait in Approvals. TikTok posts always end in your TikTok inbox." : "Connect an account under Integrations first. Until then you get each post to copy and post yourself."}</span>
             </span>
           </label>
           <label className="flex items-start gap-3">
@@ -1696,7 +1767,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
             });
           }}>
             <div className="space-y-1">
-              <Label htmlFor="ap-posts">LinkedIn posts a week</Label>
+              <Label htmlFor="ap-posts">Posting days a week</Label>
               <Input id="ap-posts" type="number" min={0} max={7} value={form.postsPerWeek} onChange={(event) => setForm({ ...form, postsPerWeek: event.target.value })} />
             </div>
             <div className="space-y-1">
@@ -1931,7 +2002,7 @@ function AuditLog({ userId }: { userId: string }) {
   );
 }
 
-/** Google and LinkedIn send the admin back here with ?code&state. The code goes to the API in a POST, never in a logged URL. */
+/** The platforms send the admin back here with ?code&state. The code goes to the API in a POST, never in a logged URL. */
 export function MarketingOAuthCallbackPage() {
   usePageMeta({ title: "Connecting… | Subveris admin", description: "Restricted.", canonical: "https://subveris.com/marketing" });
   const { user } = useAuth();
@@ -1952,7 +2023,7 @@ export function MarketingOAuthCallbackPage() {
     sent.current = true;
     apiRequest("POST", "/api/marketing/oauth/complete", { state: params.get("state"), code: params.get("code"), error: params.get("error") })
       .then((response) => response.json())
-      .then((data) => setResult({ ok: true, text: `${data.provider === "google" ? "Google" : "LinkedIn"} is connected${data.accountLabel ? ` as ${data.accountLabel}` : ""}.` }))
+      .then((data) => setResult({ ok: true, text: `${PROVIDER_NAMES[data.provider] ?? "The account"} is connected${data.accountLabel ? ` as ${data.accountLabel}` : ""}.` }))
       .catch((error) => setResult({ ok: false, text: errorMessage(error, "The connection failed.") }));
   }, [user, params]);
 

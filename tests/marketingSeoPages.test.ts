@@ -180,7 +180,7 @@ describe("AI visibility (pure)", () => {
   it("is planned weekly, only when turned on and AI with search is there", () => {
     const base: AutopilotState = {
       now: NOW, config: readAutopilotConfig({ enabled: true, aiVisibility: true, postsPerWeek: 0 }), modes: { content: "approval", social: "manual", seo: "approval", leads: "approval", influencer: "manual", email: "manual" },
-      llm: true, linkedinConnected: false, searchConsole: false, youtube: false, influencerQueries: 0, newsletterSetupMissing: [], subscribers: 0, postsToday: 0, recentTopics: [], waitingPosts: 0,
+      llm: true, connectedChannels: [], searchConsole: false, youtube: false, influencerQueries: 0, newsletterSetupMissing: [], subscribers: 0, postsToday: {}, recentTopics: [], waitingPosts: {},
       searchQueries: [], lastNewsletterSentAt: null, newsletterEverSent: false, openNewsletter: null, lastSeoRunAt: null, lastInfluencerRunAt: null, followUps: [], newLeads: [], pendingSeoTasks: 0, advice: [],
       research: true, lastVisibilityAt: null,
     };

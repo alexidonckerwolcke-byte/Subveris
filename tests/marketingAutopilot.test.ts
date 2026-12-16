@@ -34,15 +34,15 @@ function state(overrides: Partial<AutopilotState> = {}): AutopilotState {
     config: readAutopilotConfig({ enabled: true }),
     modes: { content: "approval", social: "automatic", seo: "approval", leads: "approval", influencer: "approval", email: "approval" },
     llm: true,
-    linkedinConnected: true,
+    connectedChannels: ["linkedin"],
     searchConsole: true,
     youtube: true,
     influencerQueries: 2,
     newsletterSetupMissing: [],
     subscribers: 40,
-    postsToday: 0,
+    postsToday: {},
     recentTopics: [],
-    waitingPosts: 0,
+    waitingPosts: {},
     searchQueries: [],
     lastNewsletterSentAt: new Date(WEDNESDAY.getTime() - 40 * DAY).toISOString(),
     newsletterEverSent: true,
@@ -66,7 +66,7 @@ describe("Autopilot settings", () => {
   it("starts off, with safe defaults", () => {
     expect(readAutopilotConfig(undefined)).toEqual({
       enabled: false, hold: false, autoNewsletter: true, autoLimits: true, digest: true,
-      postsPerWeek: 3, newsletterEveryDays: 28, aiCallsPerRun: 8, language: "en", topics: [],
+      postsPerWeek: 3, newsletterEveryDays: 28, aiCallsPerRun: 8, language: "en", topics: [], channels: ["linkedin"],
       seoPages: false, seoPagesPerWeek: 2, pageTopics: [], aiVisibility: false, visibilityQuestions: [],
     });
     // Out-of-range stored values fall back to the defaults.
@@ -107,7 +107,7 @@ describe("Autopilot plan", () => {
     const approval = planAutopilot(state({ modes: { ...state().modes, social: "approval" } }));
     expect(approval.tasks.find((task) => task.kind === "linkedin_post")).toMatchObject({ publish: false });
 
-    const notConnected = planAutopilot(state({ linkedinConnected: false }));
+    const notConnected = planAutopilot(state({ connectedChannels: [] }));
     expect(notConnected.tasks.find((task) => task.kind === "linkedin_post")).toMatchObject({ publish: false });
     expect(notConnected.tasks.find((task) => task.kind === "linkedin_post")!.reason).toContain("post it by hand");
   });
@@ -117,9 +117,9 @@ describe("Autopilot plan", () => {
     expect(kinds(thursday)).not.toContain("linkedin_post");
     expect(skippedReason(thursday, "linkedin_post")!.reason).toBe("Not a posting day. Next post: Friday.");
 
-    expect(skippedReason(planAutopilot(state({ postsToday: 1 })), "linkedin_post")!.reason).toContain("already done");
+    expect(skippedReason(planAutopilot(state({ postsToday: { linkedin: 1 } })), "linkedin_post")!.reason).toContain("already done");
 
-    const piled = planAutopilot(state({ linkedinConnected: false, waitingPosts: 3 }));
+    const piled = planAutopilot(state({ connectedChannels: [], waitingPosts: { linkedin: 3 } }));
     expect(kinds(piled)).not.toContain("linkedin_post");
     expect(skippedReason(piled, "linkedin_post")).toMatchObject({ blocker: true });
 
