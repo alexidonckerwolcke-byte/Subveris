@@ -2185,13 +2185,14 @@ runtimeDeno?.serve?.(async (req: Request) => {
       ),
       json: (body, init) => sendJson(body, init),
       configuredSecrets: Array.from(new Set(MARKETING_INTEGRATIONS.flatMap((spec) => spec.secrets)))
-        .filter((name) => Boolean(runtimeDeno?.env?.get(name)?.trim())),
+        .filter((name) => Boolean(runtimeDeno?.env?.get(name)?.trim())
+          || (name === "GOOGLE_OAUTH_CLIENT_ID" && Boolean(GOOGLE_CLIENT_ID))
+          || (name === "GOOGLE_OAUTH_CLIENT_SECRET" && Boolean(GOOGLE_CLIENT_SECRET))),
       fetch: (input: string, init?: RequestInit) => fetch(input, init),
       tokenKey: runtimeDeno?.env?.get("MARKETING_TOKEN_KEY")?.trim() || null,
       oauthClients: {
-        google: runtimeDeno?.env?.get("GOOGLE_OAUTH_CLIENT_ID")?.trim() && runtimeDeno?.env?.get("GOOGLE_OAUTH_CLIENT_SECRET")?.trim()
-          ? { clientId: runtimeDeno.env.get("GOOGLE_OAUTH_CLIENT_ID").trim(), clientSecret: runtimeDeno.env.get("GOOGLE_OAUTH_CLIENT_SECRET").trim() }
-          : undefined,
+        // The same Google OAuth client as the Gmail import: either secret name works.
+        google: GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET ? { clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET } : undefined,
         linkedin: runtimeDeno?.env?.get("LINKEDIN_CLIENT_ID")?.trim() && runtimeDeno?.env?.get("LINKEDIN_CLIENT_SECRET")?.trim()
           ? { clientId: runtimeDeno.env.get("LINKEDIN_CLIENT_ID").trim(), clientSecret: runtimeDeno.env.get("LINKEDIN_CLIENT_SECRET").trim() }
           : undefined,

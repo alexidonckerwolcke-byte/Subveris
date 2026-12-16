@@ -126,7 +126,7 @@ export const OAUTH_PROVIDERS: Record<OAuthProvider, {
 };
 
 const SETUP_SECRETS: Record<OAuthProvider, string> = {
-  google: "GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET",
+  google: "GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET (or GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, as for the Gmail import)",
   linkedin: "LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET",
   facebook: "FACEBOOK_APP_ID and FACEBOOK_APP_SECRET",
   x: "X_CLIENT_ID and X_CLIENT_SECRET",
