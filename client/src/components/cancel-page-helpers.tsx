@@ -75,6 +75,9 @@ export function CancelRelatedGuides({ current }: { current: string }) {
           <Link href="/cancel-google-play-subscription" className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800 dark:text-emerald-300">
             Cancel subscriptions on Google Play
           </Link>
+          <Link href="/charged-after-cancelling-subscription" className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800 dark:text-emerald-300">
+            Charged after cancelling? What to do
+          </Link>
           <Link href="/best-subscription-trackers" className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800 dark:text-emerald-300">
             Compare subscription trackers and optimizers
           </Link>

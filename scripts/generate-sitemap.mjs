@@ -22,6 +22,11 @@ const commonUrls = [
   "/cancel-paypal-automatic-payment",
   "/find-all-my-subscriptions",
   "/cancel-chatgpt-plus",
+  "/charged-after-cancelling-subscription",
+  "/apple-com-bill-charge",
+  "/free-trial-charged-refund",
+  "/unknown-subscription-charge",
+  "/sepa-direct-debit-refund",
   "/why-subveris",
 ];
 

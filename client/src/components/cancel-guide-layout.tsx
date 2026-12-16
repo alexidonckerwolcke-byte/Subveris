@@ -52,6 +52,8 @@ export interface CancelGuide {
   extraSections?: CancelGuideSection[];
   faqs: CancelGuideFaq[];
   sources: CancelGuideSource[];
+  /** Replaces the default "not affiliated" note above the source links. */
+  sourcesNote?: string;
   cta: string;
   /** Show the related-guides block (off for the billing-provider guides that link elsewhere). */
   showRelated?: boolean;
@@ -265,7 +267,7 @@ export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
         <section className={card}>
           <h2 className="text-2xl font-semibold tracking-tight">Sources</h2>
           <p className="mt-3 text-sm leading-7 text-slate-600">
-            These steps were checked on <time dateTime={guide.lastChecked}>{formatGuideDate(guide.lastChecked)}</time> against the service's own help pages. Subveris is not affiliated with {guide.productName}. If a step no longer matches what you see, the official page below is the final word.
+            {guide.sourcesNote ?? <>These steps were checked on <time dateTime={guide.lastChecked}>{formatGuideDate(guide.lastChecked)}</time> against the service's own help pages. Subveris is not affiliated with {guide.productName}. If a step no longer matches what you see, the official page below is the final word.</>}
           </p>
           <ul className="mt-4 space-y-2 text-sm">
             {guide.sources.map((source) => (

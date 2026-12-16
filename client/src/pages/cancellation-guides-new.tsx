@@ -68,6 +68,14 @@ const billerGuides: Array<[string, string, string]> = [
   ["Find all my subscriptions", "/find-all-my-subscriptions", "Six places to check for charges you forgot about."],
 ];
 
+const problemGuides: Array<[string, string, string]> = [
+  ["Charged after cancelling?", "/charged-after-cancelling-subscription", "Why it happens and how to get the money back."],
+  ["Unknown subscription charge", "/unknown-subscription-charge", "Find out which company is charging you, and stop it."],
+  ["What is apple.com/bill?", "/apple-com-bill-charge", "Trace an Apple charge to the app or subscription behind it."],
+  ["Forgot to cancel a free trial", "/free-trial-charged-refund", "How to ask Apple, Google Play or the company for a refund."],
+  ["SEPA direct debit refund", "/sepa-direct-debit-refund", "In Europe, get a direct debit back within 8 weeks."],
+];
+
 const hubFaqs = [
   {
     question: "Does deleting an app cancel the subscription?",
@@ -137,6 +145,18 @@ export function CancelSubscriptionsHubPage() {
           <h2 className="text-2xl font-semibold tracking-tight">Cancel by app store or payment method</h2>
           <ul className="mt-5 grid gap-4 sm:grid-cols-2">
             {billerGuides.map(([label, href, text]) => (
+              <li key={href} className="rounded-2xl border border-slate-200/80 bg-slate-50 p-4">
+                <Link href={href} className={linkClass}>{label}</Link>
+                <p className="mt-1 text-sm leading-6 text-slate-600">{text}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className={card}>
+          <h2 className="text-2xl font-semibold tracking-tight">Fix a subscription problem</h2>
+          <ul className="mt-5 grid gap-4 sm:grid-cols-2">
+            {problemGuides.map(([label, href, text]) => (
               <li key={href} className="rounded-2xl border border-slate-200/80 bg-slate-50 p-4">
                 <Link href={href} className={linkClass}>{label}</Link>
                 <p className="mt-1 text-sm leading-6 text-slate-600">{text}</p>

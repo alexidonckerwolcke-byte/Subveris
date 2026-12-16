@@ -89,6 +89,11 @@ const CancelGooglePlaySubscriptionPage = lazy(() => import("./pages/cancellation
 const CancelPayPalAutomaticPaymentPage = lazy(() => import("./pages/cancellation-guides-new.js").then(m => ({ default: m.CancelPayPalAutomaticPaymentPage })));
 const FindAllSubscriptionsPage = lazy(() => import("./pages/cancellation-guides-new.js").then(m => ({ default: m.FindAllSubscriptionsPage })));
 const CancelChatGPTPlusPage = lazy(() => import("./pages/cancellation-guides-new.js").then(m => ({ default: m.CancelChatGPTPlusPage })));
+const ChargedAfterCancellingPage = lazy(() => import("./pages/subscription-problem-guides.js").then(m => ({ default: m.ChargedAfterCancellingPage })));
+const AppleBillChargePage = lazy(() => import("./pages/subscription-problem-guides.js").then(m => ({ default: m.AppleBillChargePage })));
+const FreeTrialChargedPage = lazy(() => import("./pages/subscription-problem-guides.js").then(m => ({ default: m.FreeTrialChargedPage })));
+const UnknownSubscriptionChargePage = lazy(() => import("./pages/subscription-problem-guides.js").then(m => ({ default: m.UnknownSubscriptionChargePage })));
+const SepaDirectDebitRefundPage = lazy(() => import("./pages/subscription-problem-guides.js").then(m => ({ default: m.SepaDirectDebitRefundPage })));
 const ContactPage = lazy(async () => {
   const mod = await import("./pages/contact.js");
   return { default: mod.ContactPage };
@@ -142,6 +147,11 @@ function Router({ user }: { user: any }) {
     <Route key="cancel-paypal" path="/cancel-paypal-automatic-payment" component={CancelPayPalAutomaticPaymentPage} />,
     <Route key="find-subscriptions" path="/find-all-my-subscriptions" component={FindAllSubscriptionsPage} />,
     <Route key="cancel-chatgpt" path="/cancel-chatgpt-plus" component={CancelChatGPTPlusPage} />,
+    <Route key="charged-after-cancelling" path="/charged-after-cancelling-subscription" component={ChargedAfterCancellingPage} />,
+    <Route key="apple-com-bill" path="/apple-com-bill-charge" component={AppleBillChargePage} />,
+    <Route key="free-trial-refund" path="/free-trial-charged-refund" component={FreeTrialChargedPage} />,
+    <Route key="unknown-charge" path="/unknown-subscription-charge" component={UnknownSubscriptionChargePage} />,
+    <Route key="sepa-refund" path="/sepa-direct-debit-refund" component={SepaDirectDebitRefundPage} />,
     <Route key="cancel-netflix" path="/cancel-netflix" component={CancelNetflixPage} />,
     <Route key="cancel-amazon-prime" path="/cancel-amazon-prime" component={CancelAmazonPrimePage} />,
     <Route key="cancel-spotify" path="/cancel-spotify" component={CancelSpotifyPage} />,
@@ -193,6 +203,11 @@ function Router({ user }: { user: any }) {
     <Route key="cancel-paypal" path="/cancel-paypal-automatic-payment" component={CancelPayPalAutomaticPaymentPage} />,
     <Route key="find-subscriptions" path="/find-all-my-subscriptions" component={FindAllSubscriptionsPage} />,
     <Route key="cancel-chatgpt" path="/cancel-chatgpt-plus" component={CancelChatGPTPlusPage} />,
+    <Route key="charged-after-cancelling" path="/charged-after-cancelling-subscription" component={ChargedAfterCancellingPage} />,
+    <Route key="apple-com-bill" path="/apple-com-bill-charge" component={AppleBillChargePage} />,
+    <Route key="free-trial-refund" path="/free-trial-charged-refund" component={FreeTrialChargedPage} />,
+    <Route key="unknown-charge" path="/unknown-subscription-charge" component={UnknownSubscriptionChargePage} />,
+    <Route key="sepa-refund" path="/sepa-direct-debit-refund" component={SepaDirectDebitRefundPage} />,
     <Route key="cancel-netflix" path="/cancel-netflix" component={CancelNetflixPage} />,
     <Route key="cancel-amazon-prime" path="/cancel-amazon-prime" component={CancelAmazonPrimePage} />,
     <Route key="cancel-spotify" path="/cancel-spotify" component={CancelSpotifyPage} />,

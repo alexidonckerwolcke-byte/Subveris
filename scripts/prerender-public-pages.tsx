@@ -39,6 +39,7 @@ import CancelViaplayPage from "../client/src/pages/cancel-viaplay";
 import CancelXboxGamePassPage from "../client/src/pages/cancel-xbox-game-pass";
 import CancelYouTubePremiumPage from "../client/src/pages/cancel-youtube-premium";
 import NotFoundPage from "../client/src/pages/not-found";
+import { ChargedAfterCancellingPage, AppleBillChargePage, FreeTrialChargedPage, UnknownSubscriptionChargePage, SepaDirectDebitRefundPage } from "../client/src/pages/subscription-problem-guides";
 import { CancelSubscriptionsHubPage, CancelIPhoneSubscriptionsPage, CancelGooglePlaySubscriptionPage, CancelPayPalAutomaticPaymentPage, FindAllSubscriptionsPage, CancelChatGPTPlusPage } from "../client/src/pages/cancellation-guides-new";
 
 const publicPages = new Map<string, React.ComponentType>([
@@ -58,6 +59,11 @@ const publicPages = new Map<string, React.ComponentType>([
   ["/cancel-paypal-automatic-payment", CancelPayPalAutomaticPaymentPage],
   ["/find-all-my-subscriptions", FindAllSubscriptionsPage],
   ["/cancel-chatgpt-plus", CancelChatGPTPlusPage],
+  ["/charged-after-cancelling-subscription", ChargedAfterCancellingPage],
+  ["/apple-com-bill-charge", AppleBillChargePage],
+  ["/free-trial-charged-refund", FreeTrialChargedPage],
+  ["/unknown-subscription-charge", UnknownSubscriptionChargePage],
+  ["/sepa-direct-debit-refund", SepaDirectDebitRefundPage],
   ["/cancel-adobe", CancelAdobePage],
   ["/cancel-amazon-prime", CancelAmazonPrimePage],
   ["/cancel-audible", CancelAudiblePage],
