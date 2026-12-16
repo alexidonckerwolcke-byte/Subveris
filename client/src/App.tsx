@@ -46,6 +46,7 @@ const Settings = lazy(() => import("./pages/settings.js"));
 const Pricing = lazy(() => import("./pages/pricing.js"));
 const AffiliatePage = lazy(() => import("./pages/affiliate.js"));
 const AffiliateAdminPage = lazy(() => import("./pages/affiliate-admin.js"));
+const MarketingAdminPage = lazy(() => import("./pages/marketing-admin.js"));
 const Support = lazy(() => import("./pages/support.js"));
 const Files = lazy(() => import("./pages/files.js"));
 const HomePage = lazy(() => import("./pages/home.js"));
@@ -130,6 +131,7 @@ function Router({ user }: { user: any }) {
     <Route key="pricing" path="/pricing" component={Pricing} />,
     <Route key="affiliate" path="/affiliate" component={AffiliatePage} />,
     <Route key="affiliate-admin" path="/affiliate/admin" component={AffiliateAdminPage} />,
+    <Route key="marketing-admin" path="/marketing" component={MarketingAdminPage} />,
     <Route key="privacy" path="/privacy" component={Privacy} />,
     <Route key="login" path="/login" component={Login} />,
     <Route key="cookies" path="/cookies" component={Cookies} />,
@@ -185,6 +187,7 @@ function Router({ user }: { user: any }) {
     <Route key="pricing" path="/pricing" component={PublicPricingPage} />,
     <Route key="affiliate" path="/affiliate" component={AffiliatePage} />,
     <Route key="affiliate-admin" path="/affiliate/admin" component={AffiliateAdminPage} />,
+    <Route key="marketing-admin" path="/marketing" component={MarketingAdminPage} />,
     <Route key="support" path="/support" component={Support} />,
     <Route key="login" path="/login" component={Login} />,
     <Route key="privacy" path="/privacy" component={Privacy} />,
@@ -308,7 +311,8 @@ function AppContent() {
     return <div className="flex items-center justify-center h-screen">Loading...</div>;
   }
 
-  if (location === "/affiliate" || location === "/affiliate/admin") {
+  // Affiliate pages and the admin-only marketing workspace render without the user dashboard layout.
+  if (location === "/affiliate" || location === "/affiliate/admin" || location === "/marketing") {
     return (
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>

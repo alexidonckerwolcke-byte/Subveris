@@ -211,7 +211,9 @@ function persistQueryCache() {
       shouldDehydrateQuery: (query) =>
         query.state.status === "success" &&
         typeof query.queryKey[0] === "string" &&
-        query.queryKey[0].startsWith("/api/"),
+        query.queryKey[0].startsWith("/api/") &&
+        // Marketing admin data (leads' contact details) is never written to sessionStorage.
+        !query.queryKey[0].startsWith("/api/marketing"),
     });
     window.sessionStorage.setItem(getQueryCacheKey(activeQueryCacheUserId), JSON.stringify(cache));
   } catch (error) {

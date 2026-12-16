@@ -36,6 +36,7 @@ import { createEmailUnsubscribeDetails } from "../../../shared/unsubscribe-token
 import { generateGeminiRecommendations, GEMINI_RECOMMENDATION_MODEL } from "../../../server/gemini-recommendations.js";
 import { getPlanType, handleIntelligenceRequest, loadPortfolio } from "./intelligence.ts";
 import { handleFeedbackRequest } from "./feedback.ts";
+import { handleMarketingRequest, INTEGRATIONS as MARKETING_INTEGRATIONS, parseAdminIds } from "./marketing.ts";
 import { canJudgeLowUse, hasReliableNonUseEvidence } from "../../../shared/intelligence/index.ts";
 import { extractVerifiedBearerUserId } from "./auth.ts";
 
@@ -2156,6 +2157,33 @@ runtimeDeno?.serve?.(async (req: Request) => {
       getPlanType: (userId) => getPlanType(supabase, userId),
     });
     if (feedbackResponse) return feedbackResponse;
+
+    const marketingResponse = await handleMarketingRequest(req, pathname, url, {
+      db: supabase,
+      userId: requestUserId,
+      adminUserIds: parseAdminIds(
+        runtimeDeno?.env?.get("MARKETING_ADMIN_USER_IDS"),
+        runtimeDeno?.env?.get("AFFILIATE_ADMIN_USER_IDS"),
+      ),
+      json: (body, init) => sendJson(body, init),
+      configuredSecrets: Array.from(new Set(MARKETING_INTEGRATIONS.flatMap((spec) => spec.secrets)))
+        .filter((name) => Boolean(runtimeDeno?.env?.get(name)?.trim())),
+      llm: GEMINI_API_KEY
+        ? {
+            name: "gemini",
+            generate: async (prompt: string) => {
+              const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+              const interaction = await (client as any).interactions.create({
+                model: GEMINI_MODEL,
+                input: prompt,
+                store: false,
+              });
+              return typeof interaction?.output_text === "string" ? interaction.output_text : null;
+            },
+          }
+        : null,
+    });
+    if (marketingResponse) return marketingResponse;
 
     // Test route
     if (pathname === "/test" && req.method === "GET") {
