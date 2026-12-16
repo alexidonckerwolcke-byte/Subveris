@@ -1,0 +1,469 @@
+// Marketing Phase 5: Autopilot. Every day a manager looks at the state of the
+// marketing work (connections, queue, leads, newsletter, results) and plans the
+// day's tasks. marketing.ts runs each task through the agent that owns it.
+// Pure functions only, so the decisions can be unit tested.
+//
+// What runs without the admin, and what waits for them:
+// - LinkedIn posts publish by themselves only while LinkedIn is connected and
+//   the Social agent is on Automatic; otherwise they wait for approval.
+// - A newsletter goes out by itself only after the admin sent one by hand
+//   before, and only to users who turned on product news.
+// - Messages to leads (first contact and follow-ups) are always drafts that
+//   wait for approval: the first email to a stranger needs a person.
+// - SEO page changes are suggestions; the live site is never changed.
+
+import { escapeHtml } from "./marketing-email.ts";
+import type { LimitAdvice } from "./marketing-reports.ts";
+
+export const AUTOPILOT_DEFAULT_TOPICS = [
+  "How to find subscriptions you forgot about",
+  "Cost per use: is a subscription still worth it?",
+  "Free trials that quietly turn into paid plans",
+  "Sharing family plans without losing track of who pays",
+  "Monthly or yearly billing: when each one makes sense",
+  "Price increases on streaming services and what to do about them",
+  "Cancelling a subscription without the stress",
+  "Renewal reminders: knowing before you pay",
+  "A yearly subscription check-up for your household",
+  "Subscriptions you pay twice without noticing",
+];
+
+export const AUTOPILOT_LIMITS = {
+  postsPerWeek: { min: 0, max: 7, default: 3 },
+  newsletterEveryDays: { min: 14, max: 90, default: 28 },
+  aiCallsPerRun: { min: 1, max: 30, default: 8 },
+  topics: { max: 20, maxLength: 120 },
+  /** Daily limits the manager may set by itself. */
+  autoLimit: { min: 1, max: 20 },
+};
+/** Messages to leads drafted per run, so the queue stays reviewable. */
+export const FOLLOW_UPS_PER_RUN = 3;
+export const FIRST_MESSAGES_PER_RUN = 2;
+export const FIRST_MESSAGE_MIN_SCORE = 50;
+/** Unpublished Autopilot posts that may wait before the manager writes more. */
+export const MAX_WAITING_POSTS = 3;
+/** The weekly agents run on Mondays; Autopilot catches up when they are this late. */
+export const SCAN_OVERDUE_DAYS = 8;
+
+export type AutopilotLanguage = "en" | "nl" | "fr";
+
+export interface AutopilotConfig {
+  enabled: boolean;
+  /** Stop switch: nothing is published or sent, by Autopilot or by hand, until resumed. */
+  hold: boolean;
+  autoNewsletter: boolean;
+  autoLimits: boolean;
+  digest: boolean;
+  postsPerWeek: number;
+  newsletterEveryDays: number;
+  aiCallsPerRun: number;
+  language: AutopilotLanguage;
+  topics: string[];
+}
+
+function intIn(value: unknown, range: { min: number; max: number; default: number }): number {
+  const number = typeof value === "number" ? value : Number.NaN;
+  return Number.isInteger(number) && number >= range.min && number <= range.max ? number : range.default;
+}
+
+function cleanTopics(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const topic = item.replace(/\s+/g, " ").trim().slice(0, AUTOPILOT_LIMITS.topics.maxLength);
+    if (!topic || seen.has(topic.toLowerCase())) continue;
+    seen.add(topic.toLowerCase());
+    result.push(topic);
+    if (result.length >= AUTOPILOT_LIMITS.topics.max) break;
+  }
+  return result;
+}
+
+/** The stored settings, with defaults for anything missing. Autopilot starts off. */
+export function readAutopilotConfig(value: Record<string, unknown> | null | undefined): AutopilotConfig {
+  const raw = value ?? {};
+  return {
+    enabled: raw.enabled === true,
+    hold: raw.hold === true,
+    autoNewsletter: raw.autoNewsletter !== false,
+    autoLimits: raw.autoLimits !== false,
+    digest: raw.digest !== false,
+    postsPerWeek: intIn(raw.postsPerWeek, AUTOPILOT_LIMITS.postsPerWeek),
+    newsletterEveryDays: intIn(raw.newsletterEveryDays, AUTOPILOT_LIMITS.newsletterEveryDays),
+    aiCallsPerRun: intIn(raw.aiCallsPerRun, AUTOPILOT_LIMITS.aiCallsPerRun),
+    language: raw.language === "nl" || raw.language === "fr" ? raw.language : "en",
+    topics: cleanTopics(raw.topics),
+  };
+}
+
+/** Validates a settings change from the admin page. Only the fields sent change. */
+export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): { ok: true; value: AutopilotConfig } | { ok: false; error: string } {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "Send the settings to change" };
+  const input = body as Record<string, unknown>;
+  const next: AutopilotConfig = { ...current, topics: [...current.topics] };
+  for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest"] as const) {
+    if (key in input) {
+      if (typeof input[key] !== "boolean") return { ok: false, error: `${key} must be true or false` };
+      next[key] = input[key] as boolean;
+    }
+  }
+  for (const key of ["postsPerWeek", "newsletterEveryDays", "aiCallsPerRun"] as const) {
+    if (key in input) {
+      const range = AUTOPILOT_LIMITS[key];
+      const value = input[key];
+      if (typeof value !== "number" || !Number.isInteger(value) || value < range.min || value > range.max) {
+        return { ok: false, error: `${key} must be a whole number from ${range.min} to ${range.max}` };
+      }
+      next[key] = value;
+    }
+  }
+  if ("language" in input) {
+    if (input.language !== "en" && input.language !== "nl" && input.language !== "fr") return { ok: false, error: "language must be en, nl or fr" };
+    next.language = input.language;
+  }
+  if ("topics" in input) {
+    if (!Array.isArray(input.topics) || input.topics.some((item) => typeof item !== "string")) return { ok: false, error: "topics must be a list of text" };
+    if (input.topics.length > AUTOPILOT_LIMITS.topics.max) return { ok: false, error: `At most ${AUTOPILOT_LIMITS.topics.max} topics` };
+    next.topics = cleanTopics(input.topics);
+  }
+  return { ok: true, value: next };
+}
+
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** UTC weekdays (0 = Sunday) on which Autopilot posts, spread over the week. */
+export function postDays(perWeek: number): number[] {
+  switch (perWeek) {
+    case 0: return [];
+    case 1: return [2];
+    case 2: return [2, 4];
+    case 3: return [1, 3, 5];
+    case 4: return [1, 2, 4, 5];
+    case 5: return [1, 2, 3, 4, 5];
+    case 6: return [1, 2, 3, 4, 5, 6];
+    default: return [0, 1, 2, 3, 4, 5, 6];
+  }
+}
+
+function nextPostDay(now: Date, days: number[]): string | null {
+  for (let i = 1; i <= 7; i++) {
+    const day = (now.getUTCDay() + i) % 7;
+    if (days.includes(day)) return WEEKDAY_NAMES[day];
+  }
+  return null;
+}
+
+/**
+ * The topic for the next post: a search term people already find Subveris with
+ * comes first, then the topic list. Anything used recently is skipped; when
+ * everything was used, the one used longest ago comes back.
+ */
+export function pickTopic(topics: string[], searchQueries: string[], recentTopics: string[]): string {
+  const fromSearch = searchQueries.slice(0, 3).map((query) => `What people search for: ${query}`);
+  const candidates = [...fromSearch, ...(topics.length ? topics : AUTOPILOT_DEFAULT_TOPICS)];
+  const used = recentTopics.map((item) => item.toLowerCase());
+  const fresh = candidates.find((item) => !used.includes(item.toLowerCase()));
+  if (fresh) return fresh;
+  // recentTopics is newest first: the highest index was used longest ago.
+  return candidates.slice().sort((a, b) => used.indexOf(b.toLowerCase()) - used.indexOf(a.toLowerCase()))[0];
+}
+
+export interface AutopilotLeadRef {
+  id: string;
+  name: string;
+  score: number;
+}
+
+export interface AutopilotState {
+  now: Date;
+  config: AutopilotConfig;
+  modes: Record<string, "manual" | "approval" | "automatic">;
+  llm: boolean;
+  linkedinConnected: boolean;
+  searchConsole: boolean;
+  youtube: boolean;
+  influencerQueries: number;
+  newsletterSetupMissing: string[];
+  subscribers: number;
+  /** Autopilot posts made today (UTC). */
+  postsToday: number;
+  /** Topics of earlier Autopilot posts, newest first. */
+  recentTopics: string[];
+  /** Autopilot posts not published yet: waiting for approval or to be posted by hand. */
+  waitingPosts: number;
+  /** Search terms from recent SEO suggestions, best first. */
+  searchQueries: string[];
+  lastNewsletterSentAt: string | null;
+  newsletterEverSent: boolean;
+  /** A newsletter that is not finished: waiting for approval, or approved and partly sent. */
+  openNewsletter: { id: string; status: string; autopilot: boolean; error: string | null } | null;
+  lastSeoRunAt: string | null;
+  lastInfluencerRunAt: string | null;
+  followUps: AutopilotLeadRef[];
+  newLeads: AutopilotLeadRef[];
+  /** Pending SEO suggestions; no new scan while many still wait. */
+  pendingSeoTasks: number;
+  advice: LimitAdvice[];
+}
+
+export type AutopilotTaskKind =
+  | "newsletter_continue"
+  | "linkedin_post"
+  | "newsletter"
+  | "follow_ups"
+  | "first_messages"
+  | "seo_scan"
+  | "creator_scan"
+  | "limits";
+
+export interface PlannedTask {
+  kind: AutopilotTaskKind;
+  agent: string;
+  /** Why the manager picked this task today. */
+  reason: string;
+  topic?: string;
+  publish?: boolean;
+  send?: boolean;
+  actionId?: string;
+  leadIds?: string[];
+  advice?: LimitAdvice[];
+  /** AI calls the task may use. */
+  aiCalls: number;
+}
+
+export interface SkippedTask {
+  kind: AutopilotTaskKind;
+  reason: string;
+  /** True when the admin can fix it (a connection or a secret is missing). */
+  blocker: boolean;
+}
+
+export const TASK_LABELS: Record<AutopilotTaskKind, string> = {
+  newsletter_continue: "Finish sending the newsletter",
+  linkedin_post: "LinkedIn post",
+  newsletter: "Newsletter",
+  follow_ups: "Follow-ups to leads",
+  first_messages: "First messages to new leads",
+  seo_scan: "SEO scan",
+  creator_scan: "Creator search",
+  limits: "Daily limits",
+};
+
+function daysSince(value: string | null, now: Date): number | null {
+  if (!value) return null;
+  const time = new Date(value).getTime();
+  return Number.isFinite(time) ? (now.getTime() - time) / 86_400_000 : null;
+}
+
+/** Decides the day's work. Tasks come in priority order and fit the AI budget of one run. */
+export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; skipped: SkippedTask[] } {
+  const { config, now, modes } = state;
+  const wanted: PlannedTask[] = [];
+  const skipped: SkippedTask[] = [];
+  const skip = (kind: AutopilotTaskKind, reason: string, blocker = false) => skipped.push({ kind, reason, blocker });
+  const noAi = "AI drafts are off: set the GEMINI_API_KEY secret in Supabase.";
+
+  // 1. A newsletter Autopilot started and could not finish in one go.
+  const open = state.openNewsletter;
+  if (open && open.status === "approved" && open.autopilot && modes.email !== "manual") {
+    wanted.push({ kind: "newsletter_continue", agent: "email", reason: open.error ?? "The newsletter has subscribers left.", actionId: open.id, aiCalls: 0 });
+  }
+
+  // 2. LinkedIn post on posting days.
+  const days = postDays(config.postsPerWeek);
+  if (config.postsPerWeek === 0) skip("linkedin_post", "Posts are set to 0 a week.");
+  else if (modes.social === "manual") skip("linkedin_post", "The Social agent is on Manual, so Autopilot writes no posts.");
+  else if (!days.includes(now.getUTCDay())) skip("linkedin_post", `Not a posting day. Next post: ${nextPostDay(now, days)}.`);
+  else if (state.postsToday > 0) skip("linkedin_post", "Today's post is already done.");
+  else if (!state.llm) skip("linkedin_post", noAi, true);
+  else if (state.waitingPosts >= MAX_WAITING_POSTS) {
+    skip("linkedin_post", state.linkedinConnected
+      ? `${state.waitingPosts} earlier posts still wait for your approval. Approve or reject them, or set the Social agent to Automatic.`
+      : `${state.waitingPosts} posts wait for you to post them by hand. Connect LinkedIn (Integrations) so Autopilot can publish them itself.`, true);
+  } else {
+    const publish = state.linkedinConnected && modes.social === "automatic";
+    wanted.push({
+      kind: "linkedin_post",
+      agent: "social",
+      topic: pickTopic(config.topics, state.searchQueries, state.recentTopics),
+      publish,
+      reason: publish
+        ? `Posting day (${config.postsPerWeek} a week). LinkedIn is connected and the Social agent is on Automatic, so it is published right away.`
+        : state.linkedinConnected
+          ? `Posting day (${config.postsPerWeek} a week). The Social agent is on Approval, so the post waits for you.`
+          : `Posting day (${config.postsPerWeek} a week). LinkedIn is not connected, so you post it by hand.`,
+      aiCalls: 1,
+    });
+  }
+
+  // 3. Newsletter.
+  const sinceNewsletter = daysSince(state.lastNewsletterSentAt, now);
+  if (modes.email === "manual") skip("newsletter", "The Email agent is on Manual, so Autopilot writes no newsletter.");
+  else if (open && !(open.status === "approved" && open.autopilot)) skip("newsletter", open.status === "pending" ? "A newsletter waits for your approval (Approvals)." : "An approved newsletter waits for you to send it (Approvals).");
+  else if (open) { /* being finished above */ }
+  else if (state.newsletterSetupMissing.length) skip("newsletter", `Email is not set up. Add these Supabase secrets: ${state.newsletterSetupMissing.join(", ")}.`, true);
+  else if (state.subscribers === 0) skip("newsletter", "Nobody has turned on product news yet.");
+  else if (sinceNewsletter !== null && sinceNewsletter < config.newsletterEveryDays) {
+    const next = new Date(new Date(state.lastNewsletterSentAt!).getTime() + config.newsletterEveryDays * 86_400_000).toISOString().slice(0, 10);
+    skip("newsletter", `The last newsletter went out ${Math.floor(sinceNewsletter)} days ago. Next one from ${next}.`);
+  } else if (!state.llm) skip("newsletter", noAi, true);
+  else {
+    const send = config.autoNewsletter && state.newsletterEverSent;
+    wanted.push({
+      kind: "newsletter",
+      agent: "email",
+      topic: pickTopic(config.topics, [], state.recentTopics),
+      send,
+      reason: send
+        ? `${state.subscribers} subscribers and the last newsletter is ${sinceNewsletter === null ? "long" : Math.floor(sinceNewsletter) + " days"} ago. You sent one before, so this one goes out by itself.`
+        : state.newsletterEverSent
+          ? "Time for a newsletter. Sending without you is off, so it waits for your approval."
+          : "Time for a newsletter. The first one always waits for you: approve it and send it yourself once.",
+      aiCalls: 1,
+    });
+  }
+
+  // 4 and 5. Messages to leads: drafts that wait for approval.
+  const leadModes = modes.email !== "manual" || modes.influencer !== "manual";
+  if (state.followUps.length) {
+    if (!leadModes) skip("follow_ups", "The Email and Creator agents are on Manual.");
+    else if (!state.llm) skip("follow_ups", noAi, true);
+    else {
+      const leads = state.followUps.slice(0, FOLLOW_UPS_PER_RUN);
+      wanted.push({ kind: "follow_ups", agent: "email", leadIds: leads.map((lead) => lead.id), reason: `${state.followUps.length === 1 ? "1 follow-up is" : `${state.followUps.length} follow-ups are`} due. The drafts wait for your approval.`, aiCalls: leads.length });
+    }
+  }
+  if (state.newLeads.length) {
+    if (!leadModes) skip("first_messages", "The Email and Creator agents are on Manual.");
+    else if (!state.llm) skip("first_messages", noAi, true);
+    else {
+      const leads = state.newLeads.slice(0, FIRST_MESSAGES_PER_RUN);
+      wanted.push({ kind: "first_messages", agent: "email", leadIds: leads.map((lead) => lead.id), reason: `${state.newLeads.length === 1 ? "1 new lead scores" : `${state.newLeads.length} new leads score`} ${FIRST_MESSAGE_MIN_SCORE} or more. A first message always waits for your approval.`, aiCalls: leads.length });
+    }
+  }
+
+  // 6. The weekly scans, when the Monday job did not run.
+  const seoAge = daysSince(state.lastSeoRunAt, now);
+  if (modes.seo === "manual") skip("seo_scan", "The SEO agent is on Manual.");
+  else if (!state.searchConsole) skip("seo_scan", "Connect Google with Search Console access (Integrations) so Autopilot can find search terms to work on.", true);
+  else if (seoAge !== null && seoAge < SCAN_OVERDUE_DAYS) { /* ran this week */ }
+  else if (state.pendingSeoTasks >= 10) skip("seo_scan", `${state.pendingSeoTasks} SEO suggestions still wait for you.`);
+  else wanted.push({ kind: "seo_scan", agent: "seo", reason: seoAge === null ? "The SEO scan never ran." : `The last SEO scan was ${Math.floor(seoAge)} days ago.`, aiCalls: 5 });
+
+  const creatorAge = daysSince(state.lastInfluencerRunAt, now);
+  if (modes.influencer === "manual") skip("creator_scan", "The Creator agent is on Manual.");
+  else if (!state.youtube) skip("creator_scan", "Connect Google with YouTube access (Integrations) so Autopilot can find creators.", true);
+  else if (!state.influencerQueries) skip("creator_scan", "Add search topics for creators (Agents tab).", true);
+  else if (creatorAge !== null && creatorAge < SCAN_OVERDUE_DAYS) { /* ran this week */ }
+  else wanted.push({ kind: "creator_scan", agent: "influencer", reason: creatorAge === null ? "The creator search never ran." : `The last creator search was ${Math.floor(creatorAge)} days ago.`, aiCalls: 0 });
+
+  // 7. Daily limits from the results (no AI).
+  if (state.advice.length) {
+    if (config.autoLimits) wanted.push({ kind: "limits", agent: "manager", advice: state.advice, reason: "Your approvals and results suggest new daily limits.", aiCalls: 0 });
+    else skip("limits", `${state.advice.length} daily limit suggestions wait for you (Results).`);
+  }
+
+  // The AI budget of one run.
+  let budget = config.aiCallsPerRun;
+  const tasks: PlannedTask[] = [];
+  for (const task of wanted) {
+    if (task.aiCalls > budget) {
+      if (task.leadIds && budget > 0) {
+        tasks.push({ ...task, leadIds: task.leadIds.slice(0, budget), aiCalls: budget });
+        budget = 0;
+        continue;
+      }
+      skip(task.kind, `The AI budget of ${config.aiCallsPerRun} calls per run is used up. It continues on the next run.`);
+      continue;
+    }
+    budget -= task.aiCalls;
+    tasks.push(task);
+  }
+  return { tasks, skipped };
+}
+
+/** Clamps a limit suggestion to what Autopilot may set on its own. */
+export function autoLimitValue(advice: LimitAdvice): number | null {
+  const value = Math.min(AUTOPILOT_LIMITS.autoLimit.max, Math.max(AUTOPILOT_LIMITS.autoLimit.min, advice.suggested));
+  return value === advice.current ? null : value;
+}
+
+export type TaskStatus = "done" | "waiting" | "skipped" | "failed";
+
+export interface TaskOutcome {
+  kind: AutopilotTaskKind;
+  agent: string;
+  status: TaskStatus;
+  note: string;
+  reason?: string;
+  actionIds?: string[];
+  url?: string | null;
+}
+
+export interface NeedsYou {
+  approvals: number;
+  outreach: number;
+  newsletters: number;
+  seo: number;
+  posts: number;
+  /** Approved items that still wait for the admin to post or send them. */
+  ready: number;
+  followUpsDue: number;
+}
+
+export function needsYouTotal(needs: NeedsYou): number {
+  return needs.approvals + needs.ready;
+}
+
+/** The daily email: what Autopilot did and what waits for the admin. */
+export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome[]; blockers: SkippedTask[]; needs: NeedsYou }, appOrigin: string): { subject: string; text: string; html: string } {
+  const origin = appOrigin.replace(/\/+$/, "");
+  const done = input.outcomes.filter((item) => item.status === "done");
+  const waiting = input.outcomes.filter((item) => item.status === "waiting");
+  const failed = input.outcomes.filter((item) => item.status === "failed");
+  const needCount = needsYouTotal(input.needs);
+  const subject = `Subveris Autopilot ${input.day}: ${done.length} done, ${needCount} ${needCount === 1 ? "item needs" : "items need"} you`;
+  const lines: string[] = [];
+  lines.push(`What Autopilot did on ${input.day}:`);
+  if (!done.length && !waiting.length && !failed.length) lines.push("- Nothing was due today.");
+  for (const item of done) lines.push(`- ${TASK_LABELS[item.kind]}: ${item.note}${item.url ? ` (${item.url})` : ""}`);
+  for (const item of waiting) lines.push(`- ${TASK_LABELS[item.kind]}: ${item.note}`);
+  for (const item of failed) lines.push(`- ${TASK_LABELS[item.kind]} failed: ${item.note}`);
+  lines.push("");
+  lines.push("What needs you:");
+  const needs = input.needs;
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const parts = [
+    needs.outreach ? `${count(needs.outreach, "message to a lead", "messages to leads")} to approve` : null,
+    needs.newsletters ? `${count(needs.newsletters, "newsletter", "newsletters")} to approve` : null,
+    needs.seo ? `${count(needs.seo, "SEO suggestion", "SEO suggestions")} to review` : null,
+    needs.posts ? `${count(needs.posts, "post", "posts")} to approve` : null,
+    needs.ready ? `${count(needs.ready, "approved item", "approved items")} to post or send` : null,
+    needs.followUpsDue ? `${count(needs.followUpsDue, "lead", "leads")} with a follow-up date (replies and conversations stay with you)` : null,
+  ].filter(Boolean) as string[];
+  const otherApprovals = needs.approvals - needs.outreach - needs.newsletters - needs.seo - needs.posts;
+  if (otherApprovals > 0) parts.push(`${count(otherApprovals, "other item", "other items")} to approve`);
+  if (!parts.length) lines.push("- Nothing. Autopilot keeps going.");
+  for (const part of parts) lines.push(`- ${part}`);
+  if (input.blockers.length) {
+    lines.push("");
+    lines.push("To let Autopilot do more:");
+    for (const item of input.blockers) lines.push(`- ${TASK_LABELS[item.kind]}: ${item.reason}`);
+  }
+  lines.push("");
+  lines.push(`Open the approvals: ${origin}/marketing?tab=approvals`);
+  lines.push("");
+  lines.push("You get this email because Autopilot is on and you are a Subveris marketing admin. Turn the daily email off, or stop Autopilot, under Marketing > Autopilot.");
+  const text = lines.join("\n");
+  const link = `${origin}/marketing?tab=approvals`;
+  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f6f7f9;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#111827">
+<div style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;padding:24px">
+${text
+  .split("\n\n")
+  .map((block) => `<p style="margin:0 0 16px;font-size:14px;line-height:1.6">${escapeHtml(block).replace(/\n/g, "<br>").replace(escapeHtml(link), `<a href="${escapeHtml(link)}" style="color:#2563eb">${escapeHtml(link)}</a>`)}</p>`)
+  .join("\n")}
+</div></body></html>`;
+  return { subject: subject.slice(0, 200), text, html };
+}

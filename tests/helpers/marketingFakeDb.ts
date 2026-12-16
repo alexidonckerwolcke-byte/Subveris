@@ -25,6 +25,7 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     marketing_reports: [],
     marketing_campaign_visits: [],
     marketing_signup_attributions: [],
+    marketing_autopilot_runs: [],
   };
   // Each id gets its own first block, like real random uuids (campaign tags use it).
   const uuid = () => {
@@ -42,6 +43,7 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     if (table === "marketing_ai_calls") return { id: uuid(), created_at: now, input_tokens: 0, output_tokens: 0, tokens_estimated: true, ...row };
     if (table === "marketing_reports") return { id: uuid(), created_at: now, updated_at: now, recipients: 0, summary: {}, error: null, ...row };
     if (table === "marketing_signup_attributions") return { created_at: now, ...row };
+    if (table === "marketing_autopilot_runs") return { id: uuid(), created_at: now, updated_at: now, tasks: [], summary: {}, error: null, digest_sent_at: null, ...row };
     return { ...row };
   };
   // Unique keys of the real tables.
@@ -55,6 +57,8 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     if (table === "marketing_email_sends") return others.some((other) => other.action_id === row.action_id && other.recipient_email === row.recipient_email);
     if (table === "marketing_reports") return others.some((other) => other.week_start === row.week_start);
     if (table === "marketing_signup_attributions") return others.some((other) => other.user_id === row.user_id);
+    // Partial unique index: one scheduled run per day.
+    if (table === "marketing_autopilot_runs") return row.trigger === "schedule" && others.some((other) => other.trigger === "schedule" && other.day === row.day);
     return false;
   };
 

@@ -90,8 +90,9 @@ export default function MarketingAdminPage() {
   const queryClient = useQueryClient();
   const [initialTab] = useState(() => {
     const tab = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
-    return tab && ["overview", "results", "leads", "approvals", "content", "agents", "email", "analytics", "integrations", "settings", "audit"].includes(tab) ? tab : "overview";
+    return tab && ["overview", "autopilot", "results", "leads", "approvals", "content", "agents", "email", "analytics", "integrations", "settings", "audit"].includes(tab) ? tab : "overview";
   });
+  const [tab, setTab] = useState(initialTab);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const say = (text: string, tone: "ok" | "error" = "ok") => setNotice({ tone, text });
 
@@ -137,7 +138,7 @@ export default function MarketingAdminPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Marketing</h1>
-          <p className="text-sm text-muted-foreground">Leads, drafts and approvals. Nothing is posted or sent without you.</p>
+          <p className="text-sm text-muted-foreground">Leads, drafts and approvals. Only Autopilot and agents on Automatic act without you; everything else waits for your approval.</p>
         </div>
         <Button variant="outline" size="sm" onClick={refreshAll}><RotateCw className="mr-2 h-4 w-4" />Refresh</Button>
       </div>
@@ -149,9 +150,10 @@ export default function MarketingAdminPage() {
         </div>
       )}
 
-      <Tabs defaultValue={initialTab} className="space-y-4">
+      <Tabs value={tab} onValueChange={setTab} className="space-y-4">
         <TabsList className="flex h-auto flex-wrap justify-start">
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="autopilot">Autopilot</TabsTrigger>
           <TabsTrigger value="results">Results</TabsTrigger>
           <TabsTrigger value="leads">Leads</TabsTrigger>
           <TabsTrigger value="approvals">Approvals{data?.actions?.byStatus?.pending ? ` (${data.actions.byStatus.pending})` : ""}</TabsTrigger>
@@ -165,6 +167,7 @@ export default function MarketingAdminPage() {
         </TabsList>
 
         <TabsContent value="overview"><Overview data={data} loading={overview.isLoading} /></TabsContent>
+        <TabsContent value="autopilot"><AutopilotPanel userId={user.id} say={say} refreshAll={refreshAll} openTab={(next) => { setTab(next); window.scrollTo({ top: 0 }); }} /></TabsContent>
         <TabsContent value="results"><Results userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="leads"><Leads userId={user.id} say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} /></TabsContent>
         <TabsContent value="approvals"><Approvals userId={user.id} say={say} refreshAll={refreshAll} publishers={publishers} /></TabsContent>
@@ -1425,6 +1428,290 @@ function Results({ userId, say, refreshAll }: { userId: string; say: (text: stri
               ))}
             </ul>
           )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+const TASK_LABELS: Record<string, string> = {
+  newsletter_continue: "Finish sending the newsletter",
+  linkedin_post: "LinkedIn post",
+  newsletter: "Newsletter",
+  follow_ups: "Follow-ups to leads",
+  first_messages: "First messages to new leads",
+  seo_scan: "SEO scan",
+  creator_scan: "Creator search",
+  limits: "Daily limits",
+};
+const TASK_STATUS: Record<string, { label: string; tone: string }> = {
+  done: { label: "Done", tone: "bg-emerald-100 text-emerald-800 border-emerald-200" },
+  waiting: { label: "Waits for you", tone: "bg-sky-100 text-sky-800 border-sky-200" },
+  skipped: { label: "Not today", tone: "bg-muted text-muted-foreground" },
+  failed: { label: "Failed", tone: "bg-red-100 text-red-800 border-red-200" },
+  running: { label: "Running", tone: "bg-sky-100 text-sky-800 border-sky-200" },
+};
+
+type AutopilotConfigView = {
+  enabled: boolean; hold: boolean; autoNewsletter: boolean; autoLimits: boolean; digest: boolean;
+  postsPerWeek: number; newsletterEveryDays: number; aiCallsPerRun: number; language: string; topics: string[];
+};
+
+function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void; openTab: (tab: string) => void }) {
+  const page = useQuery<any>({
+    queryKey: ["/api/marketing/autopilot", userId],
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/autopilot")).json(),
+  });
+  const [form, setForm] = useState<{ postsPerWeek: string; newsletterEveryDays: string; aiCallsPerRun: string; language: string; topics: string } | null>(null);
+  const [choice, setChoice] = useState<Partial<Record<"enabled" | "autoNewsletter" | "autoLimits" | "digest" | "linkedin", boolean>>>({});
+  const config: AutopilotConfigView | undefined = page.data?.config;
+
+  useEffect(() => {
+    if (config && !form) {
+      setForm({ postsPerWeek: String(config.postsPerWeek), newsletterEveryDays: String(config.newsletterEveryDays), aiCallsPerRun: String(config.aiCallsPerRun), language: config.language, topics: config.topics.join("\n") });
+    }
+  }, [config, form]);
+
+  const saveConfig = useMutation({
+    mutationFn: async (input: Record<string, unknown>) => (await apiRequest("POST", "/api/marketing/autopilot/config", input)).json(),
+    onSuccess: (_data, input) => {
+      if ("enabled" in input) say(input.enabled ? "Autopilot is on. It runs every day by itself." : "Autopilot is off. Nothing runs by itself any more.");
+      else say("Autopilot settings saved.");
+      setChoice({});
+      refreshAll();
+    },
+    onError: (error) => { setChoice({}); say(errorMessage(error, "Could not save the Autopilot settings."), "error"); refreshAll(); },
+  });
+  const linkedin = useMutation({
+    mutationFn: async (automatic: boolean) => (await apiRequest("POST", "/api/marketing/settings", { agent: "social", mode: automatic ? "automatic" : "approval" })).json(),
+    onSuccess: (_data, automatic) => { setChoice({}); say(automatic ? "LinkedIn posts from Autopilot now go out without asking you." : "LinkedIn posts from Autopilot now wait for your approval."); refreshAll(); },
+    onError: (error) => { setChoice({}); say(errorMessage(error, "Could not change the Social agent."), "error"); refreshAll(); },
+  });
+  const hold = useMutation({
+    mutationFn: async (value: boolean) => (await apiRequest("POST", "/api/marketing/autopilot/hold", { hold: value })).json(),
+    onSuccess: (_data, value) => { say(value ? "Everything is stopped: nothing is published or sent until you resume." : "Resumed. Publishing and sending work again."); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not change the stop switch."), "error"),
+  });
+  const runNow = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/autopilot/run")).json(),
+    onSuccess: (data: any) => {
+      if (data.status === "skipped") say(data.reason, "error");
+      else {
+        const tasks: any[] = data.tasks ?? [];
+        const count = (status: string) => tasks.filter((task) => task.status === status).length;
+        say(`Autopilot ran: ${count("done")} done, ${count("waiting")} waiting for you, ${count("failed")} failed.`, count("failed") ? "error" : "ok");
+      }
+      refreshAll();
+    },
+    onError: (error) => { say(errorMessage(error, "Autopilot could not run."), "error"); refreshAll(); },
+  });
+
+  if (page.isLoading || !config || !form) return page.isError ? <ReportError error={page.error} fallback="Autopilot could not load." /> : <p className="text-sm text-muted-foreground">Loading…</p>;
+  const data = page.data;
+  const enabled = choice.enabled ?? config.enabled;
+  const needs = data.needs ?? {};
+  const needItems = [
+    { count: needs.outreach, label: needs.outreach === 1 ? "message to a lead to approve" : "messages to leads to approve" },
+    { count: needs.newsletters, label: needs.newsletters === 1 ? "newsletter to approve" : "newsletters to approve" },
+    { count: needs.seo, label: needs.seo === 1 ? "SEO suggestion to review" : "SEO suggestions to review" },
+    { count: needs.posts, label: needs.posts === 1 ? "post to approve" : "posts to approve" },
+    { count: needs.ready, label: needs.ready === 1 ? "approved item to post or send" : "approved items to post or send" },
+  ].filter((item) => item.count);
+  const other = (needs.approvals ?? 0) - (needs.outreach ?? 0) - (needs.newsletters ?? 0) - (needs.seo ?? 0) - (needs.posts ?? 0);
+  if (other > 0) needItems.push({ count: other, label: other === 1 ? "other item to approve" : "other items to approve" });
+  const blockers = (data.preview?.skipped ?? []).filter((item: any) => item.blocker);
+  const notToday = (data.preview?.skipped ?? []).filter((item: any) => !item.blocker);
+  const formChanged = form.postsPerWeek !== String(config.postsPerWeek) || form.newsletterEveryDays !== String(config.newsletterEveryDays)
+    || form.aiCallsPerRun !== String(config.aiCallsPerRun) || form.language !== config.language || form.topics !== config.topics.join("\n");
+  const linkedinAutomatic = choice.linkedin ?? data.socialMode === "automatic";
+
+  const toggle = (key: "autoNewsletter" | "autoLimits" | "digest", value: boolean) => {
+    setChoice({ ...choice, [key]: value });
+    saveConfig.mutate({ [key]: value });
+  };
+
+  return (
+    <div className="space-y-4">
+      {config.hold && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <span><strong>Everything is stopped.</strong> Nothing is published or sent, by Autopilot or by hand, until you resume.</span>
+          <Button size="sm" onClick={() => hold.mutate(false)} disabled={hold.isPending}>Resume</Button>
+        </div>
+      )}
+
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+          <div className="space-y-1">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Bot className="h-4 w-4" />Autopilot
+              <Badge variant="outline" className={config.hold ? TASK_STATUS.failed.tone : enabled ? TASK_STATUS.done.tone : TASK_STATUS.skipped.tone}>{config.hold ? "Stopped" : enabled ? "On" : "Off"}</Badge>
+            </CardTitle>
+            <CardDescription className="max-w-2xl">
+              Runs {data.schedule}. A manager looks at your connections, queue, leads and results, plans the day and gives each task to the right agent. You get one email with what it did and what needs you.
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant={enabled ? "outline" : "default"} disabled={saveConfig.isPending} onClick={() => { setChoice({ ...choice, enabled: !enabled }); saveConfig.mutate({ enabled: !enabled }); }}>
+              {enabled ? "Turn off" : "Turn on Autopilot"}
+            </Button>
+            <Button size="sm" variant="outline" disabled={!enabled || config.hold || runNow.isPending} onClick={() => runNow.mutate()}>
+              <Play className="mr-2 h-4 w-4" />{runNow.isPending ? "Running… (up to 2 minutes)" : "Run now"}
+            </Button>
+            {!config.hold && <Button size="sm" variant="destructive" disabled={hold.isPending} onClick={() => hold.mutate(true)}>Stop everything</Button>}
+          </div>
+        </CardHeader>
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">What needs you</CardTitle>
+            <CardDescription>First emails to new people, the first newsletter and website changes always wait for you.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {needItems.length ? (
+              <ul className="space-y-1">{needItems.map((item) => <li key={item.label}><strong>{item.count}</strong> {item.label}</li>)}</ul>
+            ) : <p className="text-muted-foreground">Nothing. Autopilot keeps going.</p>}
+            {needs.followUpsDue ? <p className="text-muted-foreground">{needs.followUpsDue === 1 ? "1 lead has" : `${needs.followUpsDue} leads have`} a follow-up date. Replies and conversations stay with you.</p> : null}
+            {needs.approvals || needs.ready ? <Button size="sm" variant="outline" onClick={() => openTab("approvals")}>Open Approvals</Button> : null}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Next run</CardTitle>
+            <CardDescription>What the manager would do if it ran now.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {data.preview?.tasks?.length ? (
+              <ul className="space-y-2">
+                {data.preview.tasks.map((task: any) => (
+                  <li key={task.kind}><p className="font-medium">{TASK_LABELS[task.kind] ?? task.kind}{task.topic ? `: ${task.topic}` : ""}</p><p className="text-muted-foreground">{task.reason}</p></li>
+                ))}
+              </ul>
+            ) : <p className="text-muted-foreground">Nothing is due right now.</p>}
+            {notToday.length > 0 && (
+              <details className="text-muted-foreground">
+                <summary className="cursor-pointer">Not today ({notToday.length})</summary>
+                <ul className="mt-2 space-y-1">{notToday.map((item: any) => <li key={item.kind}>{TASK_LABELS[item.kind] ?? item.kind}: {item.reason}</li>)}</ul>
+              </details>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {blockers.length > 0 && (
+        <Card className="border-amber-200">
+          <CardHeader>
+            <CardTitle className="text-base">To let Autopilot do more</CardTitle>
+            <CardDescription>Each of these needs a connection or a secret only you can add.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-1 text-sm">{blockers.map((item: any) => <li key={item.kind}><strong>{TASK_LABELS[item.kind] ?? item.kind}:</strong> {item.reason}</li>)}</ul>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">What runs without you</CardTitle>
+          <CardDescription>Every agent keeps its daily limit. Stop everything pauses all of it at once.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4 text-sm">
+          <label className="flex items-start gap-3">
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={linkedinAutomatic} disabled={!data.linkedinConnected || linkedin.isPending}
+              onChange={(event) => { setChoice({ ...choice, linkedin: event.target.checked }); linkedin.mutate(event.target.checked); }} />
+            <span>
+              <span className="font-medium">Publish LinkedIn posts without asking me</span>
+              <span className="block text-muted-foreground">{data.linkedinConnected ? "Sets the Social agent to Automatic. Off: posts wait in Approvals." : "Connect LinkedIn under Integrations first. Until then you get each post to copy and post yourself."}</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={choice.autoNewsletter ?? config.autoNewsletter} disabled={saveConfig.isPending} onChange={(event) => toggle("autoNewsletter", event.target.checked)} />
+            <span>
+              <span className="font-medium">Send newsletters without asking me</span>
+              <span className="block text-muted-foreground">Only to users who turned on product news, and only after you sent the first one yourself{data.newsletterEverSent ? " (done)" : " (not yet)"}. {data.subscribers === 1 ? "1 subscriber" : `${data.subscribers} subscribers`} now.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={choice.autoLimits ?? config.autoLimits} disabled={saveConfig.isPending} onChange={(event) => toggle("autoLimits", event.target.checked)} />
+            <span>
+              <span className="font-medium">Adjust daily limits from the results</span>
+              <span className="block text-muted-foreground">Uses the suggestions on the Results tab, between 1 and 20 a day.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={choice.digest ?? config.digest} disabled={saveConfig.isPending} onChange={(event) => toggle("digest", event.target.checked)} />
+            <span>
+              <span className="font-medium">Email me every day: what Autopilot did and what needs me</span>
+              <span className="block text-muted-foreground">{data.emailReady ? "Only on days when something happened or something waits for you." : "Needs the RESEND_API_KEY secret."}</span>
+            </span>
+          </label>
+
+          <form className="grid gap-3 border-t pt-4 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => {
+            event.preventDefault();
+            saveConfig.mutate({
+              postsPerWeek: Number(form.postsPerWeek), newsletterEveryDays: Number(form.newsletterEveryDays), aiCallsPerRun: Number(form.aiCallsPerRun),
+              language: form.language, topics: form.topics.split("\n").map((line) => line.trim()).filter(Boolean),
+            });
+          }}>
+            <div className="space-y-1">
+              <Label htmlFor="ap-posts">LinkedIn posts a week</Label>
+              <Input id="ap-posts" type="number" min={0} max={7} value={form.postsPerWeek} onChange={(event) => setForm({ ...form, postsPerWeek: event.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="ap-newsletter">Newsletter every (days)</Label>
+              <Input id="ap-newsletter" type="number" min={14} max={90} value={form.newsletterEveryDays} onChange={(event) => setForm({ ...form, newsletterEveryDays: event.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="ap-ai">AI drafts per run</Label>
+              <Input id="ap-ai" type="number" min={1} max={30} value={form.aiCallsPerRun} onChange={(event) => setForm({ ...form, aiCallsPerRun: event.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="ap-language">Language</Label>
+              <select id="ap-language" className={`${selectClass} w-full`} value={form.language} onChange={(event) => setForm({ ...form, language: event.target.value })}>
+                <option value="en">English</option><option value="nl">Dutch</option><option value="fr">French</option>
+              </select>
+            </div>
+            <div className="space-y-1 sm:col-span-2 lg:col-span-4">
+              <Label htmlFor="ap-topics">Topics for posts and newsletters, one per line</Label>
+              <Textarea id="ap-topics" rows={4} value={form.topics} placeholder="Empty: Autopilot uses its own list about subscriptions, plus what people search for on Google." onChange={(event) => setForm({ ...form, topics: event.target.value })} />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-4">
+              <Button type="submit" size="sm" disabled={!formChanged || saveConfig.isPending}>Save</Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Run log</CardTitle>
+          <CardDescription>The last 14 runs.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4 text-sm">
+          {!data.runs?.length && <p className="text-muted-foreground">No runs yet.{enabled ? " The first one is tomorrow morning, or press Run now." : " Turn Autopilot on to start."}</p>}
+          {(data.runs ?? []).map((run: any) => (
+            <div key={run.id} className="space-y-2 border-b pb-3 last:border-0 last:pb-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{formatDateTime(run.createdAt)}</span>
+                <span className="text-muted-foreground">{run.trigger === "admin" ? "Run now" : "Daily run"}</span>
+                <Badge variant="outline" className={(TASK_STATUS[run.status] ?? TASK_STATUS.skipped).tone}>{run.status === "done" ? "Finished" : (TASK_STATUS[run.status] ?? TASK_STATUS.skipped).label}</Badge>
+                {run.digestSentAt && <span className="text-muted-foreground">Email sent</span>}
+              </div>
+              {run.error && <p className="text-red-700">{run.error}</p>}
+              {run.tasks.length ? (
+                <ul className="space-y-1">
+                  {run.tasks.map((task: any, index: number) => (
+                    <li key={`${task.kind}-${index}`} className="flex flex-wrap items-start gap-2">
+                      <Badge variant="outline" className={(TASK_STATUS[task.status] ?? TASK_STATUS.skipped).tone}>{(TASK_STATUS[task.status] ?? TASK_STATUS.skipped).label}</Badge>
+                      <span><span className="font-medium">{TASK_LABELS[task.kind] ?? task.kind}:</span> {task.note}{task.url && <> <a className="underline" href={task.url} target="_blank" rel="noreferrer">View</a></>}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : run.status === "done" ? <p className="text-muted-foreground">Nothing was due.</p> : null}
+            </div>
+          ))}
         </CardContent>
       </Card>
     </div>

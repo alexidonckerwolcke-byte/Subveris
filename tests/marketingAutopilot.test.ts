@@ -1,0 +1,495 @@
+import { describe, expect, it } from "vitest";
+import { handleMarketingRequest, type MarketingContext } from "../supabase/functions/api/marketing";
+import {
+  type AutopilotState,
+  buildAutopilotDigest,
+  parseAutopilotUpdate,
+  pickTopic,
+  planAutopilot,
+  postDays,
+  readAutopilotConfig,
+} from "../supabase/functions/api/marketing-autopilot";
+import { encryptToken } from "../supabase/functions/api/marketing-crypto";
+import { makeMarketingFakeDb } from "./helpers/marketingFakeDb";
+
+const ADMIN = "aaaaaaaa-0000-4000-8000-000000000001";
+const SUBSCRIBER = "bbbbbbbb-0000-4000-8000-00000000000a";
+const TOKEN_KEY = Buffer.alloc(32, 3).toString("base64");
+const DAY = 86_400_000;
+// A Wednesday: a posting day with the default 3 posts a week (Mon, Wed, Fri).
+const WEDNESDAY = new Date("2026-12-16T07:41:00Z");
+
+const json = (body: unknown, init?: ResponseInit) =>
+  new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json" } });
+const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
+
+// ---------------------------------------------------------------------------
+// The manager's decisions (pure)
+// ---------------------------------------------------------------------------
+
+function state(overrides: Partial<AutopilotState> = {}): AutopilotState {
+  return {
+    now: WEDNESDAY,
+    config: readAutopilotConfig({ enabled: true }),
+    modes: { content: "approval", social: "automatic", seo: "approval", leads: "approval", influencer: "approval", email: "approval" },
+    llm: true,
+    linkedinConnected: true,
+    searchConsole: true,
+    youtube: true,
+    influencerQueries: 2,
+    newsletterSetupMissing: [],
+    subscribers: 40,
+    postsToday: 0,
+    recentTopics: [],
+    waitingPosts: 0,
+    searchQueries: [],
+    lastNewsletterSentAt: new Date(WEDNESDAY.getTime() - 40 * DAY).toISOString(),
+    newsletterEverSent: true,
+    openNewsletter: null,
+    lastSeoRunAt: new Date(WEDNESDAY.getTime() - 2 * DAY).toISOString(),
+    lastInfluencerRunAt: new Date(WEDNESDAY.getTime() - 2 * DAY).toISOString(),
+    followUps: [],
+    newLeads: [],
+    pendingSeoTasks: 0,
+    advice: [],
+    ...overrides,
+  };
+}
+
+const kinds = (plan: ReturnType<typeof planAutopilot>) => plan.tasks.map((task) => task.kind);
+const skippedReason = (plan: ReturnType<typeof planAutopilot>, kind: string) => plan.skipped.find((item) => item.kind === kind);
+
+describe("Autopilot settings", () => {
+  it("starts off, with safe defaults", () => {
+    expect(readAutopilotConfig(undefined)).toEqual({
+      enabled: false, hold: false, autoNewsletter: true, autoLimits: true, digest: true,
+      postsPerWeek: 3, newsletterEveryDays: 28, aiCallsPerRun: 8, language: "en", topics: [],
+    });
+    // Out-of-range stored values fall back to the defaults.
+    expect(readAutopilotConfig({ postsPerWeek: 50, newsletterEveryDays: 2, language: "de" })).toMatchObject({ postsPerWeek: 3, newsletterEveryDays: 28, language: "en" });
+  });
+
+  it("validates changes and never lets the settings form lift the stop switch", () => {
+    const current = readAutopilotConfig({ enabled: false, hold: true });
+    expect(parseAutopilotUpdate({ postsPerWeek: 8 }, current)).toMatchObject({ ok: false });
+    expect(parseAutopilotUpdate({ postsPerWeek: 2.5 }, current)).toMatchObject({ ok: false });
+    expect(parseAutopilotUpdate({ language: "de" }, current)).toMatchObject({ ok: false });
+    expect(parseAutopilotUpdate({ enabled: "yes" }, current)).toMatchObject({ ok: false });
+    expect(parseAutopilotUpdate({ topics: "Free trials" }, current)).toMatchObject({ ok: false });
+    const ok = parseAutopilotUpdate({ enabled: true, hold: false, postsPerWeek: 5, topics: ["  Free   trials ", "free trials", "", "Family plans"] }, current);
+    expect(ok).toEqual({ ok: true, value: { ...current, enabled: true, postsPerWeek: 5, topics: ["Free trials", "Family plans"] } });
+    if (ok.ok) expect(ok.value.hold).toBe(true);
+  });
+
+  it("spreads posts over the week", () => {
+    expect(postDays(0)).toEqual([]);
+    expect(postDays(3)).toEqual([1, 3, 5]);
+    expect(postDays(7)).toHaveLength(7);
+  });
+
+  it("picks search terms first, skips recent topics and reuses the oldest one last", () => {
+    expect(pickTopic(["A", "B"], ["cancel netflix"], [])).toBe("What people search for: cancel netflix");
+    expect(pickTopic(["A", "B"], [], ["A"])).toBe("B");
+    // Everything used: the one used longest ago (last in the newest-first list) comes back.
+    expect(pickTopic(["A", "B", "C"], [], ["C", "A", "B"])).toBe("B");
+  });
+});
+
+describe("Autopilot plan", () => {
+  it("publishes a LinkedIn post by itself only when LinkedIn is connected and Social is on Automatic", () => {
+    const auto = planAutopilot(state());
+    expect(auto.tasks.find((task) => task.kind === "linkedin_post")).toMatchObject({ publish: true, agent: "social" });
+
+    const approval = planAutopilot(state({ modes: { ...state().modes, social: "approval" } }));
+    expect(approval.tasks.find((task) => task.kind === "linkedin_post")).toMatchObject({ publish: false });
+
+    const notConnected = planAutopilot(state({ linkedinConnected: false }));
+    expect(notConnected.tasks.find((task) => task.kind === "linkedin_post")).toMatchObject({ publish: false });
+    expect(notConnected.tasks.find((task) => task.kind === "linkedin_post")!.reason).toContain("post it by hand");
+  });
+
+  it("does not post on other days, twice a day, while drafts pile up, or without AI", () => {
+    const thursday = planAutopilot(state({ now: new Date("2026-12-17T07:41:00Z") }));
+    expect(kinds(thursday)).not.toContain("linkedin_post");
+    expect(skippedReason(thursday, "linkedin_post")!.reason).toBe("Not a posting day. Next post: Friday.");
+
+    expect(skippedReason(planAutopilot(state({ postsToday: 1 })), "linkedin_post")!.reason).toContain("already done");
+
+    const piled = planAutopilot(state({ linkedinConnected: false, waitingPosts: 3 }));
+    expect(kinds(piled)).not.toContain("linkedin_post");
+    expect(skippedReason(piled, "linkedin_post")).toMatchObject({ blocker: true });
+
+    const noAi = planAutopilot(state({ llm: false }));
+    expect(kinds(noAi)).not.toContain("linkedin_post");
+    expect(skippedReason(noAi, "linkedin_post")).toMatchObject({ blocker: true });
+
+    expect(kinds(planAutopilot(state({ modes: { ...state().modes, social: "manual" } })))).not.toContain("linkedin_post");
+  });
+
+  it("sends a newsletter by itself only after one was sent by hand", () => {
+    const first = planAutopilot(state({ newsletterEverSent: false, lastNewsletterSentAt: null }));
+    expect(first.tasks.find((task) => task.kind === "newsletter")).toMatchObject({ send: false });
+    expect(first.tasks.find((task) => task.kind === "newsletter")!.reason).toContain("first one always waits");
+
+    expect(planAutopilot(state()).tasks.find((task) => task.kind === "newsletter")).toMatchObject({ send: true });
+    const off = planAutopilot(state({ config: readAutopilotConfig({ enabled: true, autoNewsletter: false }) }));
+    expect(off.tasks.find((task) => task.kind === "newsletter")).toMatchObject({ send: false });
+  });
+
+  it("waits between newsletters and never writes a second one while one is open", () => {
+    const recent = planAutopilot(state({ lastNewsletterSentAt: new Date(WEDNESDAY.getTime() - 10 * DAY).toISOString() }));
+    expect(kinds(recent)).not.toContain("newsletter");
+    expect(skippedReason(recent, "newsletter")!.reason).toBe("The last newsletter went out 10 days ago. Next one from 2027-01-03.");
+
+    const pending = planAutopilot(state({ openNewsletter: { id: "n1", status: "pending", autopilot: true, error: null } }));
+    expect(kinds(pending)).not.toContain("newsletter");
+    expect(skippedReason(pending, "newsletter")!.reason).toContain("waits for your approval");
+
+    const partly = planAutopilot(state({ openNewsletter: { id: "n1", status: "approved", autopilot: true, error: "200 subscribers left. Press Send again to continue." } }));
+    expect(kinds(partly)[0]).toBe("newsletter_continue");
+    expect(kinds(partly)).not.toContain("newsletter");
+
+    // One the admin approved is theirs to send.
+    const admins = planAutopilot(state({ openNewsletter: { id: "n1", status: "approved", autopilot: false, error: null } }));
+    expect(kinds(admins)).not.toContain("newsletter_continue");
+
+    const noSetup = planAutopilot(state({ newsletterSetupMissing: ["RESEND_API_KEY"] }));
+    expect(skippedReason(noSetup, "newsletter")).toMatchObject({ blocker: true });
+    expect(kinds(planAutopilot(state({ subscribers: 0 })))).not.toContain("newsletter");
+  });
+
+  it("drafts messages to leads for approval, a few per run", () => {
+    const leads = Array.from({ length: 5 }, (_, index) => ({ id: `lead-${index}`, name: `Lead ${index}`, score: 70 }));
+    const plan = planAutopilot(state({ followUps: leads, newLeads: leads }));
+    expect(plan.tasks.find((task) => task.kind === "follow_ups")!.leadIds).toHaveLength(3);
+    expect(plan.tasks.find((task) => task.kind === "first_messages")!.leadIds).toHaveLength(2);
+    expect(plan.tasks.find((task) => task.kind === "first_messages")!.reason).toContain("always waits for your approval");
+  });
+
+  it("keeps to the AI budget of one run", () => {
+    const leads = Array.from({ length: 5 }, (_, index) => ({ id: `lead-${index}`, name: `Lead ${index}`, score: 70 }));
+    const plan = planAutopilot(state({ config: readAutopilotConfig({ enabled: true, aiCallsPerRun: 3 }), followUps: leads, newLeads: leads }));
+    // Post (1) + newsletter (1) + one follow-up fits; first messages wait.
+    expect(kinds(plan)).toEqual(["linkedin_post", "newsletter", "follow_ups"]);
+    expect(plan.tasks.find((task) => task.kind === "follow_ups")!.leadIds).toEqual(["lead-0"]);
+    expect(skippedReason(plan, "first_messages")!.reason).toContain("AI budget");
+  });
+
+  it("catches up on the weekly scans and says what is missing", () => {
+    const overdue = planAutopilot(state({ lastSeoRunAt: null, lastInfluencerRunAt: new Date(WEDNESDAY.getTime() - 9 * DAY).toISOString() }));
+    expect(kinds(overdue)).toEqual(expect.arrayContaining(["seo_scan", "creator_scan"]));
+    expect(kinds(planAutopilot(state()))).not.toContain("seo_scan");
+    const noGoogle = planAutopilot(state({ searchConsole: false, youtube: false, lastSeoRunAt: null }));
+    expect(skippedReason(noGoogle, "seo_scan")).toMatchObject({ blocker: true });
+    expect(skippedReason(noGoogle, "creator_scan")).toMatchObject({ blocker: true });
+  });
+
+  it("applies limit advice only when allowed", () => {
+    const advice = [{ agent: "social", current: 5, suggested: 2, direction: "lower" as const, reason: "x" }];
+    expect(kinds(planAutopilot(state({ advice })))).toContain("limits");
+    const off = planAutopilot(state({ advice, config: readAutopilotConfig({ enabled: true, autoLimits: false }) }));
+    expect(kinds(off)).not.toContain("limits");
+    expect(skippedReason(off, "limits")!.reason).toContain("wait for you");
+  });
+});
+
+describe("Autopilot daily email", () => {
+  it("lists what was done, what needs the admin and what would unlock more", () => {
+    const email = buildAutopilotDigest({
+      day: "2026-12-16",
+      outcomes: [
+        { kind: "linkedin_post", agent: "social", status: "done", note: 'Published a post about "<Free trials>" on LinkedIn.', url: "https://www.linkedin.com/feed/update/1/" },
+        { kind: "follow_ups", agent: "email", status: "waiting", note: "1 follow-up waits for your approval: Ann." },
+      ],
+      blockers: [{ kind: "seo_scan", reason: "Connect Google with Search Console access (Integrations).", blocker: true }],
+      needs: { approvals: 2, outreach: 1, newsletters: 0, seo: 0, posts: 1, ready: 1, followUpsDue: 0 },
+    }, "https://subveris.com/");
+    expect(email.subject).toBe("Subveris Autopilot 2026-12-16: 1 done, 3 items need you");
+    expect(email.text).toContain("LinkedIn post: Published a post");
+    expect(email.text).toContain("1 message to a lead to approve");
+    expect(email.text).toContain("1 approved item to post or send");
+    expect(email.text).toContain("SEO scan: Connect Google");
+    expect(email.text).toContain("https://subveris.com/marketing?tab=approvals");
+    expect(email.html).toContain("&lt;Free trials&gt;");
+    expect(email.html).not.toContain("<Free trials>");
+    expect(email.html).toContain('<a href="https://subveris.com/marketing?tab=approvals"');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The daily job and the admin routes
+// ---------------------------------------------------------------------------
+
+type Sent = { url: string; body: any; headers: Record<string, string> };
+
+async function linkedInRow() {
+  return {
+    provider: "linkedin",
+    status: "connected",
+    account_label: "Alexi",
+    account_id: "urn:li:person:abc123",
+    scopes: ["openid", "profile", "w_member_social"],
+    access_token_encrypted: await encryptToken("linkedin-access", TOKEN_KEY),
+    refresh_token_encrypted: await encryptToken("linkedin-refresh", TOKEN_KEY),
+    token_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+    metadata: {},
+  };
+}
+
+function setup(options: { ctx?: Partial<MarketingContext>; llmText?: string } = {}) {
+  const { db, tables } = makeMarketingFakeDb();
+  const sent: Sent[] = [];
+  const prompts: string[] = [];
+  const fetch = async (url: string, init?: RequestInit) => {
+    const record = { url, body: init?.body ? JSON.parse(String(init.body)) : null, headers: (init?.headers ?? {}) as Record<string, string> };
+    sent.push(record);
+    if (/api\.resend\.com\/emails\/batch$/.test(url)) return jsonResponse({ data: record.body.map((_: unknown, index: number) => ({ id: `re_b${index}` })) });
+    if (/api\.resend\.com\/emails$/.test(url)) return jsonResponse({ id: `re_${sent.length}` });
+    if (/api\.linkedin\.com\/v2\/ugcPosts/.test(url)) return new Response("", { status: 201, headers: { "x-restli-id": "urn:li:share:7000" } });
+    return jsonResponse({ error: "no route" }, 404);
+  };
+  const ctx: MarketingContext = {
+    db,
+    userId: ADMIN,
+    adminUserIds: [ADMIN],
+    json,
+    llm: { name: "test", generate: async (prompt: string) => { prompts.push(prompt); return options.llmText ?? "Subject: Hello\n\nA short text. More at subveris.com"; } },
+    configuredSecrets: [],
+    now: () => new Date(),
+    fetch,
+    tokenKey: TOKEN_KEY,
+    oauthClients: { linkedin: { clientId: "li-client", clientSecret: "li-secret" } },
+    appOrigin: "https://subveris.com",
+    email: { apiKey: "re_test", from: "Subveris <hello@subveris.example>", replyTo: "founder@subveris.example", senderAddress: "Teststraat, Gent, Belgium" },
+    unsubscribeSecret: "unsubscribe-secret-that-is-long-enough-123",
+    apiBaseUrl: "https://project.supabase.co/functions/v1/api",
+    getUserEmail: async (id) => (id === ADMIN ? "founder@subveris.example" : id === SUBSCRIBER ? "reader@example.org" : null),
+    ...options.ctx,
+  };
+  const call = async (method: string, path: string, body?: unknown, extra: Partial<MarketingContext> = {}) => {
+    const url = new URL(`https://subveris.test${path}`);
+    const req = new Request(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const res = await handleMarketingRequest(req, url.pathname, url, { ...ctx, ...extra });
+    const text = await res!.text();
+    return { status: res!.status, body: text ? JSON.parse(text) : null };
+  };
+  const job = () => call("POST", "/marketing/jobs/autopilot", {}, { isJob: true, userId: null });
+  const turnOn = (settings: Record<string, unknown> = {}) => call("POST", "/marketing/autopilot/config", { enabled: true, postsPerWeek: 7, ...settings });
+  // The job's answer carries no notes (public log); the stored run has them.
+  const storedTasks = () => (tables.marketing_autopilot_runs.find((row) => row.trigger === "schedule")?.tasks ?? []) as any[];
+  const digests = () => sent.filter((item) => /emails$/.test(item.url) && String(item.body?.subject ?? "").startsWith("Subveris Autopilot"));
+  return { ctx, tables, call, job, turnOn, sent, prompts, digests, storedTasks };
+}
+
+describe("Autopilot job", () => {
+  it("only runs for the scheduled job key, and does nothing while off or stopped", async () => {
+    const { call, job, turnOn, tables } = setup();
+    expect((await call("POST", "/marketing/jobs/autopilot", {})).status).toBe(403);
+    expect((await job()).body).toMatchObject({ status: "skipped", reason: expect.stringContaining("Autopilot is off") });
+    await turnOn();
+    expect((await call("POST", "/marketing/autopilot/hold", { hold: true })).status).toBe(200);
+    expect((await job()).body).toMatchObject({ status: "skipped", reason: expect.stringContaining("Marketing is stopped") });
+    expect(tables.marketing_autopilot_runs).toHaveLength(0);
+    expect(tables.marketing_actions).toHaveLength(0);
+  });
+
+  it("writes and publishes the day's LinkedIn post, then mails the admin what it did", async () => {
+    const { call, job, turnOn, tables, sent, digests, prompts, storedTasks } = setup();
+    tables.marketing_integrations.push(await linkedInRow());
+    expect((await call("POST", "/marketing/settings", { agent: "social", mode: "automatic" })).status).toBe(200);
+    await turnOn({ topics: ["Free trials that renew"] });
+
+    const result = await job();
+    expect(result.status).toBe(200);
+    expect(result.body.status).toBe("done");
+    expect(result.body.tasks).toEqual([{ kind: "linkedin_post", status: "done" }]);
+    const post = storedTasks().find((task: any) => task.kind === "linkedin_post");
+    expect(post).toMatchObject({ status: "done", url: "https://www.linkedin.com/feed/update/urn:li:share:7000/" });
+    expect(prompts[0]).toContain("Topic: Free trials that renew");
+
+    const action = tables.marketing_actions.find((row) => row.platform === "linkedin")!;
+    expect(action).toMatchObject({ agent: "social", status: "executed", execution: "connected", decision_note: "Approved by Autopilot", metadata: expect.objectContaining({ autopilot: true, topic: "Free trials that renew" }) });
+    // The published text carries the campaign tag of the post.
+    const published = sent.find((item) => /ugcPosts/.test(item.url))!;
+    expect(published.body.specificContent["com.linkedin.ugc.ShareContent"].shareCommentary.text).toContain(`utm_campaign=mkt-social-${action.id.slice(0, 8)}`);
+
+    expect(digests()).toHaveLength(1);
+    expect(digests()[0].body.to).toEqual(["founder@subveris.example"]);
+    expect(digests()[0].body.text).toContain("LinkedIn post: Published a post");
+    expect(tables.marketing_autopilot_runs[0]).toMatchObject({ trigger: "schedule", status: "done" });
+    expect(tables.marketing_autopilot_runs[0].digest_sent_at).toBeTruthy();
+
+    // The job runs once a day; Run now does not post a second time.
+    expect((await job()).body).toMatchObject({ status: "skipped", reason: expect.stringContaining("already ran today") });
+    const again = await call("POST", "/marketing/autopilot/run");
+    expect(again.body.status).toBe("done");
+    expect(again.body.tasks.find((task: any) => task.kind === "linkedin_post")).toBeUndefined();
+    expect(again.body.skipped.find((task: any) => task.kind === "linkedin_post").reason).toContain("already done");
+    expect(sent.filter((item) => /ugcPosts/.test(item.url))).toHaveLength(1);
+  });
+
+  it("queues the post for approval while the Social agent is on Approval", async () => {
+    const { job, turnOn, tables, sent, storedTasks } = setup();
+    tables.marketing_integrations.push(await linkedInRow());
+    await turnOn();
+    const result = await job();
+    expect(result.body.tasks.find((task: any) => task.kind === "linkedin_post")).toMatchObject({ status: "waiting" });
+    expect(storedTasks().find((task: any) => task.kind === "linkedin_post").note).toContain("It waits for your approval.");
+    expect(tables.marketing_actions.find((row) => row.platform === "linkedin")).toMatchObject({ status: "pending" });
+    expect(sent.some((item) => /ugcPosts/.test(item.url))).toBe(false);
+  });
+
+  it("hands the post over for posting by hand while LinkedIn is not connected", async () => {
+    const { job, turnOn, tables, sent, storedTasks } = setup();
+    await turnOn();
+    await job();
+    expect(storedTasks().find((task: any) => task.kind === "linkedin_post")).toMatchObject({ status: "waiting", note: expect.stringContaining("post it on LinkedIn yourself") });
+    expect(tables.marketing_actions.find((row) => row.platform === "linkedin")).toMatchObject({ status: "pending" });
+    expect(sent.some((item) => /linkedin/.test(item.url))).toBe(false);
+  });
+
+  it("keeps the first newsletter for the admin and sends later ones by itself", async () => {
+    const first = setup();
+    first.tables.notification_preferences.push({ user_id: SUBSCRIBER, product_news: true });
+    await first.turnOn({ postsPerWeek: 0 });
+    const firstRun = await first.job();
+    expect(firstRun.body.tasks.find((task: any) => task.kind === "newsletter")).toMatchObject({ status: "waiting" });
+    expect(first.tables.marketing_actions.find((row) => row.platform === "newsletter")).toMatchObject({ status: "pending" });
+    expect(first.sent.some((item) => /emails\/batch$/.test(item.url))).toBe(false);
+    expect(first.digests()[0].body.text).toContain("1 newsletter to approve");
+
+    const later = setup();
+    later.tables.notification_preferences.push({ user_id: SUBSCRIBER, product_news: true });
+    later.tables.marketing_email_sends.push({ id: "old-send", action_id: "old-action", recipient_email: "reader@example.org", kind: "newsletter", status: "sent", created_at: new Date(Date.now() - 40 * DAY).toISOString() });
+    await later.turnOn({ postsPerWeek: 0 });
+    await later.job();
+    expect(later.storedTasks().find((task: any) => task.kind === "newsletter")).toMatchObject({ status: "done", note: expect.stringContaining("Sent to 1 subscriber") });
+    const batch = later.sent.find((item) => /emails\/batch$/.test(item.url))!;
+    expect(batch.body).toHaveLength(1);
+    expect(batch.body[0].to).toEqual(["reader@example.org"]);
+    expect(later.tables.marketing_actions.find((row) => row.platform === "newsletter")).toMatchObject({ status: "executed" });
+  });
+
+  it("drafts one follow-up and first messages for approval, and never emails a lead itself", async () => {
+    const { call, job, turnOn, tables, sent, storedTasks } = setup();
+    const past = new Date(Date.now() - DAY).toISOString();
+    tables.marketing_leads.push(
+      { id: "aaaa0001-0000-4000-8000-000000000001", name: "Due Dana", kind: "person", email: "dana@example.org", status: "contacted", score: 40, next_follow_up_at: past, topics: [] },
+      { id: "aaaa0002-0000-4000-8000-000000000002", name: "Twice Tom", kind: "person", email: "tom@example.org", status: "contacted", score: 40, next_follow_up_at: past, topics: [] },
+      { id: "aaaa0003-0000-4000-8000-000000000003", name: "New Nina", kind: "creator", email: null, platform: "youtube", status: "new", score: 75, next_follow_up_at: null, topics: [] },
+      { id: "aaaa0004-0000-4000-8000-000000000004", name: "Low Lars", kind: "person", email: "lars@example.org", status: "new", score: 20, next_follow_up_at: null, topics: [] },
+      { id: "aaaa0005-0000-4000-8000-000000000005", name: "Blocked Bo", kind: "person", email: "bo@example.org", status: "new", score: 90, next_follow_up_at: null, topics: [] },
+    );
+    tables.marketing_suppressions.push({ email: "bo@example.org", reason: "unsubscribed" });
+    const tenDaysAgo = new Date(Date.now() - 10 * DAY).toISOString();
+    tables.marketing_email_sends.push(
+      { id: "s1", lead_id: "aaaa0001-0000-4000-8000-000000000001", kind: "outreach", status: "sent", recipient_email: "dana@example.org", created_at: tenDaysAgo },
+      { id: "s2", lead_id: "aaaa0002-0000-4000-8000-000000000002", kind: "outreach", status: "sent", recipient_email: "tom@example.org", created_at: tenDaysAgo },
+      { id: "s3", lead_id: "aaaa0002-0000-4000-8000-000000000002", kind: "outreach", status: "sent", recipient_email: "tom@example.org", created_at: tenDaysAgo },
+    );
+    await turnOn({ postsPerWeek: 0 });
+    const run = await job();
+    expect(storedTasks().find((task: any) => task.kind === "follow_ups")).toMatchObject({ status: "waiting", note: expect.stringContaining("Due Dana") });
+    expect(storedTasks().find((task: any) => task.kind === "first_messages")).toMatchObject({ status: "waiting", note: expect.stringContaining("New Nina") });
+    // The job's answer ends up in a public GitHub Actions log: no lead names in it.
+    expect(JSON.stringify(run.body)).not.toMatch(/Dana|Nina|example\.org/);
+    const drafts = tables.marketing_actions.filter((row) => row.action_type === "outreach_message");
+    expect(drafts.map((row) => row.title).sort()).toEqual(["Follow-up to Due Dana", "Message to New Nina"]);
+    expect(drafts.every((row) => row.status === "pending")).toBe(true);
+    expect(drafts.find((row) => row.title === "Message to New Nina")).toMatchObject({ agent: "influencer", platform: "youtube" });
+    // The follow-up date is cleared so the same draft is not written again tomorrow.
+    expect(tables.marketing_leads.find((row) => row.name === "Due Dana")!.next_follow_up_at).toBeNull();
+    // Only the admin's daily email went out.
+    const emails = sent.filter((item) => /api\.resend\.com/.test(item.url));
+    expect(emails).toHaveLength(1);
+    expect(emails[0].body.to).toEqual(["founder@subveris.example"]);
+
+    // Run again (Run now): nothing new is drafted for the same people.
+    const again = await call("POST", "/marketing/autopilot/run");
+    expect(again.body.status).toBe("done");
+    expect(again.body.tasks.filter((task: any) => task.kind === "follow_ups" || task.kind === "first_messages")).toHaveLength(0);
+    expect(tables.marketing_actions.filter((row) => row.action_type === "outreach_message")).toHaveLength(2);
+  });
+
+  it("lowers a daily limit when most items were rejected", async () => {
+    const { job, turnOn, tables, storedTasks } = setup();
+    const decided = new Date(Date.now() - 2 * DAY).toISOString();
+    for (let i = 0; i < 10; i++) {
+      tables.marketing_actions.push({ id: `bbbb000${i}-0000-4000-8000-00000000000${i}`, agent: "social", action_type: "post", platform: "x", title: "Post", body: "x", status: i < 2 ? "approved" : "rejected", execution: "by_hand", decided_at: decided, created_at: decided, metadata: {} });
+    }
+    await turnOn({ postsPerWeek: 0 });
+    await job();
+    expect(storedTasks().find((task: any) => task.kind === "limits")).toMatchObject({ status: "done", note: "Changed daily limits: social 5 to 2." });
+    expect(tables.marketing_settings.find((row) => row.agent === "social")!.daily_limit).toBe(2);
+    expect(tables.marketing_audit_log.some((row) => row.action === "settings.updated" && row.details?.autopilot === true)).toBe(true);
+  });
+
+  it("sends no daily email when it is turned off", async () => {
+    const { job, turnOn, digests, tables } = setup();
+    tables.notification_preferences.push({ user_id: SUBSCRIBER, product_news: true });
+    await turnOn({ postsPerWeek: 0, digest: false });
+    const run = await job();
+    expect(run.body.digest).toEqual({ sent: 0, reason: "The daily email is off." });
+    expect(digests()).toHaveLength(0);
+  });
+});
+
+describe("Autopilot stop switch and admin routes", () => {
+  it("stops every publish and send until resumed", async () => {
+    const { call, tables } = setup();
+    tables.marketing_integrations.push(await linkedInRow());
+    const created = await call("POST", "/marketing/actions", { title: "Launch", body: "We built Subveris.", platform: "linkedin" });
+    await call("POST", "/marketing/actions/update", { id: created.body.action.id, status: "approved" });
+    tables.marketing_leads.push({ id: "cccc0001-0000-4000-8000-000000000001", name: "Eve", kind: "person", email: "eve@example.org", status: "new", score: 50, topics: [] });
+    tables.marketing_actions.push({ id: "cccc0002-0000-4000-8000-000000000002", agent: "email", action_type: "outreach_message", platform: "email", title: "Hi", body: "Subject: Hi\n\nHello", lead_id: "cccc0001-0000-4000-8000-000000000001", status: "approved", execution: "by_hand", metadata: {}, created_at: new Date().toISOString() });
+
+    await call("POST", "/marketing/autopilot/hold", { hold: true });
+    expect(await call("POST", "/marketing/actions/publish", { id: created.body.action.id })).toMatchObject({ status: 423, body: { error: expect.stringContaining("Marketing is stopped") } });
+    expect((await call("POST", "/marketing/actions/send-email", { id: "cccc0002-0000-4000-8000-000000000002" })).status).toBe(423);
+    await call("POST", "/marketing/actions/update", { id: created.body.action.id, publishAt: new Date(Date.now() - 60_000).toISOString() });
+    const due = await call("POST", "/marketing/jobs/publish-due", {}, { isJob: true, userId: null });
+    expect(due.body).toMatchObject({ published: 0, results: [expect.objectContaining({ skipped: true })] });
+    expect(tables.marketing_actions.find((row) => row.id === created.body.action.id)).toMatchObject({ status: "approved" });
+
+    await call("POST", "/marketing/autopilot/hold", { hold: false });
+    expect((await call("POST", "/marketing/actions/publish", { id: created.body.action.id })).status).toBe(200);
+    expect(tables.marketing_audit_log.map((row) => row.action)).toEqual(expect.arrayContaining(["autopilot.stopped", "autopilot.resumed"]));
+  });
+
+  it("shows the plan, what needs the admin and the run log, to admins only", async () => {
+    const { call, job, turnOn, tables } = setup({ ctx: { llm: null } });
+    tables.marketing_actions.push({ id: "dddd0001-0000-4000-8000-000000000001", agent: "seo", action_type: "seo_task", platform: "blog", title: "SEO", body: "x", status: "pending", execution: "by_hand", metadata: {}, created_at: new Date().toISOString() });
+    await turnOn();
+    await job();
+    const page = await call("GET", "/marketing/autopilot");
+    expect(page.status).toBe(200);
+    expect(page.body.config).toMatchObject({ enabled: true, postsPerWeek: 7 });
+    expect(page.body.needs).toMatchObject({ approvals: 1, seo: 1 });
+    expect(page.body.preview.skipped.find((item: any) => item.kind === "linkedin_post")).toMatchObject({ blocker: true, reason: expect.stringContaining("GEMINI_API_KEY") });
+    expect(page.body.runs).toHaveLength(1);
+    expect(page.body.runs[0]).toMatchObject({ trigger: "schedule", status: "done" });
+    expect(page.body.schedule).toBe("every day at 07:41 UTC");
+
+    expect((await call("GET", "/marketing/autopilot", undefined, { userId: "eeeeeeee-0000-4000-8000-000000000001" })).status).toBe(403);
+    expect((await call("POST", "/marketing/autopilot/config", { postsPerWeek: 9 })).status).toBe(400);
+    expect((await call("POST", "/marketing/autopilot/hold", { hold: "yes" })).status).toBe(400);
+  });
+
+  it("refuses Run now while off", async () => {
+    const { call, tables } = setup();
+    const run = await call("POST", "/marketing/autopilot/run");
+    expect(run.body).toMatchObject({ status: "skipped", reason: expect.stringContaining("Autopilot is off") });
+    expect(tables.marketing_autopilot_runs).toHaveLength(0);
+  });
+
+  it("retries a scheduled run that failed earlier the same day", async () => {
+    const { job, turnOn, tables } = setup();
+    await turnOn({ postsPerWeek: 0 });
+    tables.marketing_autopilot_runs.push({ id: "eeee0001-0000-4000-8000-000000000001", day: new Date().toISOString().slice(0, 10), trigger: "schedule", status: "failed", tasks: [], summary: {}, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+    const run = await job();
+    expect(run.body.status).toBe("done");
+    expect(tables.marketing_autopilot_runs).toHaveLength(1);
+    expect(tables.marketing_autopilot_runs[0].status).toBe("done");
+  });
+});

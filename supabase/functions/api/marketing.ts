@@ -70,6 +70,21 @@ import {
   utmFor,
   weekStart,
 } from "./marketing-reports.ts";
+import {
+  autoLimitValue,
+  type AutopilotConfig,
+  type AutopilotLeadRef,
+  type AutopilotState,
+  buildAutopilotDigest,
+  FIRST_MESSAGE_MIN_SCORE,
+  type NeedsYou,
+  needsYouTotal,
+  type PlannedTask,
+  parseAutopilotUpdate,
+  planAutopilot,
+  readAutopilotConfig,
+  type TaskOutcome,
+} from "./marketing-autopilot.ts";
 
 type Json = (body: unknown, init?: ResponseInit) => Response;
 
@@ -707,6 +722,7 @@ function startOfUtcDay(date: Date): string {
 async function publishAction(ctx: MarketingContext, row: any, trigger: "admin" | "automatic" | "schedule"): Promise<{ ok: boolean; action: any; error?: string; status?: number }> {
   const now = ctx.now ? ctx.now() : new Date();
   if (row.status !== "approved") return { ok: false, action: mapAction(row), error: "Only approved items can be published", status: 409 };
+  if (await marketingHeld(ctx.db)) return { ok: false, action: mapAction(row), error: HELD_MESSAGE, status: 423 };
   const provider = row.platform ? PUBLISHERS[row.platform] : undefined;
   if (!provider || row.action_type !== "post") return { ok: false, action: mapAction(row), error: "Subveris cannot publish to this platform. Post it by hand.", status: 409 };
   const settings = await getSettings(ctx.db);
@@ -976,6 +992,7 @@ async function sendOutreachEmail(ctx: MarketingContext, row: any) {
   const missing = emailSetupMissing(ctx, "outreach");
   if (missing.length) return setupError(json, missing);
   if (row.status !== "approved") return json({ error: "Approve the message before sending it." }, { status: 409 });
+  if (await marketingHeld(db)) return json({ error: HELD_MESSAGE }, { status: 423 });
   if (row.action_type !== "outreach_message" || !row.lead_id) return json({ error: "Only messages to a lead can be sent as email." }, { status: 409 });
   const { data: lead, error: leadError } = await db.from("marketing_leads").select("*").eq("id", row.lead_id).maybeSingle();
   if (leadError) throw leadError;
@@ -1079,6 +1096,7 @@ async function sendNewsletter(ctx: MarketingContext, row: any, test: boolean) {
   }
 
   if (row.status !== "approved") return json({ error: "Approve the newsletter before sending it." }, { status: 409 });
+  if (await marketingHeld(db)) return json({ error: HELD_MESSAGE }, { status: 423 });
   const since = new Date(now.getTime() - NEWSLETTER_MIN_GAP_DAYS * 86_400_000).toISOString();
   const { data: recent, error: recentError } = await db.from("marketing_email_sends").select("action_id, created_at").eq("kind", "newsletter").eq("status", "sent").gte("created_at", since);
   if (recentError) throw recentError;
@@ -1143,13 +1161,15 @@ const ADVICE_WINDOW_DAYS = 30;
 const CAMPAIGN_LOOKBACK_DAYS = 120;
 const ATTRIBUTION_MAX_DAYS = 30;
 
-async function readConfig(db: any, key: "weekly_report" | "ai_prices"): Promise<Record<string, unknown>> {
+type ConfigKey = "weekly_report" | "ai_prices" | "autopilot";
+
+async function readConfig(db: any, key: ConfigKey): Promise<Record<string, unknown>> {
   const { data, error } = await db.from("marketing_config").select("value").eq("key", key).maybeSingle();
   if (error) throw error;
   return data?.value && typeof data.value === "object" ? data.value : {};
 }
 
-async function writeConfig(ctx: MarketingContext, key: "weekly_report" | "ai_prices", value: Record<string, unknown>) {
+async function writeConfig(ctx: MarketingContext, key: ConfigKey, value: Record<string, unknown>) {
   const { error } = await ctx.db.from("marketing_config").upsert({ key, value, updated_by: ctx.userId, updated_at: nowOf(ctx).toISOString() }, { onConflict: "key" });
   if (error) throw error;
 }
@@ -1312,6 +1332,400 @@ async function runWeeklyReportJob(ctx: MarketingContext) {
   return json({ status, week, recipients: outcome.sent, failed: outcome.errors.length, reason: error ?? undefined });
 }
 
+// ---------------------------------------------------------------------------
+// Phase 5: Autopilot. A daily manager plans the work and each agent does its
+// part. The decisions live in marketing-autopilot.ts; this part reads the
+// state, runs the tasks and records what happened.
+// ---------------------------------------------------------------------------
+
+export const HELD_MESSAGE = "Marketing is stopped: nothing is published or sent. Resume it under Marketing > Autopilot.";
+/** The daily job (GitHub Actions, marketing-autopilot.yml). */
+export const AUTOPILOT_SCHEDULE = "every day at 07:41 UTC";
+/** Tasks that would start after this much time wait for the next run (edge function time limit). */
+const AUTOPILOT_TIME_BUDGET_MS = 110_000;
+const AUTOPILOT_STALE_MS = 30 * 60 * 1000;
+const FOLLOW_UP_GOAL = "Follow up once, politely, on the earlier message they did not answer. Keep it very short, refer to the earlier message, and make it easy to say no.";
+const FIRST_MESSAGE_GOAL = "Ask whether they would like to try Subveris and, if it fits their audience, join the creator program.";
+
+async function marketingHeld(db: any): Promise<boolean> {
+  return readAutopilotConfig(await readConfig(db, "autopilot")).hold;
+}
+
+function isAutopilotItem(row: any): boolean {
+  return row?.metadata?.autopilot === true;
+}
+
+async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): Promise<AutopilotState> {
+  const { db } = ctx;
+  const now = nowOf(ctx);
+  const today = startOfUtcDay(now);
+  const [settings, rows, influencerConfig, actions, outreachActions, newsletterSent, runs, leads, outreachSends, subscribers, resultData] = await Promise.all([
+    getSettings(db),
+    integrationRows(db),
+    getAgentConfig(db, "influencer"),
+    db.from("marketing_actions").select("id, agent, action_type, platform, status, execution, metadata, error, created_at").gte("created_at", new Date(now.getTime() - CAMPAIGN_LOOKBACK_DAYS * DAY_MS).toISOString()).order("created_at", { ascending: false }).limit(5000),
+    db.from("marketing_actions").select("lead_id, status").eq("action_type", "outreach_message").limit(20000),
+    db.from("marketing_email_sends").select("created_at").eq("kind", "newsletter").eq("status", "sent").order("created_at", { ascending: false }).limit(1),
+    db.from("marketing_agent_runs").select("agent, status, created_at").order("created_at", { ascending: false }).limit(200),
+    db.from("marketing_leads").select("id, name, kind, email, platform, status, score, next_follow_up_at").limit(5000),
+    db.from("marketing_email_sends").select("lead_id, status, created_at").eq("kind", "outreach").limit(20000),
+    db.from("notification_preferences").select("user_id").eq("product_news", true).limit(5000),
+    loadResultData(ctx, ADVICE_WINDOW_DAYS),
+  ]);
+  for (const result of [actions, outreachActions, newsletterSent, runs, leads, outreachSends, subscribers]) if (result.error) throw result.error;
+  const actionRows: any[] = actions.data ?? [];
+
+  const autopilotPosts = actionRows.filter((row) => isAutopilotItem(row) && row.action_type === "post" && row.platform !== "newsletter");
+  const recentTopics = actionRows.filter((row) => isAutopilotItem(row) && typeof row.metadata?.topic === "string").map((row) => String(row.metadata.topic));
+  const queryImpressions = new Map<string, number>();
+  for (const row of actionRows) {
+    if (row.agent !== "seo" || row.status === "rejected" || typeof row.metadata?.query !== "string") continue;
+    if (new Date(row.created_at).getTime() < now.getTime() - 60 * DAY_MS) continue;
+    const query = row.metadata.query.trim();
+    if (query) queryImpressions.set(query, Math.max(queryImpressions.get(query) ?? 0, Number(row.metadata.impressions) || 0));
+  }
+  const openNewsletterRow = actionRows.find((row) => row.platform === "newsletter" && (row.status === "pending" || row.status === "approved"));
+  const lastRun = (agent: string) => (runs.data ?? []).find((row: any) => row.agent === agent && row.status !== "failed")?.created_at ?? null;
+
+  // Leads: who is due a follow-up, and who is new and worth a first message.
+  const openLeadIds = new Set<string>();
+  const everMessaged = new Set<string>();
+  for (const row of outreachActions.data ?? []) {
+    if (!row.lead_id) continue;
+    everMessaged.add(row.lead_id);
+    if (row.status === "pending" || row.status === "approved") openLeadIds.add(row.lead_id);
+  }
+  const sendsByLead = new Map<string, number[]>();
+  for (const row of outreachSends.data ?? []) {
+    if (!row.lead_id || row.status === "failed") continue;
+    everMessaged.add(row.lead_id);
+    if (row.status !== "sent") continue;
+    const list = sendsByLead.get(row.lead_id) ?? [];
+    list.push(new Date(row.created_at).getTime());
+    sendsByLead.set(row.lead_id, list);
+  }
+  const reachable = (lead: any) => Boolean(lead.email || lead.platform);
+  const followCandidates = (leads.data ?? []).filter((lead: any) => {
+    if (lead.status !== "contacted" || !lead.next_follow_up_at || new Date(lead.next_follow_up_at) > now) return false;
+    if (!reachable(lead) || openLeadIds.has(lead.id)) return false;
+    const sent = sendsByLead.get(lead.id) ?? [];
+    if (sent.length >= OUTREACH_MAX_UNANSWERED) return false;
+    const last = Math.max(0, ...sent);
+    return !last || now.getTime() - last >= OUTREACH_MIN_GAP_DAYS * DAY_MS;
+  });
+  const newCandidates = (leads.data ?? []).filter((lead: any) =>
+    (lead.status === "new" || lead.status === "qualified") && Number(lead.score) >= FIRST_MESSAGE_MIN_SCORE && reachable(lead) && !everMessaged.has(lead.id));
+  const emails = [...followCandidates, ...newCandidates].map((lead: any) => (lead.email ? extractAddress(String(lead.email)) : null)).filter((item): item is string => Boolean(item));
+  const suppressed = emails.length ? await suppressedSet(db, emails) : new Set<string>();
+  const allowed = (lead: any) => !lead.email || !suppressed.has(extractAddress(String(lead.email)) ?? "");
+  const ref = (lead: any): AutopilotLeadRef => ({ id: lead.id, name: lead.name, score: Number(lead.score) || 0 });
+
+  return {
+    now,
+    config,
+    modes: Object.fromEntries(AGENTS.map((agent) => [agent, settings[agent].mode])),
+    llm: Boolean(ctx.llm),
+    linkedinConnected: connectedPublishers(rows).includes("linkedin"),
+    searchConsole: hasGoogleScope(rows, GOOGLE_SCOPES.searchConsole),
+    youtube: hasGoogleScope(rows, GOOGLE_SCOPES.youtube),
+    influencerQueries: readInfluencerConfig(influencerConfig).queries.length,
+    newsletterSetupMissing: [...emailSetupMissing(ctx, "newsletter"), ...(ctx.getUserEmail ? [] : ["(user emails cannot be read on this server)"])],
+    subscribers: (subscribers.data ?? []).length,
+    postsToday: autopilotPosts.filter((row) => row.created_at >= today).length,
+    recentTopics,
+    waitingPosts: autopilotPosts.filter((row) => row.status === "pending" || row.status === "approved").length,
+    searchQueries: Array.from(queryImpressions.entries()).sort((a, b) => b[1] - a[1]).map(([query]) => query),
+    lastNewsletterSentAt: newsletterSent.data?.[0]?.created_at ?? null,
+    newsletterEverSent: Boolean(newsletterSent.data?.length),
+    openNewsletter: openNewsletterRow ? { id: openNewsletterRow.id, status: openNewsletterRow.status, autopilot: isAutopilotItem(openNewsletterRow), error: openNewsletterRow.error ?? null } : null,
+    lastSeoRunAt: lastRun("seo"),
+    lastInfluencerRunAt: lastRun("influencer"),
+    followUps: followCandidates.filter(allowed).sort((a: any, b: any) => String(a.next_follow_up_at).localeCompare(String(b.next_follow_up_at))).map(ref),
+    newLeads: newCandidates.filter(allowed).sort((a: any, b: any) => Number(b.score) - Number(a.score)).map(ref),
+    pendingSeoTasks: actionRows.filter((row) => row.agent === "seo" && row.status === "pending").length,
+    advice: limitAdvice(resultData, settings, now),
+  };
+}
+
+async function needsYou(ctx: MarketingContext): Promise<NeedsYou> {
+  const now = nowOf(ctx);
+  const [pending, approved, leads] = await Promise.all([
+    ctx.db.from("marketing_actions").select("action_type, platform").eq("status", "pending").limit(5000),
+    ctx.db.from("marketing_actions").select("id, publish_at").eq("status", "approved").limit(5000),
+    ctx.db.from("marketing_leads").select("status, next_follow_up_at").limit(5000),
+  ]);
+  for (const result of [pending, approved, leads]) if (result.error) throw result.error;
+  const rows: any[] = pending.data ?? [];
+  return {
+    approvals: rows.length,
+    outreach: rows.filter((row) => row.action_type === "outreach_message").length,
+    newsletters: rows.filter((row) => row.platform === "newsletter").length,
+    seo: rows.filter((row) => row.action_type === "seo_task").length,
+    posts: rows.filter((row) => row.action_type === "post" && row.platform !== "newsletter").length,
+    // Scheduled items go out with the hourly job; the rest waits for a click.
+    ready: (approved.data ?? []).filter((row: any) => !row.publish_at).length,
+    followUpsDue: (leads.data ?? []).filter((row: any) => row.next_follow_up_at && new Date(row.next_follow_up_at) <= now && !["do_not_contact", "won", "lost"].includes(row.status)).length,
+  };
+}
+
+/** Approves an item on behalf of Autopilot. Returns the approved row, or null when it changed meanwhile. */
+async function autopilotApprove(ctx: MarketingContext, id: string) {
+  const stamp = nowOf(ctx).toISOString();
+  const { data, error } = await ctx.db.from("marketing_actions")
+    .update({ status: "approved", decided_at: stamp, decision_note: "Approved by Autopilot", updated_at: stamp })
+    .eq("id", id).eq("status", "pending").select("*").maybeSingle();
+  if (error) throw error;
+  if (data) await audit(ctx, "action.updated", "action", id, { from: "pending", to: "approved", autopilot: true });
+  return data;
+}
+
+async function sendNewsletterResult(ctx: MarketingContext, row: any): Promise<{ ok: boolean; body: any }> {
+  const response = await sendNewsletter(ctx, row, false);
+  let body: any = {};
+  try {
+    body = await response.json();
+  } catch {
+    body = {};
+  }
+  return { ok: response.ok, body };
+}
+
+function newsletterNote(body: any): string {
+  const sent = Number(body?.sent) || 0;
+  const remaining = Number(body?.remaining) || 0;
+  const failed = Number(body?.failed) || 0;
+  return [`Sent to ${sent} ${sent === 1 ? "subscriber" : "subscribers"}`, remaining ? `${remaining} left for the next run` : null, failed ? `${failed} failed and are retried on the next run` : null].filter(Boolean).join("; ") + ".";
+}
+
+async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config: AutopilotConfig): Promise<TaskOutcome> {
+  const { db } = ctx;
+  const base = { kind: task.kind, agent: task.agent, reason: task.reason };
+
+  if (task.kind === "linkedin_post") {
+    const topic = task.topic ?? "Subscriptions";
+    const draft = await generateDraft(ctx, buildContentPrompt({ platform: "linkedin", topic, language: config.language }), { purpose: "linkedin_draft", agent: "social" });
+    if (!draft.ok) return { ...base, status: "failed", note: draft.error };
+    const action = await queueAction(ctx, { agent: "social", actionType: "post", platform: "linkedin", title: topic, body: draft.text, aiGenerated: true, metadata: { autopilot: true, topic } });
+    if (!task.publish) {
+      const connected = connectedPublishers(await integrationRows(db)).includes("linkedin");
+      return { ...base, status: "waiting", note: `Post ready (topic: ${topic}). ${connected ? "It waits for your approval." : "Approve it, then copy it and post it on LinkedIn yourself."}`, actionIds: [action.id] };
+    }
+    const approved = await autopilotApprove(ctx, action.id);
+    if (!approved) return { ...base, status: "waiting", note: `The post (topic: ${topic}) changed before it could be published. Check Approvals.`, actionIds: [action.id] };
+    const published = await publishAction(ctx, approved, "automatic");
+    if (published.ok) return { ...base, status: "done", note: `Published a post on LinkedIn (topic: ${topic}).`, actionIds: [action.id], url: published.action?.resultUrl ?? null };
+    if (published.status === 429 || published.status === 423) return { ...base, status: "waiting", note: `The post (topic: ${topic}) is approved but not published: ${published.error}`, actionIds: [action.id] };
+    return { ...base, status: "failed", note: `Publishing the post (topic: ${topic}) failed: ${published.error}`, actionIds: [action.id] };
+  }
+
+  if (task.kind === "newsletter") {
+    const topic = task.topic ?? "Subscriptions";
+    const draft = await generateDraft(ctx, buildContentPrompt({ platform: "newsletter", topic, language: config.language }), { purpose: "newsletter_draft", agent: "email" });
+    if (!draft.ok) return { ...base, status: "failed", note: draft.error };
+    const action = await queueAction(ctx, { agent: "email", actionType: "post", platform: "newsletter", title: `Newsletter: ${topic}`.slice(0, 200), body: draft.text, aiGenerated: true, metadata: { autopilot: true, topic } });
+    if (!task.send) {
+      return { ...base, status: "waiting", note: `Newsletter ready (topic: ${topic}). Send yourself a test, approve it and press Send (Approvals).`, actionIds: [action.id] };
+    }
+    const approved = await autopilotApprove(ctx, action.id);
+    if (!approved) return { ...base, status: "waiting", note: "The newsletter changed before it could be sent. Check Approvals.", actionIds: [action.id] };
+    const result = await sendNewsletterResult(ctx, approved);
+    if (!result.ok) return { ...base, status: "failed", note: `The newsletter (topic: ${topic}) was not sent: ${result.body?.error ?? "unknown error"}`, actionIds: [action.id] };
+    return { ...base, status: "done", note: `Newsletter (topic: ${topic}): ${newsletterNote(result.body)}`, actionIds: [action.id] };
+  }
+
+  if (task.kind === "newsletter_continue") {
+    const { data: row, error } = await db.from("marketing_actions").select("*").eq("id", task.actionId).maybeSingle();
+    if (error) throw error;
+    if (!row || row.status !== "approved") return { ...base, status: "skipped", note: "The newsletter is no longer waiting to be sent." };
+    const result = await sendNewsletterResult(ctx, row);
+    if (!result.ok) return { ...base, status: "failed", note: `Sending the rest of the newsletter failed: ${result.body?.error ?? "unknown error"}`, actionIds: [row.id] };
+    return { ...base, status: "done", note: newsletterNote(result.body), actionIds: [row.id] };
+  }
+
+  if (task.kind === "follow_ups" || task.kind === "first_messages") {
+    const followUp = task.kind === "follow_ups";
+    const settings = await getSettings(db);
+    const created: string[] = [];
+    const names: string[] = [];
+    const problems: string[] = [];
+    for (const leadId of task.leadIds ?? []) {
+      const { data: lead, error } = await db.from("marketing_leads").select("*").eq("id", leadId).maybeSingle();
+      if (error) throw error;
+      if (!lead || lead.status === "do_not_contact") continue;
+      const agent: Agent = lead.kind === "creator" ? "influencer" : "email";
+      if (settings[agent].mode === "manual") continue;
+      const draft = await generateDraft(ctx, buildOutreachPrompt(lead, { goal: followUp ? FOLLOW_UP_GOAL : FIRST_MESSAGE_GOAL, language: config.language }), { purpose: followUp ? "follow_up_message" : "outreach_message", agent });
+      if (!draft.ok) {
+        problems.push(draft.error);
+        if (draft.status === 429 || draft.status === 503) break;
+        continue;
+      }
+      const action = await queueAction(ctx, {
+        agent,
+        actionType: "outreach_message",
+        platform: lead.email ? "email" : lead.platform,
+        title: `${followUp ? "Follow-up to" : "Message to"} ${lead.name}`.slice(0, 200),
+        body: draft.text,
+        leadId: lead.id,
+        aiGenerated: true,
+        metadata: { autopilot: true, followUp },
+      });
+      // One follow-up per lead: the date is cleared so the draft is not written again.
+      if (followUp) await db.from("marketing_leads").update({ next_follow_up_at: null, updated_at: nowOf(ctx).toISOString() }).eq("id", lead.id);
+      created.push(action.id);
+      names.push(lead.name);
+    }
+    if (!created.length) return { ...base, status: problems.length ? "failed" : "skipped", note: problems[0] ?? "No lead needed a message after all." };
+    const what = followUp ? "follow-up" : "first message";
+    return { ...base, status: "waiting", note: `${created.length} ${what}${created.length === 1 ? " waits" : "s wait"} for your approval: ${names.join(", ")}.${problems.length ? ` ${problems[0]}` : ""}`, actionIds: created };
+  }
+
+  if (task.kind === "seo_scan" || task.kind === "creator_scan") {
+    const run = task.kind === "seo_scan" ? await runSeoAgent(ctx, "schedule") : await runInfluencerAgent(ctx, "schedule");
+    const summary: any = run.summary ?? {};
+    if (run.status === "failed") return { ...base, status: "failed", note: String(summary.reason ?? "The agent failed.") };
+    if (run.status === "skipped") return { ...base, status: "skipped", note: String(summary.reason ?? "Nothing to do.") };
+    const created = Number(summary.created) || 0;
+    if (task.kind === "seo_scan") {
+      return created
+        ? { ...base, status: "waiting", note: `${created} SEO suggestions wait for you. Page changes are never published by Autopilot.` }
+        : { ...base, status: "done", note: "No new SEO opportunities this week." };
+    }
+    return { ...base, status: "done", note: created ? `Added ${created} creator leads.` : "No new creators matched this week." };
+  }
+
+  if (task.kind === "limits") {
+    const changes: string[] = [];
+    for (const item of task.advice ?? []) {
+      const value = autoLimitValue(item);
+      if (value === null) continue;
+      const stamp = nowOf(ctx).toISOString();
+      const { error } = await db.from("marketing_settings").update({ daily_limit: value, updated_by: null, updated_at: stamp }).eq("agent", item.agent);
+      if (error) throw error;
+      await audit(ctx, "settings.updated", "settings", item.agent, { autopilot: true, dailyLimit: value, before: item.current, reason: item.reason });
+      changes.push(`${item.agent} ${item.current} to ${value}`);
+    }
+    return changes.length ? { ...base, status: "done", note: `Changed daily limits: ${changes.join(", ")}.` } : { ...base, status: "skipped", note: "The limits are already where they should be." };
+  }
+
+  return { ...base, status: "skipped", note: "Unknown task." };
+}
+
+function mapAutopilotRun(row: any) {
+  return {
+    id: row.id,
+    day: row.day,
+    trigger: row.trigger,
+    status: row.status,
+    tasks: Array.isArray(row.tasks) ? row.tasks : [],
+    summary: row.summary ?? {},
+    error: row.error ?? null,
+    digestSentAt: row.digest_sent_at ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at ?? row.created_at,
+  };
+}
+
+/** Claims today's scheduled run, or makes a run for the admin's Run now. Null with a reason when it must not run. */
+async function claimAutopilotRun(ctx: MarketingContext, trigger: "schedule" | "admin", day: string): Promise<{ id: string } | { skip: string }> {
+  const { db } = ctx;
+  const now = nowOf(ctx);
+  const { data: running, error: runningError } = await db.from("marketing_autopilot_runs").select("id, updated_at").eq("status", "running").gte("updated_at", new Date(now.getTime() - AUTOPILOT_STALE_MS).toISOString()).limit(1);
+  if (runningError) throw runningError;
+  if (running?.length) return { skip: "Autopilot is already running. Try again in a few minutes." };
+  const { data, error } = await db.from("marketing_autopilot_runs").insert({ day, trigger, status: "running", created_by: ctx.userId }).select("id").single();
+  if (!error) return { id: data.id };
+  if (error.code !== "23505" || trigger !== "schedule") throw error;
+  const { data: existing, error: readError } = await db.from("marketing_autopilot_runs").select("id, status").eq("day", day).eq("trigger", "schedule").maybeSingle();
+  if (readError) throw readError;
+  // A failed run or one that stopped half-way (status still running, but stale) is tried again.
+  if (!existing || existing.status === "done" || existing.status === "skipped") return { skip: `Autopilot already ran today (${day}).` };
+  const { data: claimed, error: claimError } = await db.from("marketing_autopilot_runs")
+    .update({ status: "running", error: null, updated_at: now.toISOString() })
+    .eq("id", existing.id).eq("status", existing.status).select("id").maybeSingle();
+  if (claimError) throw claimError;
+  return claimed ? { id: claimed.id } : { skip: "Autopilot is already running." };
+}
+
+export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | "admin") {
+  const { db } = ctx;
+  const now = nowOf(ctx);
+  const day = now.toISOString().slice(0, 10);
+  const config = readAutopilotConfig(await readConfig(db, "autopilot"));
+  if (config.hold) return { status: "skipped", reason: HELD_MESSAGE };
+  if (!config.enabled) return { status: "skipped", reason: "Autopilot is off. Turn it on under Marketing > Autopilot." };
+  const claim = await claimAutopilotRun(ctx, trigger, day);
+  if ("skip" in claim) return { status: "skipped", reason: claim.skip };
+  const runId = claim.id;
+  try {
+    const plan = planAutopilot(await autopilotState(ctx, config));
+    const outcomes: TaskOutcome[] = [];
+    const started = Date.now();
+    for (const task of plan.tasks) {
+      if (Date.now() - started > AUTOPILOT_TIME_BUDGET_MS) {
+        outcomes.push({ kind: task.kind, agent: task.agent, reason: task.reason, status: "skipped", note: "Out of time for this run. It is planned again on the next run." });
+        continue;
+      }
+      try {
+        outcomes.push(await runAutopilotTask(ctx, task, config));
+      } catch (error: any) {
+        console.error(`[Marketing] Autopilot task ${task.kind} failed:`, error?.message || error);
+        outcomes.push({ kind: task.kind, agent: task.agent, reason: task.reason, status: "failed", note: "Unexpected error. See the Supabase function logs." });
+      }
+    }
+    const needs = await needsYou(ctx);
+    const blockers = plan.skipped.filter((item) => item.blocker);
+    let digest: { sent: number; reason?: string } = { sent: 0 };
+    const worthEmail = outcomes.some((item) => item.status !== "skipped") || needsYouTotal(needs) > 0;
+    if (!config.digest) digest = { sent: 0, reason: "The daily email is off." };
+    else if (!ctx.email?.apiKey) digest = { sent: 0, reason: "Set the RESEND_API_KEY secret to get the daily email." };
+    else if (!worthEmail) digest = { sent: 0, reason: "Nothing happened and nothing waits for you." };
+    else {
+      const recipients = await adminEmails(ctx);
+      const email = buildAutopilotDigest({ day, outcomes, blockers, needs }, ctx.appOrigin ?? "https://subveris.com");
+      const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
+      const results = await Promise.all(recipients.map((to) => sendOne(fetchImpl, ctx.email!, { to, subject: email.subject, text: email.text, html: email.html, headers: {}, replyTo: null }, `autopilot-${runId}-${to}`)));
+      const sent = results.filter((item) => item.ok).length;
+      digest = recipients.length ? { sent, reason: sent ? undefined : (results.find((item) => !item.ok) as { error: string } | undefined)?.error } : { sent: 0, reason: "No admin email address found." };
+    }
+    const stamp = new Date(Math.max(Date.now(), now.getTime())).toISOString();
+    const summary = { skipped: plan.skipped, needs, digest };
+    const { error } = await db.from("marketing_autopilot_runs").update({ status: "done", tasks: outcomes, summary, error: null, digest_sent_at: digest.sent ? stamp : null, updated_at: stamp }).eq("id", runId);
+    if (error) throw error;
+    await audit(ctx, "autopilot.ran", "autopilot", runId, { trigger, done: outcomes.filter((item) => item.status === "done").length, waiting: outcomes.filter((item) => item.status === "waiting").length, failed: outcomes.filter((item) => item.status === "failed").length });
+    return { status: "done", runId, day, tasks: outcomes, skipped: plan.skipped, needs, digest };
+  } catch (error: any) {
+    const message = String(error?.message || error).slice(0, 2000);
+    await db.from("marketing_autopilot_runs").update({ status: "failed", error: message, updated_at: new Date().toISOString() }).eq("id", runId);
+    throw error;
+  }
+}
+
+async function autopilotPayload(ctx: MarketingContext) {
+  const { db } = ctx;
+  const config = readAutopilotConfig(await readConfig(db, "autopilot"));
+  const [state, needs, runs, settings] = await Promise.all([
+    autopilotState(ctx, config),
+    needsYou(ctx),
+    db.from("marketing_autopilot_runs").select("*").order("created_at", { ascending: false }).limit(14),
+    getSettings(db),
+  ]);
+  if (runs.error) throw runs.error;
+  return {
+    config,
+    schedule: AUTOPILOT_SCHEDULE,
+    preview: planAutopilot(state),
+    needs,
+    runs: (runs.data ?? []).map(mapAutopilotRun),
+    socialMode: settings.social.mode,
+    linkedinConnected: state.linkedinConnected,
+    newsletterEverSent: state.newsletterEverSent,
+    subscribers: state.subscribers,
+    emailReady: Boolean(ctx.email?.apiKey),
+    aiReady: Boolean(ctx.llm),
+  };
+}
+
 /** True when the campaign names an existing item of that agent. */
 async function campaignExists(db: any, campaign: string): Promise<boolean> {
   const parsed = parseCampaign(campaign);
@@ -1336,11 +1750,15 @@ function originAllowed(req: Request, ctx: MarketingContext): boolean {
 /** Maps a missing table or column to the migration that adds it. */
 function databaseSetupError(json: Json, error: any): Response | null {
   const message = String(error?.message || error);
+  const all = "Run supabase/marketing-migrations-all.sql in the Supabase SQL editor (it only adds what is missing)";
   if (error?.code === "42703" || /column .* does not exist|Could not find the '.*' column/i.test(message)) {
-    return json({ error: "The database is missing newer marketing columns. Run the marketing migrations in Supabase, in order, up to 20261216_220000_marketing_phase4.sql." }, { status: 503 });
+    return json({ error: `The database is missing newer marketing columns. ${all}, or the migrations in order up to 20261217_000000_marketing_autopilot.sql.` }, { status: 503 });
   }
   if (error?.code === "42P01" || /relation .*marketing_.* does not exist|Could not find the table/i.test(message)) {
-    return json({ error: "Marketing tables are missing. Run the marketing migrations in Supabase, in order: 20261216_000000_marketing_platform.sql, 20261216_120000_marketing_phase2.sql, 20261216_180000_marketing_phase3.sql, 20261216_220000_marketing_phase4.sql." }, { status: 503 });
+    return json({ error: `Marketing tables are missing. ${all}, or the migrations in order: 20261216_000000_marketing_platform.sql, 20261216_120000_marketing_phase2.sql, 20261216_180000_marketing_phase3.sql, 20261216_220000_marketing_phase4.sql, 20261217_000000_marketing_autopilot.sql.` }, { status: 503 });
+  }
+  if (error?.code === "23514" && /marketing_config_key_check/.test(message)) {
+    return json({ error: `Autopilot settings cannot be saved yet. ${all}, or 20261217_000000_marketing_autopilot.sql.` }, { status: 503 });
   }
   return null;
 }
@@ -1430,6 +1848,23 @@ async function handlePublicMarketingRoute(req: Request, pathname: string, url: U
     }
   }
 
+  if (pathname === "/marketing/jobs/autopilot") {
+    if (!ctx.isJob) return json({ error: "Forbidden" }, { status: 403 });
+    if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+    if (!db) return json({ error: "Database unavailable" }, { status: 503 });
+    try {
+      const result: any = await runAutopilot(ctx, "schedule");
+      // The job log is public (GitHub Actions on a public repository): no notes,
+      // which can name leads. The full run is under Marketing > Autopilot.
+      if (Array.isArray(result.tasks)) result.tasks = result.tasks.map((task: TaskOutcome) => ({ kind: task.kind, status: task.status }));
+      if (result.needs) result.needs = { total: needsYouTotal(result.needs) };
+      return json(result);
+    } catch (error: any) {
+      console.error("[Marketing] Autopilot failed:", error?.message || error);
+      return databaseSetupError(json, error) ?? json({ status: "failed", reason: "Unexpected error; see the function logs." }, { status: 500 });
+    }
+  }
+
   // A visit from a tagged campaign link. Only a count per campaign and day is
   // stored: no cookie, visitor id or IP address.
   if (pathname === "/marketing/visit") {
@@ -1509,8 +1944,8 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       for (const row of data ?? []) {
         if (!row.publish_at) continue;
         const result = await publishAction(ctx, row, "schedule");
-        // 429 = daily limit reached: it stays approved and goes out on a later run.
-        results.push({ id: row.id, ok: result.ok, skipped: result.status === 429, error: result.error ?? null });
+        // 429 = daily limit reached, 423 = marketing is stopped: it stays approved and goes out on a later run.
+        results.push({ id: row.id, ok: result.ok, skipped: result.status === 429 || result.status === 423, error: result.error ?? null });
       }
       return json({ checked: (data ?? []).length, published: results.filter((item) => item.ok).length, results });
     } catch (error: any) {
@@ -2024,6 +2459,34 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
         },
         redirectUri: oauthRedirectUri(ctx.appOrigin ?? "https://subveris.com"),
       });
+    }
+
+    // ---- Autopilot (Phase 5) ---------------------------------------------
+    if (pathname === "/marketing/autopilot" && method === "GET") {
+      return json(await autopilotPayload(ctx));
+    }
+
+    if (pathname === "/marketing/autopilot/config" && method === "POST") {
+      const current = readAutopilotConfig(await readConfig(db, "autopilot"));
+      const parsed = parseAutopilotUpdate(await readBody(req), current);
+      if (!parsed.ok) return json({ error: parsed.error }, { status: 400 });
+      await writeConfig(ctx, "autopilot", { ...parsed.value });
+      const changed = Object.keys(parsed.value).filter((key) => JSON.stringify((parsed.value as any)[key]) !== JSON.stringify((current as any)[key]));
+      await audit(ctx, "config.autopilot", "config", "autopilot", { changed, enabled: parsed.value.enabled });
+      return json({ config: parsed.value });
+    }
+
+    if (pathname === "/marketing/autopilot/hold" && method === "POST") {
+      const body = await readBody(req);
+      if (typeof body?.hold !== "boolean") return json({ error: "Send hold: true or false" }, { status: 400 });
+      const current = readAutopilotConfig(await readConfig(db, "autopilot"));
+      await writeConfig(ctx, "autopilot", { ...current, hold: body.hold });
+      await audit(ctx, body.hold ? "autopilot.stopped" : "autopilot.resumed", "config", "autopilot", {});
+      return json({ config: { ...current, hold: body.hold } });
+    }
+
+    if (pathname === "/marketing/autopilot/run" && method === "POST") {
+      return json(await runAutopilot(ctx, "admin"));
     }
 
     // ---- Results (Phase 4) ------------------------------------------------

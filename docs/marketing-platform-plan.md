@@ -1,6 +1,6 @@
 # Subveris marketing platform: audit and implementation plan
 
-Status: Phases 1 to 4 built (see sections 6 to 9). The `api` function deploys itself from main once `SUPABASE_ACCESS_TOKEN` is set (section 10).
+Status: Phases 1 to 4 and Autopilot (Phase 5) built (see sections 6 to 9 and 11). The `api` function deploys itself from main once `SUPABASE_ACCESS_TOKEN` is set (section 10).
 Last updated: 2026-12-16.
 
 ## 1. Audit of the existing codebase
@@ -271,3 +271,30 @@ Setup, once:
 2. GitHub → the repository → Settings → Environments → production → add the secret `SUPABASE_ACCESS_TOKEN` with that token.
 
 The workflow does not run database migrations. Run new files from `supabase/migrations` in the Supabase SQL editor; the marketing page names any that are missing.
+
+## 11. Phase 5: Autopilot
+
+A daily manager plans the marketing work and hands each task to the agent that owns it. Code: `supabase/functions/api/marketing-autopilot.ts` (the decisions, pure functions) and the Autopilot part of `marketing.ts` (state, running the tasks, the run log). Admin page: `/marketing` → **Autopilot**.
+
+**When it runs.** `.github/workflows/marketing-autopilot.yml`, every day at 07:41 UTC, calls `POST /marketing/jobs/autopilot` with the admin key. One scheduled run per day (unique index); a failed or stuck run is retried the same day. **Run now** on the page runs it at any time. It starts **off**: press "Turn on Autopilot".
+
+**What the manager plans, in this order** (each step checks the real state first):
+1. Finish a newsletter Autopilot started and could not send in one go.
+2. A LinkedIn post on posting days (0 to 7 a week; 3 = Mon, Wed, Fri). The topic is a search term from recent SEO suggestions, else the next unused topic from your list or the built-in one. Published right away only while LinkedIn is connected and the Social agent is on Automatic ("Publish LinkedIn posts without asking me"); otherwise it waits in Approvals. No new post while 3 earlier ones still wait.
+3. A newsletter every 14 to 90 days (default 28), only to users who turned on product news. The **first** newsletter always waits for you; later ones go out by themselves if "Send newsletters without asking me" is on.
+4. Follow-ups to contacted leads whose follow-up date passed (max 3 a run, one follow-up per lead, never past 2 unanswered emails) and first messages to new leads scoring 50 or more (max 2 a run). **Always drafts for your approval**: Autopilot never emails a lead.
+5. The SEO scan and the creator search when the Monday job did not run for 8 days.
+6. Daily limits from the Results advice, between 1 and 20 ("Adjust daily limits from the results").
+
+Each run has an AI budget (1 to 30 drafts, default 8) and a time budget; what does not fit is planned again next run. Agents on Manual are skipped. Website pages are never changed.
+
+**Stop everything** blocks every publish and send, by Autopilot, by the hourly job and by hand, until you press Resume.
+
+**Daily email** to each admin: what was done, what waits for you, and what to connect so Autopilot can do more. Sent only when something happened or waits. Needs `RESEND_API_KEY`.
+
+**Public log.** The repository is public, so the job prints only task types and outcomes; notes (which can name leads) stay in the run log on the page.
+
+Setup:
+1. Run `supabase/marketing-migrations-all.sql` (or `20261217_000000_marketing_autopilot.sql`) in the Supabase SQL editor.
+2. Deploy the `api` function and Render.
+3. `/marketing` → Autopilot → Turn on Autopilot. To unlock more: connect LinkedIn and Google (Integrations), set `RESEND_API_KEY` and `GEMINI_API_KEY`.

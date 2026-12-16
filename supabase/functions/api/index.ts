@@ -2124,7 +2124,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
       const isAdminRenewalRoute = pathname === "/admin/renewal-checks" || pathname === "/admin/intelligence-alerts" ||
         pathname === "/marketing/jobs/publish-due" || pathname === "/marketing/jobs/agents" ||
         pathname === "/marketing/unsubscribe" || pathname === "/marketing/webhooks/resend" ||
-        pathname === "/marketing/jobs/weekly-report" || pathname === "/marketing/visit";
+        pathname === "/marketing/jobs/weekly-report" || pathname === "/marketing/jobs/autopilot" || pathname === "/marketing/visit";
       if (!userId && !isPublicSecurityRoute && !isExtensionSessionRoute && !isAdminRenewalRoute) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
