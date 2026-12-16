@@ -7,7 +7,11 @@ export const CANONICAL_HOST = 'subveris.com';
 const NOINDEX_PATHS = new Set(['/cancel-custom']);
 
 // Old addresses that moved permanently.
-const PATH_REDIRECTS = new Map([['/why-subveris-best-subscription-manager', '/why-subveris']]);
+const PATH_REDIRECTS = new Map([
+  ['/why-subveris-best-subscription-manager', '/why-subveris'],
+  ['/subscription-manager-review', '/why-subveris'],
+  ['/index.html', '/'],
+]);
 
 function requestHost(headers = {}) {
   const forwarded = String(headers['x-forwarded-host'] || '').split(',')[0].trim();
@@ -32,8 +36,13 @@ export function canonicalRedirectLocation({ method = 'GET', url = '/', headers =
   const isWww = host === `www.${canonicalHost}`;
 
   const movedTo = PATH_REDIRECTS.get(lowerPath.replace(/\/+$/, ''));
-  if (!isWww && !fixCase && !movedTo) return null;
-  const path = movedTo || (fixCase ? lowerPath : pathPart);
+  // /cancel-netflix/ and /cancel-netflix are the same page: keep only the one without the slash.
+  // Files (with an extension) and the auth callback are left alone.
+  const trailingSlash = pathPart.length > 1 && pathPart.endsWith('/')
+    && !pathPart.startsWith('/auth/') && !/\.[a-z0-9]+\/+$/i.test(pathPart);
+  if (!isWww && !fixCase && !movedTo && !trailingSlash) return null;
+  let path = movedTo || (fixCase ? lowerPath : pathPart);
+  if (!movedTo && trailingSlash) path = path.replace(/\/+$/, '') || '/';
   return `https://${canonicalHost}${path || '/'}${query}`;
 }
 

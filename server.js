@@ -40,6 +40,8 @@ const APP_SHELL_ROUTES = new Set([
   '/dashboard', '/subscriptions', '/detected-subscriptions', '/insights',
   '/cost-optimizer', '/savings', '/calendar', '/family-sharing', '/family-calendar',
   '/settings', '/login', '/auth/callback', '/cancel-custom', '/files',
+  // App pages without their own prerendered HTML: serve the noindex shell, not a copy of the homepage.
+  '/cookies', '/affiliate',
 ]);
 let DIST_PATH = path.join(__dirname, STATIC_DIR);
 if (!fs.existsSync(DIST_PATH)) {

@@ -34,6 +34,15 @@ describe("canonical redirects", () => {
     expect(canonicalRedirectLocation(req("/why-subveris"))).toBeNull();
   });
 
+  it("removes trailing slashes and /index.html", () => {
+    expect(canonicalRedirectLocation(req("/cancel-netflix/"))).toBe("https://subveris.com/cancel-netflix");
+    expect(canonicalRedirectLocation(req("/pricing/?plan=family"))).toBe("https://subveris.com/pricing?plan=family");
+    expect(canonicalRedirectLocation(req("/index.html"))).toBe("https://subveris.com/");
+    expect(canonicalRedirectLocation(req("/subscription-manager-review"))).toBe("https://subveris.com/why-subveris");
+    expect(canonicalRedirectLocation(req("/"))).toBeNull();
+    expect(canonicalRedirectLocation(req("/auth/callback/?code=x"))).toBeNull();
+  });
+
   it("keeps the custom cancel tool out of search results", () => {
     expect(shouldNoindex("/cancel-custom?name=Foo")).toBe(true);
     expect(shouldNoindex("/cancel-netflix")).toBe(false);
