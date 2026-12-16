@@ -11,10 +11,15 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
   const tables: Record<string, Row[]> = {
     marketing_leads: [],
     marketing_actions: [],
-    marketing_settings: ["content", "social", "seo", "leads", "influencer", "email"].map((agent) => ({ agent, mode: "approval", daily_limit: 5 })),
+    marketing_settings: ["content", "social", "seo", "leads", "influencer", "email"].map((agent) => ({ agent, mode: "approval", daily_limit: 5, config: {} })),
     marketing_integrations: [],
     marketing_audit_log: [],
     marketing_oauth_states: [],
+    marketing_suppressions: [],
+    marketing_email_sends: [],
+    marketing_agent_runs: [],
+    notification_preferences: [],
+    affiliates: [],
   };
   const uuid = () => `00000000-0000-4000-8000-${String(++idCounter).padStart(12, "0")}`;
   const withDefaults = (table: string, row: Row): Row => {
@@ -22,15 +27,27 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     if (table === "marketing_leads") return { id: uuid(), status: "new", topics: [], score_reasons: [], created_at: now, updated_at: now, last_contacted_at: null, next_follow_up_at: null, ...row };
     if (table === "marketing_actions") return { id: uuid(), created_at: now, updated_at: now, publish_at: null, executed_at: null, ...row };
     if (table === "marketing_audit_log") return { id: ++idCounter, created_at: now, ...row };
+    if (table === "marketing_email_sends") return { id: uuid(), status: "sending", created_at: now, updated_at: now, user_id: null, lead_id: null, provider_message_id: null, error: null, ...row };
+    if (table === "marketing_agent_runs") return { id: uuid(), created_at: now, summary: {}, ...row };
+    if (table === "marketing_suppressions") return { created_at: now, source: null, ...row };
     return { ...row };
   };
-  const uniqueEmailClash = (table: string, row: Row, selfId?: string) =>
-    table === "marketing_leads" && row.email && tables[table].some((other) => other.id !== selfId && other.email && other.email.toLowerCase() === String(row.email).toLowerCase());
+  // Unique keys of the real tables.
+  const uniqueEmailClash = (table: string, row: Row, selfId?: string, list: Row[] = tables[table]) => {
+    const others = list.filter((other) => other !== row && (selfId === undefined || other.id !== selfId));
+    if (table === "marketing_leads") {
+      return (row.email && others.some((other) => other.email && other.email.toLowerCase() === String(row.email).toLowerCase()))
+        || (row.youtube_channel_id && others.some((other) => other.youtube_channel_id === row.youtube_channel_id));
+    }
+    if (table === "marketing_suppressions") return others.some((other) => other.email === row.email);
+    if (table === "marketing_email_sends") return others.some((other) => other.action_id === row.action_id && other.recipient_email === row.recipient_email);
+    return false;
+  };
 
   function from(table: string) {
     const filters: ((row: Row) => boolean)[] = [];
     let op: "select" | "insert" | "update" | "delete" | "upsert" = "select";
-    let payload: Row | null = null;
+    let payload: any = null;
     let onConflict = "";
     let returning = false;
     let orderBy: { col: string; asc: boolean }[] = [];
@@ -38,10 +55,15 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     const run = () => {
       const list = tables[table];
       if (op === "insert") {
-        const row = withDefaults(table, payload!);
-        if (uniqueEmailClash(table, row)) return { data: null, error: { code: "23505", message: "duplicate" } };
-        list.push(row);
-        return { data: returning ? [row] : null, error: null };
+        // Arrays insert all or nothing, like one SQL statement.
+        const rows = (Array.isArray(payload) ? payload : [payload]).map((item: Row) => withDefaults(table, item));
+        const staged = [...list];
+        for (const row of rows) {
+          if (uniqueEmailClash(table, row, undefined, staged)) return { data: null, error: { code: "23505", message: "duplicate" } };
+          staged.push(row);
+        }
+        list.push(...rows);
+        return { data: returning ? rows.map((row: Row) => ({ ...row })) : null, error: null };
       }
       if (op === "upsert") {
         const existing = list.find((row) => row[onConflict] === payload![onConflict]);

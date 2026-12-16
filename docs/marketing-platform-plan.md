@@ -13,7 +13,7 @@ Last updated: 2026-12-16.
 | Email | Resend (`RESEND_API_KEY`) for reminders and digests, a one-click unsubscribe function, notification preferences. | Phase 3 email agent. Same provider, a separate marketing consent list. |
 | Scheduled jobs | GitHub Actions cron workflows that call the API with the admin key (renewal reminders, weekly digest, intelligence alerts). No pg_cron. | Phase 2 jobs (token refresh, analytics sync, approved-post publishing) as one more workflow. |
 | Analytics | PostHog (consent based) on the client; Search Console set up by the owner. | Phase 2 analytics pulls GA4/GSC through their APIs once connected. |
-| Affiliates | Creator codes, clicks, attributions, commissions, an admin page. | Phase 3 influencer agent writes accepted creators into the existing affiliate program. |
+| Affiliates | Creator codes, clicks, attributions, commissions, an admin page. | Phase 3: creators who answer get an invite to apply to the existing affiliate program, and their application is linked to their lead. |
 | SEO content | Typed guide content (`client/src/content/*.ts`), prerendered and audited on every build. | Content agent drafts go through review and land as the same typed content, never auto-published. |
 
 ## 2. What each platform allows (official APIs only)
@@ -72,7 +72,7 @@ Weekly report email, per-agent results (posts, clicks, sign-ups by UTM), cost tr
 | Phase 1 AI drafts | `GEMINI_API_KEY` (already set if the intelligence features work) | Same place |
 | Phase 1 database | Run `supabase/migrations/20261216_000000_marketing_platform.sql` | Supabase SQL editor or `supabase db push` |
 | Phase 2 tokens | `MARKETING_TOKEN_KEY`: 32 random bytes, base64 (`openssl rand -base64 32`) | Supabase secrets |
-| Phase 2 Google | OAuth client id and secret (GSC, GA4, YouTube scopes), redirect URL `https://subveris.com/api/marketing/oauth/google/callback` | Google Cloud console |
+| Phase 2 Google | OAuth client id and secret (GSC, GA4, YouTube scopes), redirect URL `https://subveris.com/marketing/oauth/callback` | Google Cloud console |
 | Phase 2 LinkedIn | Developer app client id and secret, Community Management product for page posts | linkedin.com/developers |
 | Phase 2 Meta | App id and secret, business verification, app review for pages and Instagram publishing | developers.facebook.com |
 | Optional | X paid API keys, TikTok audit, Bing API key, a Make webhook URL | Each platform |
@@ -123,3 +123,87 @@ How automatic mode works now: it can be switched on only for the Content and Soc
 4. LinkedIn access tokens last 60 days and normal apps get no refresh token: the Integrations tab shows "Expired: reconnect" when it is time.
 
 **4. GitHub Actions** uses the existing `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `ADMIN_API_KEY` secrets of the production environment. Nothing new.
+
+## 8. Phase 3: what exists now
+
+- `supabase/migrations/20261216_180000_marketing_phase3.sql`:
+  - New tables: suppression list, one row per marketing email sent, and agent runs.
+  - Agent options column, and SEO suggestion details with a dedupe key.
+  - On leads: the YouTube channel id and a link to an affiliate application.
+  - `product_news` opt-in (off by default) and its consent time on `notification_preferences`.
+- `supabase/functions/api/marketing-agents.ts`: the SEO and creator agent rules.
+- `supabase/functions/api/marketing-email.ts`: unsubscribe tokens, Resend sending, webhook signature checks.
+- `/marketing` gained these tabs and buttons:
+  - **Agents** tab.
+  - **Email** tab.
+  - In Approvals: "Send email" for outreach; "Send a test to me" and "Send to subscribers" for a Newsletter draft.
+  - In Leads: the creator program block (invite, link to an affiliate application).
+- `/email/unsubscribe`: the page the unsubscribe link in every marketing email opens. No login; a signed token says which address.
+- Settings (user side): a "Product news and tips" switch. It is off for everyone until they turn it on, and the time they turned it on is stored.
+- `.github/workflows/marketing-agents.yml`: runs both agents every Monday at 06:23 UTC.
+- Tests: `tests/marketingAgents.test.ts`, `tests/productNewsPreference.test.tsx`.
+
+### What each agent does
+
+**SEO agent.**
+- Reads 28 days of Search Console data as query and page pairs, using the same rules as the Analytics tab:
+  - position 3 to 20 with at least 30 impressions, or
+  - top 3 with under 2% of people clicking.
+- Adds one task per page to Approvals, with:
+  - the numbers;
+  - the page's current title and description, read from our own page only;
+  - with Gemini on, a suggested new title, description and two additions.
+- The same query and page is not suggested again for 90 days.
+- The daily limit is new suggestions per day. You change the page in the code, deploy, and mark the task done.
+
+**Creator agent.**
+- Searches YouTube for your topics (at most 5) and an optional country.
+- Keeps channels inside the subscriber range (default 1,000 to 250,000).
+- Skips hidden subscriber counts and channels that are already a lead.
+- Adds the best-scored ones as leads.
+- It never contacts anyone: the API gives no email. Each search costs about 100 of YouTube's 10,000 free daily units.
+
+**Creator program.**
+- Once a creator answers (Replied, Negotiating or Won), "Invite to the creator program" queues a fixed, editable message with the `/affiliate` link. It invents no numbers.
+- When they apply, link the lead to their application; the lead then shows the application's status.
+- Approving the application stays in `/affiliate/admin`.
+
+**Email agent.**
+- **Outreach:** an approved message to a lead with an email goes out from Resend.
+  - It has your reply-to address, an unsubscribe link, one-click unsubscribe headers and your business address.
+  - It is refused for:
+    - suppressed addresses and "Do not contact" leads;
+    - a third email to someone who never answered, or a follow-up within 4 days;
+    - anything past the daily limit.
+  - After sending, the lead becomes Contacted with a follow-up in 7 days.
+- **Newsletter:** a Newsletter draft, approved, goes only to users who turned on product news, minus the suppression list. Each person gets their own unsubscribe link.
+  - "Send a test to me" goes to your own login email.
+  - At most one newsletter every 7 days, which is the promise in Settings.
+  - Up to 1,000 people per click (press again for the rest); failed sends can be retried and nobody gets it twice.
+- **Unsubscribe:** the person's address goes on the suppression list. Their lead becomes "Do not contact" and product news is turned off.
+  - Turning product news back on in Settings lifts an earlier unsubscribe.
+  - Bounces and spam complaints are never lifted.
+- **Bounces and complaints** come in through a signed Resend webhook and are added to the suppression list automatically. Temporary bounces are ignored.
+
+### Setup for Phase 3
+
+1. Run `supabase/migrations/20261216_180000_marketing_phase3.sql` in the Supabase SQL editor (after the Phase 1 and 2 migrations).
+2. Add these Supabase secrets:
+
+| Secret | Value |
+|---|---|
+| `MARKETING_SENDER_ADDRESS` | The business address shown in every marketing email footer, e.g. your registered company address. Required by law for marketing email. |
+| `MARKETING_REPLY_TO` | Your own inbox, where replies to outreach go. Needed for outreach, not for the newsletter. |
+| `MARKETING_EMAIL_FROM` (optional) | e.g. `Alexi from Subveris <hello@subveris.com>`. Defaults to `EMAIL_FROM`. The domain must be verified in Resend. |
+| `RESEND_WEBHOOK_SECRET` | From step 3. |
+| `RESEND_API_KEY`, `UNSUBSCRIBE_TOKEN_SECRET` | Already set if renewal reminders work. |
+
+3. In Resend → Webhooks:
+   - Add the endpoint `https://<project>.supabase.co/functions/v1/api/marketing/webhooks/resend`. The Email tab shows the exact address.
+   - Choose the events `email.bounced` and `email.complained`.
+   - Copy the signing secret (`whsec_...`) into `RESEND_WEBHOOK_SECRET`.
+4. Redeploy the `api` edge function and Render.
+5. In `/marketing` → Agents, add your creator search topics. Both agents need Google connected (Phase 2).
+
+Not built, on purpose: sending to bought or scraped lists, automatic follow-ups, and email to people who did not opt in or are not a public business contact.
+

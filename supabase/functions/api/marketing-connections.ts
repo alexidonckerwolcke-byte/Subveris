@@ -347,8 +347,8 @@ export interface SearchQueryRow { query: string; clicks: number; impressions: nu
 export interface SeoOpportunity { query: string; impressions: number; clicks: number; ctr: number; position: number; kind: "move_up" | "improve_snippet"; advice: string }
 
 /** Rules, not AI: queries Google already shows us for, where a better page or title would pay off. */
-export function findSeoOpportunities(rows: SearchQueryRow[]): SeoOpportunity[] {
-  const result: SeoOpportunity[] = [];
+export function findSeoOpportunities<T extends SearchQueryRow>(rows: T[]): (T & Pick<SeoOpportunity, "kind" | "advice">)[] {
+  const result: (T & Pick<SeoOpportunity, "kind" | "advice">)[] = [];
   for (const row of rows) {
     if (row.impressions < 30) continue;
     if (row.position > 3 && row.position <= 20) {
@@ -384,6 +384,30 @@ export async function searchConsoleReport(ctx: ConnectionContext, days: number, 
     pages: (byPage.rows ?? []).map((item: any) => ({ page: String(item.keys?.[0] ?? ""), ...mapRow(item) })),
     opportunities: findSeoOpportunities(queries),
   };
+}
+
+export interface SearchQueryPageRow extends SearchQueryRow { page: string }
+
+/** Query and page together, so the SEO agent knows which page to improve. */
+export async function searchConsoleQueryPages(ctx: ConnectionContext, days: number, configuredSite: string | null): Promise<{ site: string; startDate: string; endDate: string; rows: SearchQueryPageRow[] }> {
+  const { token, row } = await getAccessToken(ctx, "google");
+  requireScope(row, GOOGLE_SCOPES.searchConsole, "Search Console");
+  const site = await pickSearchConsoleSite(ctx, token, configuredSite ?? row?.metadata?.searchConsoleSite ?? null);
+  const end = new Date(ctx.now().getTime() - 3 * 86_400_000);
+  const start = new Date(end.getTime() - (days - 1) * 86_400_000);
+  const result = await googleGet(ctx, `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(site)}/searchAnalytics/query`, token, {
+    method: "POST",
+    body: JSON.stringify({ startDate: isoDay(start), endDate: isoDay(end), dimensions: ["query", "page"], rowLimit: 500 }),
+  });
+  const rows: SearchQueryPageRow[] = (result.rows ?? []).map((item: any) => ({
+    query: String(item.keys?.[0] ?? ""),
+    page: String(item.keys?.[1] ?? ""),
+    clicks: Number(item.clicks ?? 0),
+    impressions: Number(item.impressions ?? 0),
+    ctr: Number(item.ctr ?? 0),
+    position: Number(item.position ?? 0),
+  })).filter((item: SearchQueryPageRow) => item.query && item.page);
+  return { site, startDate: isoDay(start), endDate: isoDay(end), rows };
 }
 
 export async function pickGa4Property(ctx: ConnectionContext, token: string, configured: string | null): Promise<{ id: string; name: string }> {

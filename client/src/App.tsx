@@ -47,6 +47,7 @@ const Pricing = lazy(() => import("./pages/pricing.js"));
 const AffiliatePage = lazy(() => import("./pages/affiliate.js"));
 const AffiliateAdminPage = lazy(() => import("./pages/affiliate-admin.js"));
 const MarketingAdminPage = lazy(() => import("./pages/marketing-admin.js"));
+const EmailUnsubscribePage = lazy(() => import("./pages/email-unsubscribe.js"));
 const MarketingOAuthCallbackPage = lazy(() => import("./pages/marketing-admin.js").then((module) => ({ default: module.MarketingOAuthCallbackPage })));
 const Support = lazy(() => import("./pages/support.js"));
 const Files = lazy(() => import("./pages/files.js"));
@@ -134,6 +135,7 @@ function Router({ user }: { user: any }) {
     <Route key="affiliate-admin" path="/affiliate/admin" component={AffiliateAdminPage} />,
     <Route key="marketing-admin" path="/marketing" component={MarketingAdminPage} />,
     <Route key="marketing-oauth-callback" path="/marketing/oauth/callback" component={MarketingOAuthCallbackPage} />,
+    <Route key="email-unsubscribe" path="/email/unsubscribe" component={EmailUnsubscribePage} />,
     <Route key="privacy" path="/privacy" component={Privacy} />,
     <Route key="login" path="/login" component={Login} />,
     <Route key="cookies" path="/cookies" component={Cookies} />,
@@ -191,6 +193,7 @@ function Router({ user }: { user: any }) {
     <Route key="affiliate-admin" path="/affiliate/admin" component={AffiliateAdminPage} />,
     <Route key="marketing-admin" path="/marketing" component={MarketingAdminPage} />,
     <Route key="marketing-oauth-callback" path="/marketing/oauth/callback" component={MarketingOAuthCallbackPage} />,
+    <Route key="email-unsubscribe" path="/email/unsubscribe" component={EmailUnsubscribePage} />,
     <Route key="support" path="/support" component={Support} />,
     <Route key="login" path="/login" component={Login} />,
     <Route key="privacy" path="/privacy" component={Privacy} />,
@@ -315,7 +318,7 @@ function AppContent() {
   }
 
   // Affiliate pages and the admin-only marketing workspace render without the user dashboard layout.
-  if (location === "/affiliate" || location === "/affiliate/admin" || location === "/marketing" || location === "/marketing/oauth/callback") {
+  if (location === "/affiliate" || location === "/affiliate/admin" || location === "/marketing" || location === "/marketing/oauth/callback" || location === "/email/unsubscribe") {
     return (
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>

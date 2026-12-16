@@ -44,6 +44,8 @@ const APP_SHELL_ROUTES = new Set([
   '/cookies', '/affiliate',
   // Admin-only marketing workspace (noindex shell; the API checks MARKETING_ADMIN_USER_IDS).
   '/marketing', '/marketing/oauth/callback',
+  // Unsubscribe page linked from marketing emails (noindex shell; the token is checked by the API).
+  '/email/unsubscribe',
 ]);
 let DIST_PATH = path.join(__dirname, STATIC_DIR);
 if (!fs.existsSync(DIST_PATH)) {

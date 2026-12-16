@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CalendarClock, Check, Copy, ExternalLink, Link2, RotateCw, Search, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, Bot, CalendarClock, Check, Copy, ExternalLink, Link2, Mail, Play, RotateCw, Search, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -62,11 +62,13 @@ type Lead = {
   id: string; name: string; kind: string; email: string | null; website: string | null; platform: string | null; handle: string | null;
   audienceSize: number | null; country: string | null; topics: string[]; source: string; status: string; score: number;
   scoreReasons: string[]; notes: string | null; lastContactedAt: string | null; nextFollowUpAt: string | null; createdAt: string;
+  affiliateId: string | null; affiliateStatus: string | null;
 };
 type Action = {
   id: string; agent: string; actionType: string; platform: string | null; title: string; body: string; leadId: string | null;
   status: string; execution: string; aiGenerated: boolean; decidedAt: string | null; decisionNote: string | null;
   executedAt: string | null; resultUrl: string | null; error: string | null; publishAt: string | null; createdAt: string;
+  metadata: Record<string, any>;
 };
 
 const emptyLead = { name: "", kind: "creator", email: "", website: "", platform: "", handle: "", audienceSize: "", country: "", topics: "", notes: "" };
@@ -86,7 +88,7 @@ export default function MarketingAdminPage() {
   const queryClient = useQueryClient();
   const [initialTab] = useState(() => {
     const tab = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
-    return tab && ["overview", "leads", "approvals", "content", "analytics", "integrations", "settings", "audit"].includes(tab) ? tab : "overview";
+    return tab && ["overview", "leads", "approvals", "content", "agents", "email", "analytics", "integrations", "settings", "audit"].includes(tab) ? tab : "overview";
   });
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const say = (text: string, tone: "ok" | "error" = "ok") => setNotice({ tone, text });
@@ -151,6 +153,8 @@ export default function MarketingAdminPage() {
           <TabsTrigger value="leads">Leads</TabsTrigger>
           <TabsTrigger value="approvals">Approvals{data?.actions?.byStatus?.pending ? ` (${data.actions.byStatus.pending})` : ""}</TabsTrigger>
           <TabsTrigger value="content">Write a post</TabsTrigger>
+          <TabsTrigger value="agents">Agents</TabsTrigger>
+          <TabsTrigger value="email">Email</TabsTrigger>
           <TabsTrigger value="analytics">Analytics</TabsTrigger>
           <TabsTrigger value="integrations">Integrations</TabsTrigger>
           <TabsTrigger value="settings">Settings</TabsTrigger>
@@ -161,6 +165,8 @@ export default function MarketingAdminPage() {
         <TabsContent value="leads"><Leads userId={user.id} say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} /></TabsContent>
         <TabsContent value="approvals"><Approvals userId={user.id} say={say} refreshAll={refreshAll} publishers={publishers} /></TabsContent>
         <TabsContent value="content"><ContentWriter say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} settings={data?.settings} /></TabsContent>
+        <TabsContent value="agents"><Agents userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
+        <TabsContent value="email"><EmailPanel userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="analytics"><Analytics userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="integrations"><Integrations userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="settings"><Settings settings={data?.settings} say={say} refreshAll={refreshAll} /></TabsContent>
@@ -280,6 +286,22 @@ function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: 
     onError: (error) => say(errorMessage(error, "Could not write a draft."), "error"),
   });
 
+  const affiliates = useQuery<{ affiliates: { id: string; creatorName: string; platform: string; status: string; appliedAt: string; leadId: string | null }[] }>({
+    queryKey: ["/api/marketing/affiliates", userId],
+    enabled: Boolean(openLead),
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/affiliates")).json(),
+  });
+  const invite = useMutation({
+    mutationFn: async (leadId: string) => (await apiRequest("POST", "/api/marketing/leads/invite-affiliate", { leadId })).json(),
+    onSuccess: (result) => { say(result.queued ? "Creator program invite added to Approvals." : "Invite written (manual mode, not queued). Copy it from below."); setManualDraft(result.queued ? null : result.draft); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not write the invite."), "error"),
+  });
+  const link = useMutation({
+    mutationFn: async (input: { leadId: string; affiliateId: string | null }) => (await apiRequest("POST", "/api/marketing/leads/link-affiliate", input)).json(),
+    onSuccess: (result) => { say(result.lead.affiliateId ? "Lead linked to the affiliate application." : "Link removed."); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not link the application."), "error"),
+  });
+
   const readFile = async (file: File | undefined) => {
     if (!file) return;
     if (file.size > 1_000_000) { say("The file is larger than 1 MB.", "error"); return; }
@@ -376,6 +398,7 @@ function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: 
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
+                    {lead.affiliateStatus && <Badge variant="secondary" className="font-normal">Affiliate: {lead.affiliateStatus}</Badge>}
                     <Badge variant="outline" title={lead.scoreReasons.join("\n") || "No scoring signals"} className="tabular-nums">Score {lead.score}</Badge>
                     <select className={selectClass} aria-label={`Status of ${lead.name}`} value={lead.status} onChange={(event) => update.mutate({ id: lead.id, status: event.target.value })}>
                       {LEAD_STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}
@@ -392,6 +415,30 @@ function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: 
                     </div>
                     {lead.scoreReasons.length > 0 && <ul className="list-disc pl-5 text-xs text-muted-foreground">{lead.scoreReasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
                     {lead.notes && <p className="whitespace-pre-wrap">{lead.notes}</p>}
+                    <div className="space-y-2 rounded-md border p-3">
+                      <p className="font-medium">Creator program</p>
+                      {["replied", "negotiating", "won"].includes(lead.status) ? (
+                        <Button size="sm" variant="outline" disabled={invite.isPending} onClick={() => invite.mutate(lead.id)}>
+                          <Link2 className="mr-2 h-4 w-4" />{invite.isPending ? "Writing…" : "Invite to the creator program"}
+                        </Button>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">Once they answer you (status Replied, Negotiating or Won), you can send them the invite to apply.</p>
+                      )}
+                      <div className="flex flex-wrap items-end gap-2">
+                        <div className="space-y-1">
+                          <Label htmlFor={`affiliate-${lead.id}`}>Their affiliate application</Label>
+                          <select id={`affiliate-${lead.id}`} className={`${selectClass} w-72 max-w-full`} value={lead.affiliateId ?? ""} disabled={link.isPending || affiliates.isLoading}
+                            onChange={(event) => link.mutate({ leadId: lead.id, affiliateId: event.target.value || null })}>
+                            <option value="">Not linked</option>
+                            {(affiliates.data?.affiliates ?? []).filter((item) => !item.leadId || item.leadId === lead.id).map((item) => (
+                              <option key={item.id} value={item.id}>{item.creatorName} · {item.platform} · {item.status}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <Link href="/affiliate/admin" className="pb-2 text-xs underline">Review applications</Link>
+                      </div>
+                      {affiliates.isError && <p className="text-xs text-red-700">{errorMessage(affiliates.error, "Applications could not load.")}</p>}
+                    </div>
                     <div className="flex flex-wrap items-end gap-2">
                       <div className="space-y-1">
                         <Label htmlFor={`follow-${lead.id}`}>Follow up on</Label>
@@ -516,6 +563,21 @@ function Approvals({ userId, say, refreshAll, publishers }: { userId: string; sa
     onSuccess: () => { say("Published."); refreshAll(); },
     onError: (error) => { say(errorMessage(error, "Publishing failed."), "error"); refreshAll(); },
   });
+  const sendEmail = useMutation({
+    mutationFn: async (id: string) => (await apiRequest("POST", "/api/marketing/actions/send-email", { id })).json(),
+    onSuccess: () => { say("Email sent. The lead is marked as contacted."); refreshAll(); },
+    onError: (error) => { say(errorMessage(error, "Sending failed."), "error"); refreshAll(); },
+  });
+  const sendNewsletter = useMutation({
+    mutationFn: async (input: { id: string; test: boolean }) => (await apiRequest("POST", "/api/marketing/actions/send-newsletter", input)).json(),
+    onSuccess: (result) => {
+      if (result.test) say(`Test sent to ${result.sentTo}.`);
+      else if (result.finished) say(`Newsletter sent to ${result.sent} subscribers${result.suppressed ? ` (${result.suppressed} skipped: unsubscribed or bounced)` : ""}.`);
+      else say(`Sent to ${result.sent}. ${result.failed ? `${result.failed} failed. ` : ""}${result.remaining ? `${result.remaining} left. ` : ""}Press Send again to continue.`, result.failed ? "error" : "ok");
+      refreshAll();
+    },
+    onError: (error) => { say(errorMessage(error, "Sending failed."), "error"); refreshAll(); },
+  });
   const copy = async (text: string) => {
     try { await navigator.clipboard.writeText(text); say("Copied. Paste it on the platform, then mark it done here."); }
     catch { say("Copy failed. Select the text and copy it by hand.", "error"); }
@@ -587,11 +649,30 @@ function Approvals({ userId, say, refreshAll, publishers }: { userId: string; sa
                     )}
                   </>
                 )}
+                {action.status === "approved" && action.actionType === "outreach_message" && action.platform === "email" && (
+                  <Button size="sm" disabled={sendEmail.isPending} onClick={() => { if (window.confirm("Send this email now? It goes out from your marketing address with an unsubscribe link.")) sendEmail.mutate(action.id); }}>
+                    <Mail className="mr-2 h-4 w-4" />{sendEmail.isPending ? "Sending…" : "Send email"}
+                  </Button>
+                )}
+                {action.platform === "newsletter" && (action.status === "pending" || action.status === "approved") && (
+                  <Button size="sm" variant="outline" disabled={sendNewsletter.isPending} onClick={() => sendNewsletter.mutate({ id: action.id, test: true })}>
+                    <Mail className="mr-2 h-4 w-4" />Send a test to me
+                  </Button>
+                )}
+                {action.platform === "newsletter" && action.status === "approved" && (
+                  <Button size="sm" disabled={sendNewsletter.isPending} onClick={() => { if (window.confirm("Send this newsletter to everyone who turned on product news?")) sendNewsletter.mutate({ id: action.id, test: false }); }}>
+                    <Send className="mr-2 h-4 w-4" />{sendNewsletter.isPending ? "Sending…" : "Send to subscribers"}
+                  </Button>
+                )}
                 {action.status === "approved" && (
                   <>
                     <Button size="sm" variant="outline" onClick={() => copy(action.body)}><Copy className="mr-2 h-4 w-4" />Copy text</Button>
-                    <Input className="w-64" placeholder="Link to the post (optional)" aria-label="Link to the post" value={links[action.id] ?? ""} onChange={(event) => setLinks({ ...links, [action.id]: event.target.value })} />
-                    <Button size="sm" onClick={() => update.mutate({ id: action.id, status: "executed", resultUrl: links[action.id] || undefined })}>Mark as posted</Button>
+                    {action.actionType !== "seo_task" && (
+                      <Input className="w-64" placeholder="Link to the post (optional)" aria-label="Link to the post" value={links[action.id] ?? ""} onChange={(event) => setLinks({ ...links, [action.id]: event.target.value })} />
+                    )}
+                    <Button size="sm" variant={action.platform === "newsletter" || (action.actionType === "outreach_message" && action.platform === "email") ? "outline" : "default"} onClick={() => update.mutate({ id: action.id, status: "executed", resultUrl: links[action.id] || undefined })}>
+                      {action.actionType === "seo_task" ? "Mark as done" : action.actionType === "outreach_message" ? "Mark as sent by hand" : action.platform === "newsletter" ? "Mark as sent by hand" : "Mark as posted"}
+                    </Button>
                   </>
                 )}
                 {["pending", "approved", "failed"].includes(action.status) && (
@@ -932,6 +1013,180 @@ function SimpleTable({ title, rows }: { title: string; rows: { name: string; ses
   );
 }
 
+const RUN_STATUS: Record<string, string> = { ok: "Ran", skipped: "Skipped", failed: "Failed" };
+
+function runSummary(run: { status: string; summary: Record<string, any> }, agent: string): string {
+  const summary = run.summary ?? {};
+  if (run.status !== "ok") return summary.reason ?? "";
+  if (agent === "seo") return `${summary.created ?? 0} new suggestions from ${summary.opportunities ?? 0} opportunities (${summary.alreadyQueued ?? 0} already in the queue)${summary.aiDrafts ? `, ${summary.aiDrafts} with an AI rewrite` : ""}.`;
+  return `${summary.created ?? 0} new creator leads; ${summary.alreadyLeads ?? 0} already known, ${summary.outOfRange ?? 0} outside the subscriber range or with hidden counts.${summary.failedQueries?.length ? ` Stopped early at "${summary.failedQueries[0]}" (YouTube refused).` : ""}`;
+}
+
+function Agents({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
+  const agents = useQuery<any>({
+    queryKey: ["/api/marketing/agents", userId],
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/agents")).json(),
+  });
+  const [topics, setTopics] = useState<string | null>(null);
+  const [region, setRegion] = useState<string | null>(null);
+  const [minSubs, setMinSubs] = useState<string | null>(null);
+  const [maxSubs, setMaxSubs] = useState<string | null>(null);
+  const run = useMutation({
+    mutationFn: async (agent: string) => (await apiRequest("POST", "/api/marketing/agents/run", { agent })).json(),
+    onSuccess: (result) => { say(`${result.run.agent === "seo" ? "SEO agent" : "Creator agent"}: ${RUN_STATUS[result.run.status]}. ${runSummary(result.run, result.run.agent)}`, result.run.status === "failed" ? "error" : "ok"); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "The agent could not run."), "error"),
+  });
+  const saveConfig = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/agents/config", { agent: "influencer", queries: topics ?? "", region: region ?? "", minSubscribers: minSubs ?? "", maxSubscribers: maxSubs ?? "" })).json(),
+    onSuccess: () => { say("Creator search saved."); setTopics(null); setRegion(null); setMinSubs(null); setMaxSubs(null); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not save."), "error"),
+  });
+  if (agents.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (agents.isError) return <p className="text-sm text-red-700">{errorMessage(agents.error, "Agents could not load.")}</p>;
+  const data = agents.data;
+  const config = data.influencer.config;
+
+  const RunList = ({ agent }: { agent: "seo" | "influencer" }) => (
+    data[agent].runs.length === 0 ? <p className="text-sm text-muted-foreground">Not run yet.</p> : (
+      <ul className="space-y-1 text-sm">
+        {data[agent].runs.map((item: any) => (
+          <li key={item.id} className="flex flex-wrap gap-x-2">
+            <span className="text-muted-foreground">{formatDateTime(item.createdAt)} · {item.trigger === "schedule" ? "weekly job" : "you"}</span>
+            <span className={item.status === "failed" ? "text-red-700" : ""}>{RUN_STATUS[item.status]}: {runSummary(item, agent)}</span>
+          </li>
+        ))}
+      </ul>
+    )
+  );
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">Both agents run every Monday morning and only fill your queue or lead list. Nothing is published or sent by them. In Manual mode they only run when you press Run now.</p>
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-base"><Bot className="mr-2 inline h-4 w-4" />SEO agent</CardTitle>
+            <Button size="sm" disabled={run.isPending} onClick={() => run.mutate("seo")}><Play className="mr-2 h-4 w-4" />{run.isPending && run.variables === "seo" ? "Running…" : "Run now"}</Button>
+          </div>
+          <CardDescription>
+            Reads the last 28 days from Search Console, finds queries where a page shows up but few people click, and adds one task per page to Approvals, with the page's current title and (if AI is on) a suggested new title and description.
+            Mode: {MODE_LABELS[data.seo.mode]}, up to {data.seo.dailyLimit} suggestions a day.
+          </CardDescription>
+        </CardHeader>
+        <CardContent><RunList agent="seo" /></CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-base"><Bot className="mr-2 inline h-4 w-4" />Creator agent (YouTube)</CardTitle>
+            <Button size="sm" disabled={run.isPending} onClick={() => run.mutate("influencer")}><Play className="mr-2 h-4 w-4" />{run.isPending && run.variables === "influencer" ? "Running…" : "Run now"}</Button>
+          </div>
+          <CardDescription>
+            Searches YouTube for channels on your topics and adds new ones in the subscriber range to Leads, scored. It never contacts anyone: the API gives no email addresses.
+            Mode: {MODE_LABELS[data.influencer.mode]}, up to {data.influencer.dailyLimit} new leads a day.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); saveConfig.mutate(); }}>
+            <div className="space-y-1 sm:col-span-2">
+              <Label htmlFor="agent-topics">Search topics, one per line (at most 5; each costs YouTube quota)</Label>
+              <Textarea id="agent-topics" rows={4} placeholder={"budget tips\ngeld besparen\nfrugal living"} value={topics ?? config.queries.join("\n")} onChange={(event) => setTopics(event.target.value)} />
+            </div>
+            <Field label="Country (2 letters, optional)" value={region ?? (config.region ?? "")} onChange={setRegion} />
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Min subscribers" inputMode="numeric" value={minSubs ?? String(config.minSubscribers)} onChange={setMinSubs} />
+              <Field label="Max subscribers" inputMode="numeric" value={maxSubs ?? String(config.maxSubscribers)} onChange={setMaxSubs} />
+            </div>
+            <div className="sm:col-span-2">
+              <Button type="submit" variant="outline" size="sm" disabled={saveConfig.isPending || (topics === null && region === null && minSubs === null && maxSubs === null)}>{saveConfig.isPending ? "Saving…" : "Save search"}</Button>
+            </div>
+          </form>
+          <RunList agent="influencer" />
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+const SUPPRESSION_REASONS: Record<string, string> = { unsubscribed: "Unsubscribed", bounced: "Bounced", complained: "Marked as spam", manual: "Added by you" };
+
+function EmailPanel({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
+  const email = useQuery<any>({
+    queryKey: ["/api/marketing/email", userId],
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/email")).json(),
+  });
+  const [block, setBlock] = useState("");
+  const add = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/email/suppressions", { email: block })).json(),
+    onSuccess: (result) => { say(result.added ? "Address blocked for all marketing email." : "That address was already blocked."); setBlock(""); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not block the address."), "error"),
+  });
+  const remove = useMutation({
+    mutationFn: async (address: string) => (await apiRequest("POST", "/api/marketing/email/suppressions/remove", { email: address })).json(),
+    onSuccess: () => { say("Removed from the list."); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not remove it."), "error"),
+  });
+  if (email.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (email.isError) return <p className="text-sm text-red-700">{errorMessage(email.error, "Email settings could not load.")}</p>;
+  const data = email.data;
+  const setup = data.setup;
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Stat label="Newsletter subscribers" value={data.subscribers} hint="Users who turned on product news in Settings" />
+        <Stat label="Outreach emails today" value={`${data.outreachToday} of ${data.outreachDailyLimit}`} hint="Email agent daily limit" />
+        <Stat label="Last newsletter" value={data.lastNewsletterAt ? formatDateTime(data.lastNewsletterAt) : "None yet"} hint="At most one a week" />
+      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Sending setup</CardTitle>
+          <CardDescription>Outreach: one approved message to one business contact, from Approvals. Newsletter: a Newsletter draft, approved, sent to subscribers only. Every email carries an unsubscribe link and your business address.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          <p>Outreach: {setup.outreachMissing.length ? <span className="text-amber-800">not ready. Add the Supabase secrets {setup.outreachMissing.join(", ")}.</span> : <span className="text-emerald-800">ready.</span>}</p>
+          <p>Newsletter: {setup.newsletterMissing.length ? <span className="text-amber-800">not ready. Add the Supabase secrets {setup.newsletterMissing.join(", ")}.</span> : <span className="text-emerald-800">ready.</span>}</p>
+          <p className="text-muted-foreground">From: {setup.from ?? "-"} · Replies go to: {setup.replyTo ?? "-"} · Footer address: {setup.senderAddress ?? "-"}</p>
+          <p className="text-muted-foreground">
+            Bounces and spam complaints: {setup.bounceWebhook
+              ? "recorded automatically from Resend."
+              : <>not recorded yet. In Resend, add a webhook for email.bounced and email.complained to <code className="break-all">{setup.webhookUrl ?? "(set SUPABASE_URL)"}</code> and save its signing secret as RESEND_WEBHOOK_SECRET.</>}
+          </p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Suppression list</CardTitle>
+          <CardDescription>These addresses never get marketing email. People who unsubscribed, bounced or complained stay on it; only addresses you added yourself can be removed.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); add.mutate(); }}>
+            <Input type="email" className="w-72 max-w-full" placeholder="name@example.com" aria-label="Address to block" value={block} onChange={(event) => setBlock(event.target.value)} />
+            <Button type="submit" size="sm" variant="outline" disabled={!block.trim() || add.isPending}>Block address</Button>
+          </form>
+          {data.suppressions.length === 0 ? <p className="text-sm text-muted-foreground">Nobody yet.</p> : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead><tr className="text-left text-muted-foreground"><th className="py-1 pr-3 font-normal">Address</th><th className="py-1 pr-3 font-normal">Why</th><th className="py-1 pr-3 font-normal">Since</th><th /></tr></thead>
+                <tbody>
+                  {data.suppressions.map((row: any) => (
+                    <tr key={row.email} className="border-t">
+                      <td className="py-1.5 pr-3 break-all">{row.email}</td>
+                      <td className="py-1.5 pr-3">{SUPPRESSION_REASONS[row.reason] ?? row.reason}</td>
+                      <td className="py-1.5 pr-3 whitespace-nowrap">{formatDateTime(row.createdAt)}</td>
+                      <td className="py-1.5 text-right">{row.reason === "manual" && <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate(row.email)}>Remove</Button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 function Settings({ settings, say, refreshAll }: { settings: any; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
   const [limits, setLimits] = useState<Record<string, string>>({});
   const save = useMutation({
@@ -947,6 +1202,7 @@ function Settings({ settings, say, refreshAll }: { settings: any; say: (text: st
         <CardDescription>Manual: it only suggests. Approval required: it drafts into the queue and waits for you. Fully automatic is refused until an account that can publish is connected for that agent.</CardDescription>
       </CardHeader>
       <CardContent className="divide-y">
+        <p className="pb-3 text-sm text-muted-foreground">Daily limit means: posts published for Content and Social, new suggestions for SEO, new creator leads for Creators, and one-to-one emails sent for Email. The newsletter is capped at one a week.</p>
         {AGENTS.map((agent) => (
           <div key={agent} className="flex flex-wrap items-end gap-3 py-3">
             <p className="w-52 font-medium">{AGENT_LABELS[agent]}</p>

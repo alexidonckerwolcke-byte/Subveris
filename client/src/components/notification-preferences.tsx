@@ -4,12 +4,13 @@ import { useAuth } from "@/lib/auth-context";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { Bell, Mail, Calendar } from "lucide-react";
+import { Bell, Mail, Calendar, Newspaper } from "lucide-react";
 
 interface NotificationPreferences {
   emailNotifications: boolean;
   pushNotifications: boolean;
   weeklyDigest: boolean;
+  productNews: boolean;
 }
 
 export function NotificationPreferences() {
@@ -18,6 +19,7 @@ export function NotificationPreferences() {
     emailNotifications: true,
     pushNotifications: true,
     weeklyDigest: true,
+    productNews: false,
   });
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -41,7 +43,12 @@ export function NotificationPreferences() {
       }
 
       const data = await response.json();
-      setPreferences(data);
+      setPreferences({
+        emailNotifications: data.emailNotifications !== false,
+        pushNotifications: data.pushNotifications !== false,
+        weeklyDigest: data.weeklyDigest !== false,
+        productNews: data.productNews === true,
+      });
     } catch (error) {
       console.error("Error fetching notification preferences:", error);
       setMessage({ type: "error", text: "Failed to load preferences" });
@@ -156,6 +163,25 @@ export function NotificationPreferences() {
             checked={preferences.weeklyDigest}
             onCheckedChange={() => handleToggle("weeklyDigest")}
             disabled={isSaving}
+          />
+        </div>
+
+        {/* Product news (marketing email, opt-in only) */}
+        <div className="flex items-center justify-between gap-4 p-4 border rounded-lg hover:bg-muted/50 transition">
+          <div className="flex items-center gap-3">
+            <Newspaper className="h-5 w-5 shrink-0 text-muted-foreground" />
+            <div>
+              <p className="font-medium">Product news and tips</p>
+              <p className="text-sm text-muted-foreground">
+                At most one email a week about new features and ways to spend less on subscriptions. Off unless you turn it on; every email has an unsubscribe link.
+              </p>
+            </div>
+          </div>
+          <Switch
+            checked={preferences.productNews}
+            onCheckedChange={() => handleToggle("productNews")}
+            disabled={isSaving}
+            aria-label="Product news and tips"
           />
         </div>
 

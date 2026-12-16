@@ -18,10 +18,37 @@ import {
   missingConnectionSetup,
   oauthRedirectUri,
   publishToLinkedIn,
+  searchConsoleQueryPages,
   searchConsoleReport,
   searchYouTubeChannels,
   startOAuth,
 } from "./marketing-connections.ts";
+import {
+  affiliateInviteText,
+  buildSeoPrompt,
+  extractPageMeta,
+  isOwnPage,
+  parseInfluencerConfig,
+  pickChannels,
+  pickSeoSuggestions,
+  readInfluencerConfig,
+  SEO_REPEAT_AFTER_DAYS,
+  seoTaskBody,
+} from "./marketing-agents.ts";
+import {
+  composeMarketingEmail,
+  extractAddress,
+  type MarketingEmailConfig,
+  RESEND_BATCH_SIZE,
+  sendBatch,
+  sendOne,
+  splitSubject,
+  suppressionFromResendEvent,
+  unsubscribeLinks,
+  unsubscribeSecretUsable,
+  verifyMarketingUnsubscribeToken,
+  verifyResendWebhook,
+} from "./marketing-email.ts";
 
 type Json = (body: unknown, init?: ResponseInit) => Response;
 
@@ -66,6 +93,17 @@ export interface MarketingContext {
   bing?: { apiKey: string; siteUrl: string } | null;
   searchConsoleSite?: string | null;
   ga4PropertyId?: string | null;
+  // ---- Phase 3 ----
+  /** Resend settings for marketing email; null when RESEND_API_KEY is not set. */
+  email?: MarketingEmailConfig | null;
+  /** UNSUBSCRIBE_TOKEN_SECRET (at least 32 bytes), signs unsubscribe links. */
+  unsubscribeSecret?: string | null;
+  /** Public base URL of this API, e.g. https://x.supabase.co/functions/v1/api (one-click unsubscribe). */
+  apiBaseUrl?: string | null;
+  /** Auth email of a user (newsletter recipients and the admin's test send). */
+  getUserEmail?: (userId: string) => Promise<string | null>;
+  /** RESEND_WEBHOOK_SECRET (whsec_...), verifies bounce and complaint events. */
+  resendWebhookSecret?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -101,7 +139,7 @@ export const INTEGRATIONS: IntegrationSpec[] = [
   { provider: "x", label: "X", canDo: "Planned: posts from your account.", cannotDo: "No cold DMs.", needs: ["Paid X API tier"], secrets: ["X_CLIENT_ID", "X_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "planned" },
   { provider: "tiktok", label: "TikTok", canDo: "Planned: posts videos once TikTok audits the app.", cannotDo: "Unaudited apps can only post privately.", needs: ["TikTok developer app", "Content Posting API audit"], secrets: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "planned" },
   { provider: "reddit", label: "Reddit", canDo: "Kept manual: drafts only, you post them yourself.", cannotDo: "Automated promotion breaks subreddit rules; commercial API use needs Reddit's approval.", needs: ["Nothing: by hand only"], secrets: [], availability: "manual" },
-  { provider: "resend", label: "Email (Resend)", canDo: "Already sends product emails. Marketing email comes in Phase 3, only to people who opted in, plus one-to-one business outreach.", cannotDo: "No bulk cold email to consumers.", needs: ["RESEND_API_KEY secret (already used by reminders)"], secrets: ["RESEND_API_KEY"], availability: "later" },
+  { provider: "resend", label: "Email (Resend)", canDo: "Sends approved one-to-one business emails and the newsletter to users who turned on product news, each with an unsubscribe link.", cannotDo: "No bulk cold email. Nobody gets the newsletter without opting in.", needs: ["RESEND_API_KEY secret (already used by reminders)", "UNSUBSCRIBE_TOKEN_SECRET (already used by reminders)", "MARKETING_SENDER_ADDRESS: the business address in every footer", "MARKETING_REPLY_TO for outreach replies"], secrets: ["RESEND_API_KEY", "UNSUBSCRIBE_TOKEN_SECRET", "MARKETING_SENDER_ADDRESS"], availability: "built" },
   { provider: "make", label: "Make", canDo: "Planned: receives approved items through a webhook.", cannotDo: "Only what your Make scenario does.", needs: ["A Make webhook URL"], secrets: ["MAKE_WEBHOOK_URL"], availability: "later" },
 ];
 
@@ -116,7 +154,7 @@ export function integrationStatus(spec: IntegrationSpec, row: any | null, config
   if (spec.availability === "manual") status = "manual_only";
   else if (spec.availability === "planned") status = "not_built";
   else if (spec.availability === "later") status = "later_phase";
-  else if (spec.provider === "gemini" || spec.provider === "bing_webmaster") status = missingSecrets.length ? "not_configured" : "connected";
+  else if (spec.provider === "gemini" || spec.provider === "bing_webmaster" || spec.provider === "resend") status = missingSecrets.length ? "not_configured" : "connected";
   else if (row?.status === "connected") status = spec.scope && !(row.scopes ?? []).includes(spec.scope) ? "missing_permission" : "connected";
   else if (row?.status === "expired" || row?.status === "error") status = row.status;
   else status = missingSecrets.length ? "not_configured" : "ready_to_connect";
@@ -399,7 +437,7 @@ const PLATFORM_GUIDES: Record<string, string> = {
   reddit: "a Reddit post that helps first: a useful answer with real steps; mention Subveris once at the end only if it is relevant, and say you made it",
   youtube: "a YouTube Shorts script: hook, 5 short lines, close; under 50 seconds",
   blog: "a blog outline: a title, an H2 outline with 5-7 headings, and 2 sentences under each heading",
-  newsletter: "a newsletter section: a subject line, then 120-180 words",
+  newsletter: "a newsletter email to users who asked for product news: the first line is 'Subject: ' and the subject, then a blank line, then 120-180 words",
 };
 
 export function buildContentPrompt(input: { platform: string; topic: string; angle?: string | null; language?: string | null }): string {
@@ -511,6 +549,8 @@ function mapLead(row: any) {
     notes: row.notes,
     lastContactedAt: row.last_contacted_at,
     nextFollowUpAt: row.next_follow_up_at,
+    affiliateId: row.affiliate_id ?? null,
+    youtubeChannelId: row.youtube_channel_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -534,11 +574,12 @@ function mapAction(row: any) {
     resultUrl: row.result_url,
     error: row.error,
     publishAt: row.publish_at ?? null,
+    metadata: row.metadata ?? {},
     createdAt: row.created_at,
   };
 }
 
-async function queueAction(ctx: MarketingContext, input: { agent: Agent; actionType: string; platform: string | null; title: string; body: string; leadId?: string | null; aiGenerated: boolean }) {
+async function queueAction(ctx: MarketingContext, input: { agent: Agent; actionType: string; platform: string | null; title: string; body: string; leadId?: string | null; aiGenerated: boolean; metadata?: Record<string, unknown>; dedupeKey?: string }) {
   // "connected" = the server can publish this platform once its account is connected.
   const execution = input.actionType === "post" && input.platform && PUBLISHERS[input.platform] ? "connected" : "by_hand";
   const { data, error } = await ctx.db
@@ -554,6 +595,9 @@ async function queueAction(ctx: MarketingContext, input: { agent: Agent; actionT
       execution,
       ai_generated: input.aiGenerated,
       created_by: ctx.userId,
+      // Phase 3 columns, only sent when used so older databases keep working.
+      ...(input.metadata ? { metadata: input.metadata } : {}),
+      ...(input.dedupeKey ? { dedupe_key: input.dedupeKey } : {}),
     })
     .select("*")
     .single();
@@ -633,6 +677,470 @@ function missingSetup(ctx: MarketingContext, provider: OAuthProvider): string | 
   return missingConnectionSetup(connectionContext(ctx), provider);
 }
 
+// ---------------------------------------------------------------------------
+// Phase 3: agents (SEO, influencer) and email (outreach, newsletter)
+// ---------------------------------------------------------------------------
+
+export const RUNNABLE_AGENTS = ["seo", "influencer"] as const;
+export type RunnableAgent = (typeof RUNNABLE_AGENTS)[number];
+export const OUTREACH_MAX_UNANSWERED = 2;
+export const OUTREACH_MIN_GAP_DAYS = 4;
+export const NEWSLETTER_MIN_GAP_DAYS = 6;
+export const NEWSLETTER_MAX_PER_REQUEST = 1000;
+const NEWSLETTER_MAX_SUBSCRIBERS = 5000;
+
+function nowOf(ctx: MarketingContext): Date {
+  return ctx.now ? ctx.now() : new Date();
+}
+
+async function recordRun(ctx: MarketingContext, agent: RunnableAgent, trigger: "admin" | "schedule", status: "ok" | "skipped" | "failed", summary: Record<string, unknown>) {
+  const { data, error } = await ctx.db.from("marketing_agent_runs").insert({ agent, trigger, status, summary, created_by: ctx.userId }).select("id, created_at").single();
+  if (error) throw error;
+  await audit(ctx, `agent.${status === "ok" ? "ran" : status}`, "agent", agent, { trigger, ...summary });
+  return { agent, status, trigger, summary, runId: data?.id ?? null, createdAt: data?.created_at ?? null };
+}
+
+async function getAgentConfig(db: any, agent: string): Promise<Record<string, unknown>> {
+  const { data, error } = await db.from("marketing_settings").select("config").eq("agent", agent).maybeSingle();
+  if (error) throw error;
+  return data?.config && typeof data.config === "object" ? data.config : {};
+}
+
+async function fetchPageMeta(ctx: MarketingContext, page: string) {
+  if (!isOwnPage(page, ctx.appOrigin ?? "https://subveris.com")) return null;
+  try {
+    const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
+    const signal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(8000) : undefined;
+    const response = await fetchImpl(page, { headers: { Accept: "text/html" }, redirect: "follow", signal });
+    if (!response.ok) return null;
+    const html = (await response.text()).slice(0, 400_000);
+    return extractPageMeta(html);
+  } catch {
+    return null;
+  }
+}
+
+function hasGoogleScope(rows: Map<string, any>, scope: string): boolean {
+  const google = rows.get("google");
+  return google?.status === "connected" && (google.scopes ?? []).includes(scope);
+}
+
+export async function runSeoAgent(ctx: MarketingContext, trigger: "admin" | "schedule") {
+  const now = nowOf(ctx);
+  const setting = (await getSettings(ctx.db)).seo;
+  if (trigger === "schedule" && setting.mode === "manual") return recordRun(ctx, "seo", trigger, "skipped", { reason: "Manual mode: this agent only runs when you press Run now." });
+  const { data: todayRows, error: todayError } = await ctx.db.from("marketing_actions").select("id, action_type").eq("agent", "seo").gte("created_at", startOfUtcDay(now));
+  if (todayError) throw todayError;
+  const remaining = setting.dailyLimit - (todayRows ?? []).filter((row: any) => row.action_type === "seo_task").length;
+  if (remaining <= 0) return recordRun(ctx, "seo", trigger, "skipped", { reason: `The daily limit of ${setting.dailyLimit} SEO suggestions is reached.` });
+  if (!hasGoogleScope(await integrationRows(ctx.db), GOOGLE_SCOPES.searchConsole)) {
+    return recordRun(ctx, "seo", trigger, "skipped", { reason: "Connect Google with Search Console access first (Integrations)." });
+  }
+  let report;
+  try {
+    report = await searchConsoleQueryPages(connectionContext(ctx), 28, ctx.searchConsoleSite ?? null);
+  } catch (error) {
+    if (error instanceof ConnectionError) return recordRun(ctx, "seo", trigger, "failed", { reason: error.message });
+    throw error;
+  }
+  const since = new Date(now.getTime() - SEO_REPEAT_AFTER_DAYS * 86_400_000).toISOString();
+  const { data: existing, error: existingError } = await ctx.db.from("marketing_actions").select("dedupe_key").eq("agent", "seo").gte("created_at", since);
+  if (existingError) throw existingError;
+  const keys = new Set<string>((existing ?? []).map((row: any) => row.dedupe_key).filter(Boolean));
+  const { picked, found, alreadyQueued } = pickSeoSuggestions(report.rows, keys, remaining);
+  let aiDrafts = 0;
+  const created: string[] = [];
+  for (const item of picked) {
+    const current = await fetchPageMeta(ctx, item.page);
+    let aiText: string | null = null;
+    if (ctx.llm) {
+      const draft = await generateDraft(ctx, buildSeoPrompt(item, current));
+      if (draft.ok) {
+        aiText = draft.text;
+        aiDrafts++;
+      }
+    }
+    const action = await queueAction(ctx, {
+      agent: "seo",
+      actionType: "seo_task",
+      platform: "blog",
+      title: `SEO: "${item.query}"`,
+      body: seoTaskBody(item, aiText, current),
+      aiGenerated: Boolean(aiText),
+      metadata: { query: item.query, page: item.page, impressions: item.impressions, clicks: item.clicks, ctr: item.ctr, position: item.position, kind: item.kind, site: report.site },
+      dedupeKey: item.key,
+    });
+    created.push(action.id);
+  }
+  return recordRun(ctx, "seo", trigger, "ok", { site: report.site, period: `${report.startDate} to ${report.endDate}`, rowsRead: report.rows.length, opportunities: found, alreadyQueued, created: created.length, aiDrafts });
+}
+
+export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin" | "schedule") {
+  const now = nowOf(ctx);
+  const setting = (await getSettings(ctx.db)).influencer;
+  const config = readInfluencerConfig(await getAgentConfig(ctx.db, "influencer"));
+  if (trigger === "schedule" && setting.mode === "manual") return recordRun(ctx, "influencer", trigger, "skipped", { reason: "Manual mode: this agent only runs when you press Run now." });
+  if (!config.queries.length) return recordRun(ctx, "influencer", trigger, "skipped", { reason: "Add at least one search topic first." });
+  const { data: todayLeads, error: todayError } = await ctx.db.from("marketing_leads").select("id").eq("source", "youtube_api").gte("created_at", startOfUtcDay(now));
+  if (todayError) throw todayError;
+  const remaining = setting.dailyLimit - (todayLeads ?? []).length;
+  if (remaining <= 0) return recordRun(ctx, "influencer", trigger, "skipped", { reason: `The daily limit of ${setting.dailyLimit} new creator leads is reached.` });
+  if (!hasGoogleScope(await integrationRows(ctx.db), GOOGLE_SCOPES.youtube)) {
+    return recordRun(ctx, "influencer", trigger, "skipped", { reason: "Connect Google with YouTube access first (Integrations)." });
+  }
+  const candidates: any[] = [];
+  const failedQueries: string[] = [];
+  for (const query of config.queries) {
+    try {
+      const channels = await searchYouTubeChannels(connectionContext(ctx), query, config.region);
+      candidates.push(...channels.map((channel) => ({ ...channel, query })));
+    } catch (error) {
+      if (!(error instanceof ConnectionError)) throw error;
+      // Quota or expiry: stop instead of burning more quota.
+      if (!candidates.length) return recordRun(ctx, "influencer", trigger, "failed", { reason: error.message });
+      failedQueries.push(query);
+      break;
+    }
+  }
+  const { data: leads, error: leadsError } = await ctx.db.from("marketing_leads").select("youtube_channel_id, website");
+  if (leadsError) throw leadsError;
+  const known = {
+    channelIds: new Set<string>((leads ?? []).map((row: any) => row.youtube_channel_id).filter(Boolean)),
+    urls: new Set<string>((leads ?? []).map((row: any) => row.website).filter(Boolean)),
+  };
+  const toScore = (candidate: any) => ({ kind: "creator", audienceSize: candidate.subscribers, country: candidate.country, topics: [candidate.query], website: candidate.url, source: "youtube_api" });
+  const { picked, outOfRange, known: alreadyLeads } = pickChannels(candidates, known, config, remaining, (candidate) => scoreLead(toScore(candidate)).score);
+  let created = 0;
+  for (const channel of picked) {
+    const lead: LeadInput = {
+      name: channel.name.slice(0, 200),
+      kind: "creator",
+      email: null,
+      website: channel.url,
+      platform: "youtube",
+      handle: channel.handle,
+      audienceSize: channel.subscribers,
+      country: channel.country,
+      topics: [channel.query.toLowerCase().slice(0, 60)],
+      source: "youtube_api",
+      lawfulBasis: "legitimate_interest",
+      notes: `Found by the influencer agent for "${channel.query}". The YouTube API gives no email: look for a business email on the channel's About page.${channel.description ? `\n\nChannel description: ${channel.description}` : ""}`,
+    };
+    const { data, error } = await ctx.db.from("marketing_leads").insert({ ...leadRow(lead), youtube_channel_id: channel.channelId, created_by: ctx.userId }).select("id").single();
+    if (error) {
+      if (error.code === "23505") continue;
+      throw error;
+    }
+    created++;
+    await audit(ctx, "lead.created", "lead", data.id, { source: "youtube_api", agent: "influencer" });
+  }
+  return recordRun(ctx, "influencer", trigger, "ok", { queries: config.queries.length, channelsSeen: new Set(candidates.map((item) => item.channelId)).size, outOfRange, alreadyLeads, created, failedQueries });
+}
+
+function runAgent(ctx: MarketingContext, agent: RunnableAgent, trigger: "admin" | "schedule") {
+  return agent === "seo" ? runSeoAgent(ctx, trigger) : runInfluencerAgent(ctx, trigger);
+}
+
+// ---- Email ------------------------------------------------------------------
+
+export function emailSetupMissing(ctx: MarketingContext, purpose: "outreach" | "newsletter"): string[] {
+  const missing: string[] = [];
+  if (!ctx.email?.apiKey) missing.push("RESEND_API_KEY");
+  if (!unsubscribeSecretUsable(ctx.unsubscribeSecret)) missing.push("UNSUBSCRIBE_TOKEN_SECRET (at least 32 characters)");
+  if (!ctx.email?.senderAddress) missing.push("MARKETING_SENDER_ADDRESS");
+  if (purpose === "outreach" && !ctx.email?.replyTo) missing.push("MARKETING_REPLY_TO");
+  if (!ctx.apiBaseUrl) missing.push("SUPABASE_URL");
+  return missing;
+}
+
+function setupError(json: Json, missing: string[]) {
+  return json({ error: `Email is not set up yet. Add these Supabase secrets: ${missing.join(", ")}.`, missing }, { status: 503 });
+}
+
+async function suppressedSet(db: any, emails: string[]): Promise<Set<string>> {
+  const result = new Set<string>();
+  for (let i = 0; i < emails.length; i += 200) {
+    const chunk = emails.slice(i, i + 200);
+    const { data, error } = await db.from("marketing_suppressions").select("email").in("email", chunk);
+    if (error) throw error;
+    for (const row of data ?? []) result.add(row.email);
+  }
+  return result;
+}
+
+async function addSuppression(db: any, email: string, reason: "unsubscribed" | "bounced" | "complained" | "manual", source: string): Promise<boolean> {
+  const { error } = await db.from("marketing_suppressions").insert({ email, reason, source });
+  if (!error) return true;
+  if (error.code === "23505") return false; // already blocked; keep the first reason
+  throw error;
+}
+
+/** Someone unsubscribed: block the address, stop outreach to matching leads, turn off product news. */
+async function applyUnsubscribe(ctx: MarketingContext, email: string, source: string) {
+  const now = nowOf(ctx).toISOString();
+  await addSuppression(ctx.db, email, "unsubscribed", source);
+  const { error: leadError } = await ctx.db.from("marketing_leads").update({ status: "do_not_contact", next_follow_up_at: null, updated_at: now }).eq("email", email);
+  if (leadError) throw leadError;
+  const { data: sends, error: sendsError } = await ctx.db.from("marketing_email_sends").select("user_id").eq("recipient_email", email);
+  if (sendsError) throw sendsError;
+  const userIds = Array.from(new Set((sends ?? []).map((row: any) => row.user_id).filter(Boolean)));
+  if (userIds.length) {
+    const { error } = await ctx.db.from("notification_preferences").update({ product_news: false, updated_at: now }).in("user_id", userIds);
+    if (error) throw error;
+  }
+  await audit(ctx, "email.unsubscribed", "suppression", null, { source });
+}
+
+async function composeFor(ctx: MarketingContext, kind: "outreach" | "newsletter", to: string, subject: string, text: string) {
+  const links = await unsubscribeLinks(to, ctx.unsubscribeSecret!, ctx.appOrigin ?? "https://subveris.com", ctx.apiBaseUrl!);
+  return composeMarketingEmail({
+    kind,
+    to,
+    subject,
+    text,
+    unsubscribeUrl: links.page,
+    unsubscribeHeaders: links.headers,
+    senderAddress: ctx.email!.senderAddress!,
+    replyTo: kind === "outreach" ? ctx.email!.replyTo : ctx.email!.replyTo ?? null,
+  });
+}
+
+async function sendOutreachEmail(ctx: MarketingContext, row: any) {
+  const { db, json } = ctx;
+  const now = nowOf(ctx);
+  const missing = emailSetupMissing(ctx, "outreach");
+  if (missing.length) return setupError(json, missing);
+  if (row.status !== "approved") return json({ error: "Approve the message before sending it." }, { status: 409 });
+  if (row.action_type !== "outreach_message" || !row.lead_id) return json({ error: "Only messages to a lead can be sent as email." }, { status: 409 });
+  const { data: lead, error: leadError } = await db.from("marketing_leads").select("*").eq("id", row.lead_id).maybeSingle();
+  if (leadError) throw leadError;
+  if (!lead) return json({ error: "The lead of this message was deleted." }, { status: 409 });
+  const to = lead.email ? extractAddress(String(lead.email)) : null;
+  if (!to) return json({ error: "This lead has no email address. Add one on the lead, or send the message by hand." }, { status: 409 });
+  if (lead.status === "do_not_contact") return json({ error: "This lead asked not to be contacted." }, { status: 409 });
+  if ((await suppressedSet(db, [to])).has(to)) return json({ error: "This address is on the suppression list (unsubscribed, bounced or complained). It cannot get marketing email." }, { status: 409 });
+
+  const { data: earlier, error: earlierError } = await db.from("marketing_email_sends").select("action_id, status, created_at").eq("lead_id", lead.id).eq("kind", "outreach");
+  if (earlierError) throw earlierError;
+  const delivered = (earlier ?? []).filter((item: any) => item.status === "sent" && item.action_id !== row.id);
+  const inConversation = ["replied", "negotiating", "won"].includes(lead.status);
+  if (!inConversation && delivered.length >= OUTREACH_MAX_UNANSWERED) {
+    return json({ error: `${lead.name} already got ${delivered.length} emails without answering. Subveris sends no more than ${OUTREACH_MAX_UNANSWERED} unanswered emails to one person.` }, { status: 409 });
+  }
+  const last = delivered.map((item: any) => new Date(item.created_at).getTime()).sort((a: number, b: number) => b - a)[0];
+  if (!inConversation && last && now.getTime() - last < OUTREACH_MIN_GAP_DAYS * 86_400_000) {
+    return json({ error: `The last email to ${lead.name} went out less than ${OUTREACH_MIN_GAP_DAYS} days ago. Wait before following up.` }, { status: 409 });
+  }
+  const dailyLimit = (await getSettings(db)).email.dailyLimit;
+  const { data: today, error: todayError } = await db.from("marketing_email_sends").select("id, status").eq("kind", "outreach").gte("created_at", startOfUtcDay(now));
+  if (todayError) throw todayError;
+  const sentToday = (today ?? []).filter((item: any) => item.status !== "failed").length;
+  if (sentToday >= dailyLimit) return json({ error: `${sentToday} outreach emails went out today, the email agent's daily limit (${dailyLimit}). Send it tomorrow.` }, { status: 429 });
+
+  const previous = (earlier ?? []).find((item: any) => item.action_id === row.id);
+  if (previous && previous.status !== "failed") return json({ error: "This message was already sent." }, { status: 409 });
+  if (previous) await db.from("marketing_email_sends").delete().eq("action_id", row.id).eq("status", "failed");
+  const { data: sendRow, error: insertError } = await db.from("marketing_email_sends").insert({ action_id: row.id, recipient_email: to, kind: "outreach", lead_id: lead.id, status: "sending" }).select("id").single();
+  if (insertError) {
+    if (insertError.code === "23505") return json({ error: "This message is already being sent." }, { status: 409 });
+    throw insertError;
+  }
+
+  const { subject, text } = splitSubject(row.body, row.title);
+  const email = await composeFor(ctx, "outreach", to, subject, text);
+  const result = await sendOne(ctx.fetch ?? ((input, init) => fetch(input, init)), ctx.email!, email, `outreach-${row.id}-${sendRow.id}`);
+  const stamp = now.toISOString();
+  if (!result.ok) {
+    await db.from("marketing_email_sends").update({ status: "failed", error: result.error, updated_at: stamp }).eq("id", sendRow.id);
+    const { data: failed } = await db.from("marketing_actions").update({ status: "failed", error: result.error, updated_at: stamp }).eq("id", row.id).eq("status", "approved").select("*").maybeSingle();
+    await audit(ctx, "email.failed", "action", row.id, { kind: "outreach", error: result.error });
+    return json({ error: result.error, action: mapAction(failed ?? { ...row, status: "failed", error: result.error }) }, { status: 502 });
+  }
+  await db.from("marketing_email_sends").update({ status: "sent", provider_message_id: result.id, updated_at: stamp }).eq("id", sendRow.id);
+  const { data: executed, error: execError } = await db.from("marketing_actions")
+    .update({ status: "executed", execution: "connected", executed_at: stamp, error: null, updated_at: stamp })
+    .eq("id", row.id).select("*").maybeSingle();
+  if (execError) throw execError;
+  const leadUpdate: Record<string, unknown> = { last_contacted_at: stamp, updated_at: stamp };
+  if (lead.status === "new" || lead.status === "qualified") {
+    leadUpdate.status = "contacted";
+    leadUpdate.next_follow_up_at = new Date(now.getTime() + 7 * 86_400_000).toISOString();
+  }
+  await db.from("marketing_leads").update(leadUpdate).eq("id", lead.id);
+  await audit(ctx, "email.sent", "action", row.id, { kind: "outreach", leadId: lead.id });
+  return json({ sent: true, action: mapAction(executed ?? row) });
+}
+
+async function newsletterRecipients(ctx: MarketingContext): Promise<Array<{ userId: string; email: string }>> {
+  const { data, error } = await ctx.db.from("notification_preferences").select("user_id").eq("product_news", true).limit(NEWSLETTER_MAX_SUBSCRIBERS);
+  if (error) throw error;
+  const userIds: string[] = Array.from(new Set((data ?? []).map((row: any) => row.user_id).filter(Boolean)));
+  const result: Array<{ userId: string; email: string }> = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < userIds.length; i += 10) {
+    const emails = await Promise.all(userIds.slice(i, i + 10).map((userId) => ctx.getUserEmail!(userId).catch(() => null)));
+    emails.forEach((raw, index) => {
+      const email = raw ? extractAddress(raw) : null;
+      if (email && !seen.has(email)) {
+        seen.add(email);
+        result.push({ userId: userIds[i + index], email });
+      }
+    });
+  }
+  return result;
+}
+
+async function sendNewsletter(ctx: MarketingContext, row: any, test: boolean) {
+  const { db, json } = ctx;
+  const now = nowOf(ctx);
+  const missing = emailSetupMissing(ctx, "newsletter");
+  if (missing.length) return setupError(json, missing);
+  if (!ctx.getUserEmail) return json({ error: "User emails cannot be read on this server." }, { status: 503 });
+  if (row.platform !== "newsletter") return json({ error: "Only newsletter items can be sent to subscribers." }, { status: 409 });
+  const { subject, text } = splitSubject(row.body, row.title);
+  const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
+
+  if (test) {
+    if (row.status !== "pending" && row.status !== "approved") return json({ error: "Only pending or approved newsletters can be tested." }, { status: 409 });
+    const own = await ctx.getUserEmail(ctx.userId!);
+    const to = own ? extractAddress(own) : null;
+    if (!to) return json({ error: "Your account has no email address." }, { status: 409 });
+    const result = await sendOne(fetchImpl, ctx.email!, await composeFor(ctx, "newsletter", to, `[Test] ${subject}`, text));
+    await audit(ctx, result.ok ? "email.test_sent" : "email.failed", "action", row.id, { kind: "newsletter_test", error: result.ok ? null : result.error });
+    return result.ok ? json({ test: true, sentTo: to }) : json({ error: result.error }, { status: 502 });
+  }
+
+  if (row.status !== "approved") return json({ error: "Approve the newsletter before sending it." }, { status: 409 });
+  const since = new Date(now.getTime() - NEWSLETTER_MIN_GAP_DAYS * 86_400_000).toISOString();
+  const { data: recent, error: recentError } = await db.from("marketing_email_sends").select("action_id, created_at").eq("kind", "newsletter").eq("status", "sent").gte("created_at", since);
+  if (recentError) throw recentError;
+  const other = (recent ?? []).find((item: any) => item.action_id !== row.id);
+  if (other) {
+    return json({ error: `A newsletter already went out on ${String(other.created_at).slice(0, 10)}. Subscribers were promised at most one email a week, so wait at least ${NEWSLETTER_MIN_GAP_DAYS + 1} days between newsletters.` }, { status: 409 });
+  }
+
+  const recipients = await newsletterRecipients(ctx);
+  if (!recipients.length) return json({ error: "Nobody has turned on product news yet, so there is no one to send to." }, { status: 409 });
+  const suppressed = await suppressedSet(db, recipients.map((item) => item.email));
+  const { data: existing, error: existingError } = await db.from("marketing_email_sends").select("recipient_email, status").eq("action_id", row.id);
+  if (existingError) throw existingError;
+  const done = new Set((existing ?? []).filter((item: any) => item.status !== "failed").map((item: any) => item.recipient_email));
+  if ((existing ?? []).some((item: any) => item.status === "failed")) await db.from("marketing_email_sends").delete().eq("action_id", row.id).eq("status", "failed");
+  const eligible = recipients.filter((item) => !suppressed.has(item.email));
+  const pending = eligible.filter((item) => !done.has(item.email));
+  const thisRound = pending.slice(0, NEWSLETTER_MAX_PER_REQUEST);
+  let sent = 0;
+  let failed = 0;
+  let lastError: string | null = null;
+  for (let i = 0; i < thisRound.length; i += RESEND_BATCH_SIZE) {
+    const chunk = thisRound.slice(i, i + RESEND_BATCH_SIZE);
+    const stamp = new Date().toISOString();
+    const { error: insertError } = await db.from("marketing_email_sends").insert(chunk.map((item) => ({ action_id: row.id, recipient_email: item.email, user_id: item.userId, kind: "newsletter", status: "sending" })));
+    if (insertError) {
+      if (insertError.code === "23505") return json({ error: "This newsletter is already being sent. Reload in a minute." }, { status: 409 });
+      throw insertError;
+    }
+    const emails = await Promise.all(chunk.map((item) => composeFor(ctx, "newsletter", item.email, subject, text)));
+    const results = await sendBatch(fetchImpl, ctx.email!, emails);
+    const okEmails = chunk.filter((_, index) => results[index].ok).map((item) => item.email);
+    const failedEmails = chunk.filter((_, index) => !results[index].ok).map((item) => item.email);
+    if (okEmails.length) await db.from("marketing_email_sends").update({ status: "sent", updated_at: stamp }).eq("action_id", row.id).in("recipient_email", okEmails);
+    if (failedEmails.length) {
+      lastError = (results.find((item) => !item.ok) as { error: string }).error;
+      await db.from("marketing_email_sends").update({ status: "failed", error: lastError, updated_at: stamp }).eq("action_id", row.id).in("recipient_email", failedEmails);
+    }
+    sent += okEmails.length;
+    failed += failedEmails.length;
+  }
+  const remaining = pending.length - thisRound.length;
+  const stamp = now.toISOString();
+  const finished = remaining === 0 && failed === 0;
+  const { data: updated, error: updateError } = await db.from("marketing_actions")
+    .update(finished
+      ? { status: "executed", execution: "connected", executed_at: stamp, error: null, updated_at: stamp }
+      : { error: failed ? `${failed} emails failed (${lastError}). Press Send again to retry them.` : `${remaining} subscribers left. Press Send again to continue.`, updated_at: stamp })
+    .eq("id", row.id).select("*").maybeSingle();
+  if (updateError) throw updateError;
+  await audit(ctx, "email.newsletter_sent", "action", row.id, { sent, failed, remaining, suppressed: recipients.length - eligible.length });
+  return json({ sent, failed, remaining, alreadySent: done.size, suppressed: recipients.length - eligible.length, finished, action: mapAction(updated ?? row) }, { status: failed && !sent ? 502 : 200 });
+}
+
+/** Unauthenticated routes: unsubscribe links, Resend webhooks and the weekly agent job. */
+async function handlePublicMarketingRoute(req: Request, pathname: string, url: URL, ctx: MarketingContext): Promise<Response | null> {
+  const { db, json } = ctx;
+  const method = req.method.toUpperCase();
+
+  if (pathname === "/marketing/unsubscribe") {
+    if (method === "GET") {
+      // Mail apps open the List-Unsubscribe address with GET at times: send them to the confirm page.
+      const token = url.searchParams.get("token") ?? "";
+      return new Response(null, { status: 303, headers: { Location: `${(ctx.appOrigin ?? "https://subveris.com").replace(/\/+$/, "")}/email/unsubscribe?token=${encodeURIComponent(token)}`, "Cache-Control": "no-store" } });
+    }
+    if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+    if (!db || !unsubscribeSecretUsable(ctx.unsubscribeSecret)) return json({ error: "Unsubscribe is temporarily unavailable." }, { status: 503 });
+    let token: unknown = url.searchParams.get("token");
+    const type = req.headers.get("content-type") ?? "";
+    // RFC 8058 one-click: form body "List-Unsubscribe=One-Click", token in the URL.
+    if (!token && type.includes("application/json")) token = (await readBody(req))?.token;
+    const email = await verifyMarketingUnsubscribeToken(token, ctx.unsubscribeSecret!);
+    if (!email) return json({ error: "This unsubscribe link is invalid or expired. Reply to the email and we remove you by hand." }, { status: 400 });
+    try {
+      await applyUnsubscribe(ctx, email, type.includes("application/json") ? "unsubscribe_page" : "one_click");
+    } catch (error: any) {
+      console.error("[Marketing] Unsubscribe failed:", error?.message || error);
+      return json({ error: "Unsubscribing failed. Try again, or reply to the email and we remove you by hand." }, { status: 500 });
+    }
+    return json({ unsubscribed: true });
+  }
+
+  if (pathname === "/marketing/webhooks/resend") {
+    if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+    if (!ctx.resendWebhookSecret || !db) return json({ error: "Webhook not configured" }, { status: 503 });
+    const body = await req.text();
+    const valid = await verifyResendWebhook({ body, id: req.headers.get("svix-id"), timestamp: req.headers.get("svix-timestamp"), signature: req.headers.get("svix-signature"), secret: ctx.resendWebhookSecret, nowSeconds: Math.floor(nowOf(ctx).getTime() / 1000) });
+    if (!valid) return json({ error: "Invalid signature" }, { status: 401 });
+    let event: any;
+    try {
+      event = JSON.parse(body);
+    } catch {
+      return json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    const suppression = suppressionFromResendEvent(event);
+    if (suppression) {
+      try {
+        let added = 0;
+        for (const email of suppression.emails) if (await addSuppression(db, email, suppression.reason, "resend_webhook")) added++;
+        if (suppression.reason === "complained") {
+          await db.from("marketing_leads").update({ status: "do_not_contact", next_follow_up_at: null, updated_at: nowOf(ctx).toISOString() }).in("email", suppression.emails);
+        }
+        await audit(ctx, `email.${suppression.reason}`, "suppression", null, { added, event: event.type });
+      } catch (error: any) {
+        console.error("[Marketing] Webhook handling failed:", error?.message || error);
+        return json({ error: "Could not store the event" }, { status: 500 });
+      }
+    }
+    return json({ received: true, suppressed: suppression?.emails.length ?? 0 });
+  }
+
+  if (pathname === "/marketing/jobs/agents") {
+    if (!ctx.isJob) return json({ error: "Forbidden" }, { status: 403 });
+    if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+    if (!db) return json({ error: "Database unavailable" }, { status: 503 });
+    const results = [];
+    for (const agent of RUNNABLE_AGENTS) {
+      try {
+        results.push(await runAgent(ctx, agent, "schedule"));
+      } catch (error: any) {
+        console.error(`[Marketing] ${agent} agent failed:`, error?.message || error);
+        results.push({ agent, status: "failed", summary: { reason: "Unexpected error; see the function logs." } });
+      }
+    }
+    return json({ results });
+  }
+
+  return null;
+}
+
 function clampDays(value: string | null): number {
   const days = Number.parseInt(value ?? "28", 10);
   return Number.isFinite(days) ? Math.min(90, Math.max(7, days)) : 28;
@@ -667,6 +1175,9 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       return json({ error: "Publish job failed" }, { status: 500 });
     }
   }
+
+  const publicResponse = await handlePublicMarketingRoute(req, pathname, url, ctx);
+  if (publicResponse) return publicResponse;
 
   if (!ctx.userId) return json({ error: "Login required" }, { status: 401 });
   if (!isMarketingAdmin(ctx.userId, ctx.adminUserIds)) return json({ error: "Forbidden" }, { status: 403 });
@@ -711,7 +1222,14 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       if (error) throw error;
       const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
       const rows = (data ?? []).filter((row: any) => !q || [row.name, row.email, row.handle, row.website, ...(row.topics ?? [])].some((value) => String(value ?? "").toLowerCase().includes(q)));
-      return json({ leads: rows.map(mapLead) });
+      const affiliateIds = Array.from(new Set(rows.map((row: any) => row.affiliate_id).filter(Boolean)));
+      const affiliateStatus = new Map<string, string>();
+      if (affiliateIds.length) {
+        const { data: affiliates, error: affiliateError } = await db.from("affiliates").select("id, status").in("id", affiliateIds);
+        if (affiliateError) throw affiliateError;
+        for (const item of affiliates ?? []) affiliateStatus.set(item.id, item.status);
+      }
+      return json({ leads: rows.map((row: any) => ({ ...mapLead(row), affiliateStatus: row.affiliate_id ? affiliateStatus.get(row.affiliate_id) ?? null : null })) });
     }
 
     if (pathname === "/marketing/leads" && method === "POST") {
@@ -920,6 +1438,152 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       return result.ok ? json({ published: true, action: result.action }) : json({ error: result.error, action: result.action }, { status: result.status ?? 502 });
     }
 
+    // ---- Agents (Phase 3) -----------------------------------------------
+    if (pathname === "/marketing/agents" && method === "GET") {
+      const settings = await getSettings(db);
+      const { data: runs, error } = await db.from("marketing_agent_runs").select("*").order("created_at", { ascending: false }).limit(40);
+      if (error) throw error;
+      const recent = (agent: string) => (runs ?? []).filter((row: any) => row.agent === agent).slice(0, 5).map((row: any) => ({ id: row.id, trigger: row.trigger, status: row.status, summary: row.summary ?? {}, createdAt: row.created_at }));
+      return json({
+        seo: { ...settings.seo, runs: recent("seo") },
+        influencer: { ...settings.influencer, config: readInfluencerConfig(await getAgentConfig(db, "influencer")), runs: recent("influencer") },
+      });
+    }
+
+    if (pathname === "/marketing/agents/run" && method === "POST") {
+      const body = await readBody(req);
+      const agent = body?.agent;
+      if (agent !== "seo" && agent !== "influencer") return json({ error: "Unknown agent" }, { status: 400 });
+      return json({ run: await runAgent(ctx, agent, "admin") });
+    }
+
+    if (pathname === "/marketing/agents/config" && method === "POST") {
+      const body = await readBody(req);
+      if (body?.agent !== "influencer") return json({ error: "Only the influencer agent has options" }, { status: 400 });
+      const parsed = parseInfluencerConfig(body);
+      if (!parsed.ok) return json({ error: parsed.error }, { status: 400 });
+      const { data, error } = await db.from("marketing_settings").update({ config: parsed.value, updated_by: ctx.userId, updated_at: now.toISOString() }).eq("agent", "influencer").select("agent");
+      if (error) throw error;
+      if (!data?.length) return json({ error: "Agent settings are missing. Run the marketing migrations." }, { status: 503 });
+      await audit(ctx, "settings.updated", "settings", "influencer", { config: parsed.value });
+      return json({ config: parsed.value });
+    }
+
+    // ---- Creators and the affiliate program -----------------------------
+    if (pathname === "/marketing/affiliates" && method === "GET") {
+      const [affiliates, linked] = await Promise.all([
+        db.from("affiliates").select("id, creator_name, platform, audience_size, status, applied_at").order("applied_at", { ascending: false }).limit(200),
+        db.from("marketing_leads").select("id, affiliate_id"),
+      ]);
+      if (affiliates.error) throw affiliates.error;
+      if (linked.error) throw linked.error;
+      const leadByAffiliate = new Map((linked.data ?? []).filter((row: any) => row.affiliate_id).map((row: any) => [row.affiliate_id, row.id]));
+      return json({
+        affiliates: (affiliates.data ?? []).map((row: any) => ({ id: row.id, creatorName: row.creator_name, platform: row.platform, audienceSize: row.audience_size, status: row.status, appliedAt: row.applied_at, leadId: leadByAffiliate.get(row.id) ?? null })),
+      });
+    }
+
+    if (pathname === "/marketing/leads/link-affiliate" && method === "POST") {
+      const body = await readBody(req);
+      if (!body || !isUuid(body.leadId)) return json({ error: "Invalid lead id" }, { status: 400 });
+      const affiliateId = body.affiliateId === null ? null : isUuid(body.affiliateId) ? body.affiliateId : undefined;
+      if (affiliateId === undefined) return json({ error: "Invalid affiliate id" }, { status: 400 });
+      if (affiliateId) {
+        const { data: affiliate, error } = await db.from("affiliates").select("id").eq("id", affiliateId).maybeSingle();
+        if (error) throw error;
+        if (!affiliate) return json({ error: "Affiliate application not found" }, { status: 404 });
+        const { data: other, error: otherError } = await db.from("marketing_leads").select("id").eq("affiliate_id", affiliateId);
+        if (otherError) throw otherError;
+        if ((other ?? []).some((row: any) => row.id !== body.leadId)) return json({ error: "This application is already linked to another lead." }, { status: 409 });
+      }
+      const { data, error } = await db.from("marketing_leads").update({ affiliate_id: affiliateId, updated_at: now.toISOString() }).eq("id", body.leadId).select("*").maybeSingle();
+      if (error) throw error;
+      if (!data) return json({ error: "Lead not found" }, { status: 404 });
+      await audit(ctx, "lead.affiliate_linked", "lead", body.leadId, { affiliateId });
+      return json({ lead: mapLead(data) });
+    }
+
+    if (pathname === "/marketing/leads/invite-affiliate" && method === "POST") {
+      const body = await readBody(req);
+      if (!body || !isUuid(body.leadId)) return json({ error: "Invalid lead id" }, { status: 400 });
+      const { data: lead, error } = await db.from("marketing_leads").select("*").eq("id", body.leadId).maybeSingle();
+      if (error) throw error;
+      if (!lead) return json({ error: "Lead not found" }, { status: 404 });
+      if (lead.status === "do_not_contact") return json({ error: "This lead asked not to be contacted." }, { status: 409 });
+      if (!["replied", "negotiating", "won"].includes(lead.status)) return json({ error: "Invite a creator after they answered you: set the lead to Replied, Negotiating or Won first." }, { status: 409 });
+      const text = affiliateInviteText(lead, ctx.appOrigin ?? "https://subveris.com");
+      const settings = await getSettings(db);
+      if (settings.influencer.mode === "manual") return json({ draft: text, queued: false });
+      const action = await queueAction(ctx, { agent: "influencer", actionType: "outreach_message", platform: lead.email ? "email" : lead.platform, title: `Creator program invite: ${lead.name}`, body: text, leadId: lead.id, aiGenerated: false });
+      return json({ draft: text, queued: true, action }, { status: 201 });
+    }
+
+    // ---- Email (Phase 3) ------------------------------------------------
+    if (pathname === "/marketing/email" && method === "GET") {
+      const [subscribers, suppressions, sends] = await Promise.all([
+        db.from("notification_preferences").select("user_id").eq("product_news", true).limit(NEWSLETTER_MAX_SUBSCRIBERS),
+        db.from("marketing_suppressions").select("*").order("created_at", { ascending: false }).limit(200),
+        db.from("marketing_email_sends").select("kind, status, created_at").gte("created_at", new Date(now.getTime() - 60 * 86_400_000).toISOString()),
+      ]);
+      if (subscribers.error) throw subscribers.error;
+      if (suppressions.error) throw suppressions.error;
+      if (sends.error) throw sends.error;
+      const today = startOfUtcDay(now);
+      const sentRows = (sends.data ?? []).filter((row: any) => row.status === "sent");
+      const lastNewsletter = sentRows.filter((row: any) => row.kind === "newsletter").map((row: any) => row.created_at).sort().pop() ?? null;
+      return json({
+        setup: {
+          outreachMissing: emailSetupMissing(ctx, "outreach"),
+          newsletterMissing: emailSetupMissing(ctx, "newsletter"),
+          from: ctx.email?.from ?? null,
+          replyTo: ctx.email?.replyTo ?? null,
+          senderAddress: ctx.email?.senderAddress ?? null,
+          bounceWebhook: Boolean(ctx.resendWebhookSecret),
+          webhookUrl: ctx.apiBaseUrl ? `${ctx.apiBaseUrl.replace(/\/+$/, "")}/marketing/webhooks/resend` : null,
+        },
+        subscribers: (subscribers.data ?? []).length,
+        outreachToday: (sends.data ?? []).filter((row: any) => row.kind === "outreach" && row.status !== "failed" && row.created_at >= today).length,
+        outreachDailyLimit: (await getSettings(db)).email.dailyLimit,
+        lastNewsletterAt: lastNewsletter,
+        suppressions: (suppressions.data ?? []).map((row: any) => ({ email: row.email, reason: row.reason, source: row.source, createdAt: row.created_at })),
+      });
+    }
+
+    if (pathname === "/marketing/email/suppressions" && method === "POST") {
+      const body = await readBody(req);
+      const email = typeof body?.email === "string" ? extractAddress(body.email) : null;
+      if (!email) return json({ error: "Enter a valid email address" }, { status: 400 });
+      const added = await addSuppression(db, email, "manual", "admin");
+      if (added) {
+        await db.from("marketing_leads").update({ status: "do_not_contact", next_follow_up_at: null, updated_at: now.toISOString() }).eq("email", email);
+        await audit(ctx, "email.suppressed", "suppression", null, { reason: "manual" });
+      }
+      return json({ added, alreadyBlocked: !added }, { status: added ? 201 : 200 });
+    }
+
+    if (pathname === "/marketing/email/suppressions/remove" && method === "POST") {
+      const body = await readBody(req);
+      const email = typeof body?.email === "string" ? extractAddress(body.email) : null;
+      if (!email) return json({ error: "Enter a valid email address" }, { status: 400 });
+      const { data: row, error } = await db.from("marketing_suppressions").select("reason").eq("email", email).maybeSingle();
+      if (error) throw error;
+      if (!row) return json({ error: "This address is not on the list" }, { status: 404 });
+      if (row.reason !== "manual") return json({ error: "Only addresses you added by hand can be removed. People who unsubscribed, bounced or complained stay blocked." }, { status: 409 });
+      const { error: deleteError } = await db.from("marketing_suppressions").delete().eq("email", email).eq("reason", "manual");
+      if (deleteError) throw deleteError;
+      await audit(ctx, "email.unsuppressed", "suppression", null, {});
+      return json({ removed: true });
+    }
+
+    if ((pathname === "/marketing/actions/send-email" || pathname === "/marketing/actions/send-newsletter") && method === "POST") {
+      const body = await readBody(req);
+      if (!body || !isUuid(body.id)) return json({ error: "Invalid action id" }, { status: 400 });
+      const { data: row, error } = await db.from("marketing_actions").select("*").eq("id", body.id).maybeSingle();
+      if (error) throw error;
+      if (!row) return json({ error: "Action not found" }, { status: 404 });
+      return pathname === "/marketing/actions/send-email" ? await sendOutreachEmail(ctx, row) : await sendNewsletter(ctx, row, body.test === true);
+    }
+
     // ---- Approval queue -------------------------------------------------
     if (pathname === "/marketing/actions" && method === "GET") {
       const status = url.searchParams.get("status");
@@ -1057,8 +1721,11 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
     if (error instanceof ConnectionError) return json({ error: error.message, expired: error.expired || undefined }, { status: error.status });
     const message = String(error?.message || error);
     console.error("[Marketing] Request failed:", message);
+    if (error?.code === "42703" || /column .* does not exist|Could not find the '.*' column/i.test(message)) {
+      return json({ error: "The database is missing newer marketing columns. Run the migration 20261216_180000_marketing_phase3.sql in Supabase." }, { status: 503 });
+    }
     if (error?.code === "42P01" || /relation .*marketing_.* does not exist|Could not find the table/i.test(message)) {
-      return json({ error: "The marketing tables are missing. Run the migration 20261216_000000_marketing_platform.sql in Supabase." }, { status: 503 });
+      return json({ error: "Marketing tables are missing. Run the marketing migrations in Supabase, in order: 20261216_000000_marketing_platform.sql, 20261216_120000_marketing_phase2.sql, 20261216_180000_marketing_phase3.sql." }, { status: 503 });
     }
     return json({ error: "Marketing request failed" }, { status: 500 });
   }

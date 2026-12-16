@@ -2117,7 +2117,11 @@ runtimeDeno?.serve?.(async (req: Request) => {
       const userId = await extractUserId(req);
       const isPublicSecurityRoute = pathname === "/security/session";
       const isExtensionSessionRoute = pathname === "/security/extension-session";
-      const isAdminRenewalRoute = pathname === "/admin/renewal-checks" || pathname === "/admin/intelligence-alerts" || pathname === "/marketing/jobs/publish-due";
+      // Jobs (x-api-key), unsubscribe links (signed token) and Resend webhooks (signed body)
+      // have no login and no CSRF session; marketing.ts checks each of them.
+      const isAdminRenewalRoute = pathname === "/admin/renewal-checks" || pathname === "/admin/intelligence-alerts" ||
+        pathname === "/marketing/jobs/publish-due" || pathname === "/marketing/jobs/agents" ||
+        pathname === "/marketing/unsubscribe" || pathname === "/marketing/webhooks/resend";
       if (!userId && !isPublicSecurityRoute && !isExtensionSessionRoute && !isAdminRenewalRoute) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -2185,6 +2189,18 @@ runtimeDeno?.serve?.(async (req: Request) => {
         : null,
       searchConsoleSite: runtimeDeno?.env?.get("MARKETING_GSC_SITE")?.trim() || null,
       ga4PropertyId: runtimeDeno?.env?.get("MARKETING_GA4_PROPERTY_ID")?.trim() || null,
+      email: runtimeDeno?.env?.get("RESEND_API_KEY")?.trim()
+        ? {
+            apiKey: runtimeDeno.env.get("RESEND_API_KEY").trim(),
+            from: runtimeDeno?.env?.get("MARKETING_EMAIL_FROM")?.trim() || runtimeDeno?.env?.get("EMAIL_FROM")?.trim() || "Subveris <noreply@subveris.com>",
+            replyTo: runtimeDeno?.env?.get("MARKETING_REPLY_TO")?.trim() || null,
+            senderAddress: runtimeDeno?.env?.get("MARKETING_SENDER_ADDRESS")?.trim() || null,
+          }
+        : null,
+      unsubscribeSecret: runtimeDeno?.env?.get("UNSUBSCRIBE_TOKEN_SECRET") ?? null,
+      apiBaseUrl: SUPABASE_URL ? `${String(SUPABASE_URL).replace(/\/+$/, "")}/functions/v1/api` : null,
+      getUserEmail,
+      resendWebhookSecret: runtimeDeno?.env?.get("RESEND_WEBHOOK_SECRET")?.trim() || null,
       llm: GEMINI_API_KEY
         ? {
             name: "gemini",
@@ -3444,18 +3460,20 @@ runtimeDeno?.serve?.(async (req: Request) => {
       }
 
       try {
+        // select("*") so this keeps working before the product_news column exists.
         const { data, error } = await supabase
           .from("notification_preferences")
-          .select("email_notifications, push_notifications, weekly_digest")
+          .select("*")
           .eq("user_id", userId)
           .maybeSingle();
 
         if (error || !data) {
-          // Return defaults for new users
+          // Return defaults for new users. Product news stays off until the user opts in.
           return sendJson({
             emailNotifications: true,
             pushNotifications: true,
             weeklyDigest: true,
+            productNews: false,
           });
         }
 
@@ -3463,6 +3481,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
           emailNotifications: data.email_notifications ?? true,
           pushNotifications: data.push_notifications ?? true,
           weeklyDigest: data.weekly_digest ?? true,
+          productNews: data.product_news === true,
         });
       } catch (error) {
         console.error("[Preferences] Error fetching:", error);
@@ -3479,43 +3498,49 @@ runtimeDeno?.serve?.(async (req: Request) => {
 
       try {
         const body = await req.json();
-        const { emailNotifications, pushNotifications, weeklyDigest } = body;
+        const values: Record<string, unknown> = { updated_at: new Date().toISOString() };
+        if (typeof body?.emailNotifications === "boolean") values.email_notifications = body.emailNotifications;
+        if (typeof body?.pushNotifications === "boolean") values.push_notifications = body.pushNotifications;
+        if (typeof body?.weeklyDigest === "boolean") values.weekly_digest = body.weeklyDigest;
 
-        // Try to update existing preferences
-        const { error: updateError } = await supabase
+        const { data: current, error: currentError } = await supabase
           .from("notification_preferences")
-          .update({
-            email_notifications: emailNotifications,
-            push_notifications: pushNotifications,
-            weekly_digest: weeklyDigest,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("user_id", userId);
+          .select("*")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (currentError) throw currentError;
 
-        // If no row exists, insert a new one
-        if (updateError && updateError.message.includes("No rows")) {
-          const { error: insertError } = await supabase
-            .from("notification_preferences")
-            .insert({
-              user_id: userId,
-              email_notifications: emailNotifications,
-              push_notifications: pushNotifications,
-              weekly_digest: weeklyDigest,
-            });
+        // Product news (marketing email) needs explicit consent; record when it was given.
+        const productNewsColumn = !current || "product_news" in current;
+        const turningOnNews = typeof body?.productNews === "boolean" && body.productNews && current?.product_news !== true;
+        if (typeof body?.productNews === "boolean" && productNewsColumn) {
+          values.product_news = body.productNews;
+          if (turningOnNews) values.product_news_consent_at = new Date().toISOString();
+        }
 
-          if (insertError) {
-            console.error("[Preferences] Error inserting:", insertError);
-            return sendJson({ error: "Failed to save preferences" }, { status: 500 });
-          }
-        } else if (updateError) {
-          console.error("[Preferences] Error updating:", updateError);
+        const saveResult = current
+          ? await supabase.from("notification_preferences").update(values).eq("user_id", userId)
+          : await supabase.from("notification_preferences").insert({ id: crypto.randomUUID(), user_id: userId, ...values });
+        if (saveResult.error) {
+          console.error("[Preferences] Error saving:", saveResult.error);
           return sendJson({ error: "Failed to save preferences" }, { status: 500 });
         }
 
+        if (turningOnNews && values.product_news === true) {
+          // Opting in again lifts an earlier unsubscribe (not a bounce or a complaint).
+          const email = (await getUserEmail(userId))?.trim().toLowerCase();
+          if (email) {
+            const { error: liftError } = await supabase.from("marketing_suppressions").delete().eq("email", email).eq("reason", "unsubscribed");
+            if (liftError) console.warn("[Preferences] Could not lift marketing unsubscribe:", liftError.message || liftError);
+          }
+        }
+
+        const merged = { ...(current ?? {}), ...values };
         return sendJson({
-          emailNotifications,
-          pushNotifications,
-          weeklyDigest,
+          emailNotifications: merged.email_notifications ?? true,
+          pushNotifications: merged.push_notifications ?? true,
+          weeklyDigest: merged.weekly_digest ?? true,
+          productNews: merged.product_news === true,
         });
       } catch (error) {
         console.error("[Preferences] Error saving:", error);
@@ -3871,6 +3896,10 @@ runtimeDeno?.serve?.(async (req: Request) => {
             return sendJson({ error: "Failed to delete some user data" }, { status: 500 });
           }
         }
+
+        // Marketing email history holds the address; a missing table (migration not run) must not block deletion.
+        const marketingSends = await supabase.from('marketing_email_sends').delete().eq('user_id', userId);
+        if (marketingSends.error) console.warn('[Account] Could not delete marketing email history:', marketingSends.error.message || marketingSends.error);
 
         console.log('[Account] Deleted user data for:', userId);
 
