@@ -11,6 +11,8 @@ const PATH_REDIRECTS = new Map([
   ['/why-subveris-best-subscription-manager', '/why-subveris'],
   ['/subscription-manager-review', '/why-subveris'],
   ['/index.html', '/'],
+  // Older address of the cancellation guide hub that Google still requests.
+  ['/cancel', '/cancel-subscriptions'],
 ]);
 
 function requestHost(headers = {}) {
