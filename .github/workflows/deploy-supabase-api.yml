@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # Deploy exactly the commit the quality checks passed on.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
@@ -45,12 +45,31 @@ jobs:
       - name: Deploy the api function
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          # Only true/false, never a value: used to explain a missing token.
+          TOKEN_SAVED_AS_VARIABLE: ${{ vars.SUPABASE_ACCESS_TOKEN != '' }}
+          OTHER_PRODUCTION_SECRET_VISIBLE: ${{ secrets.SUPABASE_ANON_KEY != '' }}
         run: |
           set -euo pipefail
           if [ -z "${SUPABASE_ACCESS_TOKEN}" ]; then
-            echo "Add the SUPABASE_ACCESS_TOKEN secret (Supabase -> Account -> Access Tokens) to deploy."
+            echo "::error::The secret SUPABASE_ACCESS_TOKEN is empty or not visible to this job."
+            if [ "${TOKEN_SAVED_AS_VARIABLE}" = "true" ]; then
+              echo "It was saved as a VARIABLE, not a secret. Variables are readable by anyone with access to the repository."
+              echo "Fix: delete the variable SUPABASE_ACCESS_TOKEN, then add it again on the Secrets tab (Settings -> Secrets and variables -> Actions -> Secrets)."
+            else
+              echo "No variable with that name either."
+            fi
+            if [ "${OTHER_PRODUCTION_SECRET_VISIBLE}" = "true" ]; then
+              echo "This job can read SUPABASE_ANON_KEY, so the place is right: check the exact name SUPABASE_ACCESS_TOKEN (no spaces, no typo)."
+            else
+              echo "This job cannot read SUPABASE_ANON_KEY either: the secrets are in another environment or repository."
+            fi
+            echo "Accepted places: Settings -> Environments -> production -> Environment secrets, or Settings -> Secrets and variables -> Actions -> Repository secrets."
             exit 1
           fi
+          case "${SUPABASE_ACCESS_TOKEN}" in
+            sbp_*) ;;
+            *) echo "::warning::The token does not start with sbp_. It must be a personal access token (Supabase -> Account -> Access Tokens), not the anon or service role key." ;;
+          esac
           # --no-verify-jwt: unsubscribe links, campaign visits, the Resend webhook and
           # the scheduled jobs reach the function without a user login.
           supabase functions deploy api --project-ref "${PROJECT_REF}" --no-verify-jwt
