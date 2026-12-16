@@ -28,6 +28,8 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     marketing_autopilot_runs: [],
     marketing_seo_pages: [],
     marketing_ai_visibility: [],
+    marketing_voice_calls: [],
+    marketing_decisions: [],
   };
   // Each id gets its own first block, like real random uuids (campaign tags use it).
   const uuid = () => {
@@ -47,6 +49,8 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     if (table === "marketing_signup_attributions") return { created_at: now, ...row };
     if (table === "marketing_autopilot_runs") return { id: uuid(), created_at: now, updated_at: now, tasks: [], summary: {}, error: null, digest_sent_at: null, ...row };
     if (table === "marketing_seo_pages") return { id: uuid(), created_at: now, updated_at: now, guide: null, errors: [], commit_sha: null, published_at: null, removed_at: null, remove_requested_by: null, ...row };
+    if (table === "marketing_voice_calls") return { id: uuid(), created_at: now, updated_at: now, kind: null, reason: null, alert_key: null, merged_into: null, twilio_call_sid: null, verified: false, pin_attempts: 0, turns: 0, transcript: [], summary: null, error: null, ended_at: null, ...row };
+    if (table === "marketing_decisions") return { id: uuid(), created_at: now, updated_at: now, status: "open", details: null, lead_id: null, conversation_id: null, decision: null, decided_via: null, metadata: {}, decided_at: null, ...row };
     if (table === "marketing_ai_visibility") return { id: uuid(), created_at: now, mentioned: false, cited: false, cited_urls: [], other_domains: [], error: null, model: null, ...row };
     return { ...row };
   };
@@ -124,6 +128,7 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
       upsert: (row: Row, opts: { onConflict: string }) => { op = "upsert"; payload = row; onConflict = opts.onConflict; return query; },
       eq: (col: string, value: unknown) => { filters.push((row) => row[col] === value); return query; },
       in: (col: string, values: unknown[]) => { filters.push((row) => values.includes(row[col])); return query; },
+      is: (col: string, value: unknown) => { filters.push((row) => (row[col] ?? null) === value); return query; },
       lt: (col: string, value: any) => { filters.push((row) => row[col] != null && row[col] < value); return query; },
       lte: (col: string, value: any) => { filters.push((row) => row[col] != null && row[col] <= value); return query; },
       gte: (col: string, value: any) => { filters.push((row) => row[col] != null && row[col] >= value); return query; },

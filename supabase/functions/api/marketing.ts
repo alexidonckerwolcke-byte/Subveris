@@ -30,6 +30,32 @@ import {
   startOAuth,
 } from "./marketing-connections.ts";
 import {
+  alertLine,
+  buildVoicePrompt,
+  cleanInstructions,
+  cleanSpoken,
+  greeting,
+  isQuietTime,
+  itemNumber,
+  normalizePhone,
+  parseVoiceReply,
+  parseVoiceUpdate,
+  pinMatches,
+  publicVoiceConfig,
+  readVoiceConfig,
+  relayTwiml,
+  sayTwiml,
+  signCallToken,
+  twilioSignatureValid,
+  type VoiceBriefing,
+  type VoiceConfig,
+  VOICE_LIMITS,
+  VOICE_TOOLS,
+  type VoiceReply,
+  type VoiceTurn,
+  verifyCallToken,
+} from "./marketing-voice.ts";
+import {
   affiliateInviteText,
   buildSeoPrompt,
   extractPageMeta,
@@ -89,6 +115,7 @@ import {
   parseAutopilotUpdate,
   planAutopilot,
   readAutopilotConfig,
+  TASK_LABELS,
   type TaskOutcome,
 } from "./marketing-autopilot.ts";
 import {
@@ -170,6 +197,9 @@ export interface MarketingContext {
   // ---- Phase 4 ----
   /** When a user account was created (campaign sign-up attribution). */
   getUserCreatedAt?: (userId: string) => Promise<string | null>;
+  // ---- Phone assistant ----
+  /** TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER; relayUrl is the website's wss:// relay. */
+  voice?: { accountSid: string; authToken: string; fromNumber: string; relayUrl: string } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1233,7 +1263,7 @@ const ADVICE_WINDOW_DAYS = 30;
 const CAMPAIGN_LOOKBACK_DAYS = 120;
 const ATTRIBUTION_MAX_DAYS = 30;
 
-type ConfigKey = "weekly_report" | "ai_prices" | "autopilot";
+type ConfigKey = "weekly_report" | "ai_prices" | "autopilot" | "voice";
 
 async function readConfig(db: any, key: ConfigKey): Promise<Record<string, unknown>> {
   const { data, error } = await db.from("marketing_config").select("value").eq("key", key).maybeSingle();
@@ -1590,7 +1620,7 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
     const channel: SocialChannel = task.channel ?? (task.kind.replace(/_post$/, "") as SocialChannel);
     const label = CHANNEL_LABELS[channel];
     const topic = task.topic ?? "Subscriptions";
-    const prompt = buildContentPrompt({ platform: channel, topic, language: config.language, guide: CHANNEL_GUIDES[channel] });
+    const prompt = buildContentPrompt({ platform: channel, topic, language: config.language, guide: CHANNEL_GUIDES[channel], angle: config.instructions.length ? config.instructions.join(" ") : null });
     const draft = await generateDraft(ctx, prompt, { purpose: `${channel}_draft`, agent: "social" });
     if (!draft.ok) return { ...base, status: "failed", note: draft.error };
     const metadata: Record<string, unknown> = { autopilot: true, topic };
@@ -1620,7 +1650,7 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
 
   if (task.kind === "newsletter") {
     const topic = task.topic ?? "Subscriptions";
-    const draft = await generateDraft(ctx, buildContentPrompt({ platform: "newsletter", topic, language: config.language }), { purpose: "newsletter_draft", agent: "email" });
+    const draft = await generateDraft(ctx, buildContentPrompt({ platform: "newsletter", topic, language: config.language, angle: config.instructions.length ? config.instructions.join(" ") : null }), { purpose: "newsletter_draft", agent: "email" });
     if (!draft.ok) return { ...base, status: "failed", note: draft.error };
     const action = await queueAction(ctx, { agent: "email", actionType: "post", platform: "newsletter", title: `Newsletter: ${topic}`.slice(0, 200), body: draft.text, aiGenerated: true, metadata: { autopilot: true, topic } });
     if (!task.send) {
@@ -1959,10 +1989,15 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
     const { error } = await db.from("marketing_autopilot_runs").update({ status: "done", tasks: outcomes, summary, error: null, digest_sent_at: digest.sent ? stamp : null, updated_at: stamp }).eq("id", runId);
     if (error) throw error;
     await audit(ctx, "autopilot.ran", "autopilot", runId, { trigger, done: outcomes.filter((item) => item.status === "done").length, waiting: outcomes.filter((item) => item.status === "waiting").length, failed: outcomes.filter((item) => item.status === "failed").length });
+    const failedTasks = outcomes.filter((item) => item.status === "failed");
+    if (failedTasks.length) {
+      await escalate(ctx, { kind: "failure", key: `autopilot-failed-${day}`, title: `${failedTasks.length} Autopilot task${failedTasks.length === 1 ? "" : "s"} failed today. ${TASK_LABELS[failedTasks[0].kind] ?? failedTasks[0].kind}: ${failedTasks[0].note ?? "no details"}` });
+    }
     return { status: "done", runId, day, tasks: outcomes, skipped: plan.skipped, needs, digest };
   } catch (error: any) {
     const message = String(error?.message || error).slice(0, 2000);
     await db.from("marketing_autopilot_runs").update({ status: "failed", error: message, updated_at: new Date().toISOString() }).eq("id", runId);
+    await escalate(ctx, { kind: "failure", key: `autopilot-crashed-${day}`, title: "Today's Autopilot run stopped with an error. The details are in the Supabase function logs." });
     throw error;
   }
 }
@@ -2220,6 +2255,560 @@ async function handlePublicMarketingRoute(req: Request, pathname: string, url: U
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Phone assistant: Subveris calls the admin when something breaks or needs a
+// decision, and the admin can call Subveris (Twilio ConversationRelay; the
+// website server relays each sentence to /marketing/voice/turn).
+// ---------------------------------------------------------------------------
+
+const TWILIO_API = "https://api.twilio.com/2010-04-01";
+const VOICE_SECRETS = ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER", "MARKETING_TOKEN_KEY"] as const;
+const CALL_ACTIVE_STATUSES = ["calling", "in_progress"];
+const CALLS_COUNTED = ["calling", "in_progress", "completed", "no_answer", "failed", "sms_sent"];
+
+export function voiceSetupMissing(ctx: MarketingContext): string[] {
+  const missing: string[] = [];
+  if (!ctx.voice?.accountSid) missing.push("TWILIO_ACCOUNT_SID");
+  if (!ctx.voice?.authToken) missing.push("TWILIO_AUTH_TOKEN");
+  if (!ctx.voice?.fromNumber) missing.push("TWILIO_PHONE_NUMBER");
+  if (!ctx.tokenKey) missing.push("MARKETING_TOKEN_KEY");
+  if (!ctx.apiBaseUrl) missing.push("SUPABASE_URL");
+  if (!ctx.llm) missing.push("GEMINI_API_KEY");
+  return missing;
+}
+
+async function readVoice(db: any): Promise<VoiceConfig> {
+  return readVoiceConfig(await readConfig(db, "voice"));
+}
+
+function voiceUrl(ctx: MarketingContext, path: string): string {
+  return `${String(ctx.apiBaseUrl).replace(/\/+$/, "")}${path}`;
+}
+
+async function readForm(req: Request): Promise<Record<string, string>> {
+  const text = await req.text();
+  if (text.length > 20_000) return {};
+  const params: Record<string, string> = {};
+  for (const [key, value] of new URLSearchParams(text)) params[key] = value;
+  return params;
+}
+
+function twiml(body: string, status = 200): Response {
+  return new Response(body, { status, headers: { "Content-Type": "text/xml; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+/** Twilio's signature covers the public URL it called and every POST field. */
+async function twilioRequestValid(ctx: MarketingContext, req: Request, pathname: string, url: URL, params: Record<string, string>): Promise<boolean> {
+  if (!ctx.voice?.authToken || !ctx.apiBaseUrl) return false;
+  const publicUrl = voiceUrl(ctx, pathname) + url.search;
+  return twilioSignatureValid(ctx.voice.authToken, publicUrl, params, req.headers.get("x-twilio-signature"));
+}
+
+async function twilioPost(ctx: MarketingContext, path: string, form: Record<string, string>): Promise<{ ok: true; body: any } | { ok: false; error: string }> {
+  const voice = ctx.voice!;
+  const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
+  try {
+    const response = await fetchImpl(`${TWILIO_API}/Accounts/${encodeURIComponent(voice.accountSid)}/${path}`, {
+      method: "POST",
+      headers: { Authorization: `Basic ${btoa(`${voice.accountSid}:${voice.authToken}`)}`, "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(form).toString(),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) return { ok: false, error: `Twilio: ${String(body?.message ?? `HTTP ${response.status}`).slice(0, 300)}` };
+    return { ok: true, body };
+  } catch (error: any) {
+    return { ok: false, error: `Twilio could not be reached: ${String(error?.message ?? error).slice(0, 200)}` };
+  }
+}
+
+async function sendAlertSms(ctx: MarketingContext, config: VoiceConfig, text: string) {
+  if (!config.phone || !ctx.voice) return { ok: false as const, error: "No phone number" };
+  const origin = (ctx.appOrigin ?? "https://subveris.com").replace(/\/+$/, "");
+  return twilioPost(ctx, "Messages.json", { To: config.phone, From: ctx.voice.fromNumber, Body: `Subveris: ${text.slice(0, 280)} ${origin}/marketing` });
+}
+
+async function placeCall(ctx: MarketingContext, row: any, config: VoiceConfig, reasonLine: string) {
+  const now = nowOf(ctx);
+  const token = await signCallToken(ctx.tokenKey!, row.id, now);
+  const body = relayTwiml({ relayUrl: ctx.voice!.relayUrl, language: config.language, greeting: greeting(config.language, "outbound", reasonLine), token });
+  const result = await twilioPost(ctx, "Calls.json", {
+    To: config.phone!,
+    From: ctx.voice!.fromNumber,
+    Twiml: body,
+    StatusCallback: voiceUrl(ctx, `/marketing/voice/status?call=${row.id}`),
+    StatusCallbackMethod: "POST",
+    Timeout: "30",
+    TimeLimit: String(VOICE_LIMITS.callSeconds),
+  });
+  const stamp = nowOf(ctx).toISOString();
+  if (!result.ok) {
+    await ctx.db.from("marketing_voice_calls").update({ status: "failed", error: result.error, updated_at: stamp }).eq("id", row.id);
+    return result;
+  }
+  await ctx.db.from("marketing_voice_calls").update({ status: "calling", twilio_call_sid: String(result.body?.sid ?? "") || null, updated_at: stamp }).eq("id", row.id);
+  return { ok: true as const };
+}
+
+/**
+ * Something broke or needs a decision: call the admin, within the limits they set.
+ * Waits during quiet hours; the hourly job delivers it later. One alert per key a day.
+ */
+export async function escalate(ctx: MarketingContext, input: { kind: "failure" | "decision"; title: string; key: string }): Promise<{ status: string }> {
+  try {
+    if (voiceSetupMissing(ctx).length) return { status: "off" };
+    const config = await readVoice(ctx.db);
+    if (!config.enabled || !config.phone) return { status: "off" };
+    if (input.kind === "failure" ? !config.callOnFailure : !config.callOnDecision) return { status: "off" };
+    const since = new Date(nowOf(ctx).getTime() - DAY_MS).toISOString();
+    const { data: existing, error } = await ctx.db.from("marketing_voice_calls").select("id").eq("alert_key", input.key.slice(0, 120)).gte("created_at", since).limit(1);
+    if (error) throw error;
+    if ((existing ?? []).length) return { status: "duplicate" };
+    const { error: insertError } = await ctx.db.from("marketing_voice_calls").insert({
+      direction: "outbound", kind: input.kind, reason: cleanSpoken(input.title, 300), alert_key: input.key.slice(0, 120), status: "waiting",
+    });
+    if (insertError) throw insertError;
+    return await deliverAlerts(ctx);
+  } catch (error: any) {
+    // A call is a bonus: the daily email and the Marketing page show the same thing.
+    console.warn("[Marketing] Phone alert failed:", error?.message || error);
+    return { status: "error" };
+  }
+}
+
+/** Calls about everything waiting, in one call. Runs after each alert and every hour. */
+export async function deliverAlerts(ctx: MarketingContext): Promise<{ status: string }> {
+  if (voiceSetupMissing(ctx).length) return { status: "off" };
+  const config = await readVoice(ctx.db);
+  const { data: waiting, error } = await ctx.db.from("marketing_voice_calls").select("*").eq("status", "waiting").order("created_at", { ascending: true }).limit(20);
+  if (error) throw error;
+  const rows: any[] = waiting ?? [];
+  if (!rows.length) return { status: "nothing" };
+  const stamp = nowOf(ctx).toISOString();
+  if (!config.enabled || !config.phone) {
+    await ctx.db.from("marketing_voice_calls").update({ status: "skipped", error: "Phone calls are off.", updated_at: stamp }).eq("status", "waiting");
+    return { status: "off" };
+  }
+  if (isQuietTime(nowOf(ctx), config)) return { status: "quiet" };
+  const since = new Date(nowOf(ctx).getTime() - DAY_MS).toISOString();
+  const { data: recent, error: recentError } = await ctx.db.from("marketing_voice_calls").select("id, status, updated_at").eq("direction", "outbound").gte("created_at", since).limit(200);
+  if (recentError) throw recentError;
+  const active = (recent ?? []).filter((row: any) => CALL_ACTIVE_STATUSES.includes(row.status) && new Date(row.updated_at).getTime() > nowOf(ctx).getTime() - 30 * 60_000);
+  if (active.length) return { status: "busy" };
+  const callsToday = (recent ?? []).filter((row: any) => CALLS_COUNTED.includes(row.status)).length;
+  if (callsToday >= config.maxCallsPerDay) {
+    await ctx.db.from("marketing_voice_calls").update({ status: "skipped", error: `Daily call limit (${config.maxCallsPerDay}) reached.`, updated_at: stamp }).eq("status", "waiting");
+    return { status: "limit" };
+  }
+  const [first, ...rest] = rows;
+  const titles = rows.map((row) => String(row.reason ?? "")).filter(Boolean);
+  const reason = titles.length > 1 ? `${titles[0]} And ${titles.length - 1} more: ${titles.slice(1, 3).join(" ")}` : titles[0] ?? "";
+  if (rest.length) {
+    await ctx.db.from("marketing_voice_calls").update({ status: "merged", merged_into: first.id, updated_at: stamp }).in("id", rest.map((row) => row.id));
+  }
+  const line = alertLine({ kind: rows.some((row) => row.kind === "decision") ? "decision" : "failure", title: reason });
+  await ctx.db.from("marketing_voice_calls").update({ reason: cleanSpoken(reason, 600), updated_at: stamp }).eq("id", first.id);
+  const placed = await placeCall(ctx, first, config, line);
+  return { status: placed.ok ? "calling" : "failed" };
+}
+
+interface VoiceMemory {
+  waiting: string[];
+  decisions: string[];
+}
+
+async function voiceBriefing(ctx: MarketingContext, config: VoiceConfig): Promise<{ briefing: VoiceBriefing; memory: VoiceMemory }> {
+  const { db } = ctx;
+  const since = new Date(nowOf(ctx).getTime() - DAY_MS).toISOString();
+  const [autopilotValue, settings, lastRun, pending, decisions, integrations, failed] = await Promise.all([
+    readConfig(db, "autopilot"),
+    getSettings(db),
+    db.from("marketing_autopilot_runs").select("day, status, tasks, error").order("created_at", { ascending: false }).limit(1),
+    db.from("marketing_actions").select("id, action_type, platform, title, created_at").eq("status", "pending").order("created_at", { ascending: true }).limit(200),
+    db.from("marketing_decisions").select("id, title, created_at").eq("status", "open").order("created_at", { ascending: true }).limit(10),
+    db.from("marketing_integrations").select("provider, status"),
+    db.from("marketing_actions").select("id, title, platform").eq("status", "failed").gte("updated_at", since).limit(20),
+  ]);
+  for (const result of [lastRun, pending, decisions, integrations, failed]) if (result.error) throw result.error;
+  const autopilot = readAutopilotConfig(autopilotValue);
+  const run = (lastRun.data ?? [])[0];
+  const runText = run
+    ? `${run.day}, ${run.status}${Array.isArray(run.tasks) ? `: ${run.tasks.filter((task: any) => task.status === "done").length} done, ${run.tasks.filter((task: any) => task.status === "waiting").length} waiting, ${run.tasks.filter((task: any) => task.status === "failed").length} failed` : ""}`
+    : null;
+  const pendingRows: any[] = pending.data ?? [];
+  const shown = pendingRows.slice(0, 10);
+  const label = (row: any) => `${row.action_type === "post" ? `${row.platform ?? "post"} post` : String(row.action_type ?? "item").replace(/_/g, " ")}: ${cleanSpoken(row.title, 90)}`;
+  const problems: string[] = [];
+  for (const row of integrations.data ?? []) {
+    if (row.status === "expired" || row.status === "error") problems.push(`${PROVIDER_LABELS[row.provider as OAuthProvider] ?? row.provider} connection ${row.status === "expired" ? "expired" : "has an error"}`);
+  }
+  const failedRows: any[] = failed.data ?? [];
+  if (failedRows.length) problems.push(`${failedRows.length} item(s) failed in the last day, e.g. ${cleanSpoken(failedRows[0].title, 80)}`);
+  if (run?.status === "failed") problems.push("the last Autopilot run failed");
+  const decisionRows: any[] = decisions.data ?? [];
+  return {
+    briefing: {
+      now: new Intl.DateTimeFormat("en-GB", { timeZone: config.timezone, weekday: "long", hour: "2-digit", minute: "2-digit" }).format(nowOf(ctx)),
+      autopilot: { enabled: autopilot.enabled, stopped: autopilot.hold, autoPublish: settings.social.mode === "automatic", instructions: autopilot.instructions },
+      lastRun: runText,
+      waiting: shown.map((row, index) => ({ number: index + 1, label: label(row) })),
+      waitingTotal: pendingRows.length,
+      decisions: decisionRows.map((row, index) => ({ number: index + 1, label: cleanSpoken(row.title, 160) })),
+      problems,
+    },
+    memory: { waiting: shown.map((row) => row.id), decisions: decisionRows.map((row) => row.id) },
+  };
+}
+
+async function setAgentMode(ctx: MarketingContext, agent: Agent, mode: ExecutionMode) {
+  const { error } = await ctx.db.from("marketing_settings").update({ mode, updated_at: nowOf(ctx).toISOString() }).eq("agent", agent);
+  if (error) throw error;
+}
+
+/** Runs one action the assistant asked for. Every rule is checked here, not in the prompt. */
+async function runVoiceTool(ctx: MarketingContext, call: any, tool: VoiceReply["tool"] & {}, memory: VoiceMemory, config: VoiceConfig): Promise<{ result: string; end?: boolean; verified?: boolean; pinAttempts?: number }> {
+  const spec = VOICE_TOOLS[tool.name];
+  const args = tool.args;
+  if (spec.needsVerified && !call.verified) return { result: "Not allowed: the caller has not said the right PIN yet." };
+  if (spec.needsConfirm && args.confirmed !== true) return { result: "Not done: ask the founder to confirm first, then send confirmed: true." };
+  const { db } = ctx;
+  const stamp = nowOf(ctx).toISOString();
+  switch (tool.name) {
+    case "verify_pin": {
+      if (call.verified) return { result: "Already verified." };
+      if (await pinMatches(args.pin, config.pinHash)) {
+        await audit(ctx, "voice.verified", "voice_call", call.id, {});
+        return { result: "PIN correct: the caller is the founder. Ask how you can help.", verified: true };
+      }
+      const attempts = Number(call.pin_attempts ?? 0) + 1;
+      await audit(ctx, "voice.pin_failed", "voice_call", call.id, { attempts });
+      if (attempts >= VOICE_LIMITS.pinAttempts) return { result: "Wrong PIN again. Say goodbye; the call ends now.", end: true, pinAttempts: attempts };
+      return { result: `Wrong PIN (${attempts} of ${VOICE_LIMITS.pinAttempts} tries). Ask again.`, pinAttempts: attempts };
+    }
+    case "approve":
+    case "reject": {
+      const number = itemNumber(args.item, memory.waiting.length);
+      if (!number) return { result: `There is no waiting item with that number (1 to ${memory.waiting.length}).` };
+      const id = memory.waiting[number - 1];
+      const next = tool.name === "approve" ? "approved" : "rejected";
+      const note = tool.name === "approve" ? "Approved by phone" : cleanText(args.reason, 500) ?? "Rejected by phone";
+      const { data: row, error } = await db.from("marketing_actions")
+        .update({ status: next, decided_by: ctx.userId, decided_at: stamp, decision_note: note, updated_at: stamp })
+        .eq("id", id).eq("status", "pending").select("*").maybeSingle();
+      if (error) throw error;
+      if (!row) return { result: "That item changed meanwhile; it is no longer waiting." };
+      await audit(ctx, "action.updated", "action", id, { from: "pending", to: next, via: "phone" });
+      if (next === "rejected") return { result: `Item ${number} rejected.` };
+      if (row.platform && PUBLISHERS[row.platform] && publishable(row.action_type, row.platform, row.metadata)) {
+        const rows = await integrationRows(db);
+        if (rows.get(PUBLISHERS[row.platform])?.status === "connected") {
+          const published = await publishAction(ctx, row, "admin");
+          return { result: published.ok ? `Item ${number} approved and published${row.platform === "tiktok" ? " to the TikTok inbox" : ""}.` : `Item ${number} approved, but publishing failed: ${published.error}` };
+        }
+      }
+      if (row.action_type === "outreach_message" && row.lead_id && ctx.email?.apiKey) {
+        const response = await sendOutreachEmail(ctx, row);
+        const body = await response.json().catch(() => ({}));
+        return { result: response.ok ? `Item ${number} approved and the email was sent.` : `Item ${number} approved, but the email was not sent: ${String(body?.error ?? "unknown error")}` };
+      }
+      return { result: `Item ${number} approved. It cannot go out automatically; it waits on the Marketing page.` };
+    }
+    case "decide": {
+      const number = itemNumber(args.decision, memory.decisions.length);
+      if (!number) return { result: `There is no open decision with that number (1 to ${memory.decisions.length}).` };
+      const answer = cleanText(args.answer, 1000);
+      if (!answer) return { result: "Ask what the founder decided." };
+      const outcome = await resolveDecision(ctx, memory.decisions[number - 1], answer, "phone");
+      return { result: outcome.ok ? `Decision ${number} recorded. ${outcome.note}` : outcome.error };
+    }
+    case "pause_marketing":
+    case "resume_marketing": {
+      const current = readAutopilotConfig(await readConfig(db, "autopilot"));
+      const hold = tool.name === "pause_marketing";
+      await writeConfig(ctx, "autopilot", { ...current, hold });
+      await audit(ctx, hold ? "autopilot.stopped" : "autopilot.resumed", "config", "autopilot", { via: "phone" });
+      return { result: hold ? "Everything is stopped: nothing is published or sent until resumed." : "Marketing resumed." };
+    }
+    case "set_autopilot": {
+      if (typeof args.on !== "boolean") return { result: "Say whether Autopilot should be on or off." };
+      const current = readAutopilotConfig(await readConfig(db, "autopilot"));
+      await writeConfig(ctx, "autopilot", { ...current, enabled: args.on });
+      await audit(ctx, "config.autopilot", "config", "autopilot", { changed: ["enabled"], enabled: args.on, via: "phone" });
+      return { result: `Autopilot is ${args.on ? "on" : "off"}.` };
+    }
+    case "set_auto_publish": {
+      if (typeof args.on !== "boolean") return { result: "Say whether posts should go out without approval." };
+      if (args.on && !connectedPublishers(await integrationRows(db)).length) return { result: "No posting account is connected, so posts cannot go out automatically yet." };
+      await setAgentMode(ctx, "social", args.on ? "automatic" : "approval");
+      await audit(ctx, "settings.updated", "settings", "social", { mode: args.on ? "automatic" : "approval", via: "phone" });
+      return { result: args.on ? "Posts now go out without approval." : "Posts now wait for approval." };
+    }
+    case "run_autopilot_now": {
+      const run: any = await runAutopilot(ctx, "admin");
+      if (run.status === "skipped") return { result: `Autopilot did not run: ${run.reason}` };
+      const tasks: any[] = run.tasks ?? [];
+      return { result: `Autopilot ran: ${tasks.filter((task) => task.status === "done").length} done, ${tasks.filter((task) => task.status === "waiting").length} waiting for approval, ${tasks.filter((task) => task.status === "failed").length} failed.` };
+    }
+    case "add_instruction": {
+      const text = cleanText(args.text, VOICE_LIMITS.instructions.maxLength);
+      if (!text) return { result: "Ask what the instruction is." };
+      const current = readAutopilotConfig(await readConfig(db, "autopilot"));
+      const instructions = cleanInstructions([...current.instructions, text]);
+      await writeConfig(ctx, "autopilot", { ...current, instructions });
+      await audit(ctx, "config.autopilot", "config", "autopilot", { changed: ["instructions"], via: "phone" });
+      return { result: `Saved. Autopilot follows it from the next post: "${text}".` };
+    }
+    case "clear_instructions": {
+      const current = readAutopilotConfig(await readConfig(db, "autopilot"));
+      await writeConfig(ctx, "autopilot", { ...current, instructions: [] });
+      await audit(ctx, "config.autopilot", "config", "autopilot", { changed: ["instructions"], via: "phone" });
+      return { result: "All standing instructions are cleared." };
+    }
+    case "end_call":
+      return { result: "Call ends after your goodbye.", end: true };
+  }
+  return { result: "Unknown action." };
+}
+
+/** One sentence from the caller in; what to say back out. */
+async function voiceTurn(ctx: MarketingContext, call: any, text: string): Promise<{ say: string; end: boolean }> {
+  const config = await readVoice(ctx.db);
+  const transcript: VoiceTurn[] = Array.isArray(call.transcript) ? [...call.transcript] : [];
+  transcript.push({ role: "caller", text: cleanSpoken(text, 1000) });
+  let verified = call.verified === true;
+  let pinAttempts = Number(call.pin_attempts ?? 0);
+  let end = false;
+  const said: string[] = [];
+  const turns = Number(call.turns ?? 0) + 1;
+  const save = async (status: string) => {
+    const { error } = await ctx.db.from("marketing_voice_calls").update({
+      transcript: transcript.slice(-120), verified, pin_attempts: pinAttempts, turns, status: status === "completed" ? "in_progress" : status, updated_at: nowOf(ctx).toISOString(),
+    }).eq("id", call.id);
+    if (error) throw error;
+    if (status === "completed") await finishCall(ctx, { ...call, transcript, verified }, "completed");
+  };
+  if (turns > VOICE_LIMITS.turnsPerCall) {
+    const goodbye = "This call is getting long, so I'll hang up now. Everything is on the Marketing page.";
+    transcript.push({ role: "assistant", text: goodbye });
+    await save("completed");
+    return { say: goodbye, end: true };
+  }
+  if (!ctx.llm) {
+    await save("completed");
+    return { say: "My AI is off because the Gemini key is not set. Goodbye.", end: true };
+  }
+  for (let step = 0; step < 3 && !end; step++) {
+    const { briefing, memory } = verified ? await voiceBriefing(ctx, config) : { briefing: null, memory: { waiting: [], decisions: [] } };
+    const prompt = buildVoicePrompt({ language: config.language, direction: call.direction, reason: call.reason, verified, briefing, transcript });
+    let reply: VoiceReply;
+    try {
+      const result = normalizeLlmResult(await ctx.llm.generate(prompt));
+      await recordAiCall(ctx, { purpose: "voice_call", agent: null, status: result.text ? "ok" : "failed", prompt, output: result.text, inputTokens: result.inputTokens, outputTokens: result.outputTokens, model: result.model });
+      reply = parseVoiceReply(result.text);
+    } catch (error: any) {
+      console.error("[Marketing] Voice AI failed:", error?.message || error);
+      reply = { say: "Sorry, my AI did not answer. Could you say that again?", tool: null, end: false };
+    }
+    if (reply.say) {
+      said.push(reply.say);
+      transcript.push({ role: "assistant", text: reply.say });
+    }
+    if (!reply.tool) {
+      end = reply.end;
+      break;
+    }
+    const outcome = await runVoiceTool(ctx, { ...call, verified, pin_attempts: pinAttempts }, reply.tool, memory, config);
+    transcript.push({ role: "tool", text: `${reply.tool.name}: ${outcome.result}` });
+    if (outcome.verified) verified = true;
+    if (typeof outcome.pinAttempts === "number") pinAttempts = outcome.pinAttempts;
+    if (outcome.end && reply.tool.name !== "end_call") {
+      // Wrong PIN too often: no more AI turns.
+      const goodbye = "That PIN is not right. Goodbye.";
+      said.push(goodbye);
+      transcript.push({ role: "assistant", text: goodbye });
+      end = true;
+      break;
+    }
+    if (outcome.end || reply.end) {
+      end = true;
+      if (!reply.say) {
+        const goodbye = config.language === "nl-NL" ? "Tot ziens." : config.language === "fr-FR" ? "Au revoir." : "Goodbye.";
+        said.push(goodbye);
+        transcript.push({ role: "assistant", text: goodbye });
+      }
+      break;
+    }
+  }
+  await save(end ? "completed" : "in_progress");
+  return { say: said.join(" ") || "Sorry, could you say that again?", end };
+}
+
+/** The call is over: keep a short summary; text the admin when nobody picked up. */
+async function finishCall(ctx: MarketingContext, call: any, status?: string) {
+  // Twilio's status callback and the relay can both report the end: only one finishes it.
+  const { data: claimed, error: claimError } = await ctx.db.from("marketing_voice_calls")
+    .update({ ended_at: nowOf(ctx).toISOString() }).eq("id", call.id).is("ended_at", null).select("id").maybeSingle();
+  if (claimError) throw claimError;
+  if (!claimed) return;
+  const transcript: VoiceTurn[] = Array.isArray(call.transcript) ? call.transcript : [];
+  const spoke = transcript.some((turn) => turn.role === "caller");
+  const config = await readVoice(ctx.db);
+  let final = status ?? (spoke ? "completed" : "no_answer");
+  let error: string | null = null;
+  if (call.direction === "outbound" && !spoke && call.kind !== "test" && config.smsFallback && ctx.voice) {
+    const sms = await sendAlertSms(ctx, config, String(call.reason ?? "Something needs your attention."));
+    if (sms.ok) final = "sms_sent";
+    else error = sms.error;
+  }
+  const actions = transcript.filter((turn) => turn.role === "tool").map((turn) => turn.text.slice(0, 160));
+  await ctx.db.from("marketing_voice_calls").update({
+    status: final, error, ended_at: nowOf(ctx).toISOString(), updated_at: nowOf(ctx).toISOString(),
+    summary: actions.length ? actions.join(" | ").slice(0, 2000) : spoke ? "Talked, no actions." : null,
+  }).eq("id", call.id);
+}
+
+async function handleVoiceRoute(req: Request, pathname: string, url: URL, ctx: MarketingContext): Promise<Response | null> {
+  const { db, json } = ctx;
+  const method = req.method.toUpperCase();
+  if (!pathname.startsWith("/marketing/voice/") || !["/marketing/voice/incoming", "/marketing/voice/status", "/marketing/voice/turn"].includes(pathname)) return null;
+  if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+  if (!db) return json({ error: "Database unavailable" }, { status: 503 });
+  const voiceCtx: MarketingContext = { ...ctx, userId: ctx.adminUserIds[0] ?? null };
+
+  // Twilio: someone calls the Subveris number.
+  if (pathname === "/marketing/voice/incoming") {
+    const params = await readForm(req);
+    if (voiceSetupMissing(ctx).length) return twiml(sayTwiml("This number is not set up yet."));
+    if (!(await twilioRequestValid(ctx, req, pathname, url, params))) return new Response("Forbidden", { status: 403 });
+    const config = await readVoice(db);
+    if (!config.enabled || !config.phone || normalizePhone(params.From) !== config.phone) return twiml(sayTwiml("This number does not take calls.", config.language));
+    if (!config.pinHash) return twiml(sayTwiml(greeting(config.language, "inboundNoPin"), config.language));
+    const { data: row, error } = await db.from("marketing_voice_calls").insert({
+      direction: "inbound", kind: "inbound", reason: null, status: "in_progress", twilio_call_sid: cleanText(params.CallSid, 64), verified: false,
+    }).select("*").maybeSingle();
+    if (error) throw error;
+    const token = await signCallToken(ctx.tokenKey!, row.id, nowOf(ctx));
+    await audit(voiceCtx, "voice.incoming", "voice_call", row.id, {});
+    return twiml(relayTwiml({ relayUrl: ctx.voice!.relayUrl, language: config.language, greeting: greeting(config.language, "inbound"), token }));
+  }
+
+  // Twilio: an outgoing call ended (answered or not).
+  if (pathname === "/marketing/voice/status") {
+    const params = await readForm(req);
+    if (voiceSetupMissing(ctx).length) return json({ error: "Not set up" }, { status: 503 });
+    if (!(await twilioRequestValid(ctx, req, pathname, url, params))) return new Response("Forbidden", { status: 403 });
+    const id = url.searchParams.get("call");
+    if (!isUuid(id)) return json({ ok: true });
+    const { data: call, error } = await db.from("marketing_voice_calls").select("*").eq("id", id).maybeSingle();
+    if (error) throw error;
+    const status = String(params.CallStatus ?? "");
+    if (call && ["completed", "no-answer", "busy", "failed", "canceled"].includes(status)) {
+      await finishCall(voiceCtx, call, status === "completed" ? undefined : status === "failed" ? "failed" : "no_answer");
+      // Not answered: the text message goes out in finishCall; nothing else waits on this call.
+    }
+    return json({ ok: true });
+  }
+
+  // The website relay: one event of a live call. The call token is the only key.
+  const body = await readBody(req);
+  if (!ctx.tokenKey) return json({ error: "Not set up" }, { status: 503 });
+  const callId = await verifyCallToken(ctx.tokenKey, body?.callToken, nowOf(ctx));
+  if (!callId) return json({ error: "Invalid call token" }, { status: 401 });
+  const { data: call, error } = await db.from("marketing_voice_calls").select("*").eq("id", callId).maybeSingle();
+  if (error) throw error;
+  if (!call) return json({ error: "Call not found" }, { status: 404 });
+  const event = String(body?.event ?? "prompt");
+  if (event === "setup") {
+    const sid = cleanText(body?.callSid, 64);
+    if (call.status === "calling" || call.status === "waiting") {
+      await db.from("marketing_voice_calls").update({ status: "in_progress", ...(sid && !call.twilio_call_sid ? { twilio_call_sid: sid } : {}), updated_at: nowOf(ctx).toISOString() }).eq("id", call.id);
+    }
+    const language = (await readVoice(db)).language;
+    return json({ ok: true, filler: language === "nl-NL" ? "Momentje." : language === "fr-FR" ? "Un instant." : "One moment." });
+  }
+  if (event === "end") {
+    await finishCall(voiceCtx, call);
+    return json({ ok: true });
+  }
+  if (call.ended_at || ["completed", "no_answer", "failed", "sms_sent", "skipped", "merged"].includes(call.status)) return json({ say: "", end: true });
+  const text = cleanText(body?.text, 1000);
+  if (!text) return json({ say: "", end: false });
+  return json(await voiceTurn(voiceCtx, call, text));
+}
+
+function mapVoiceCall(row: any) {
+  return {
+    id: row.id,
+    direction: row.direction,
+    kind: row.kind ?? null,
+    reason: row.reason ?? null,
+    status: row.status,
+    verified: row.verified === true,
+    summary: row.summary ?? null,
+    error: row.error ?? null,
+    transcript: Array.isArray(row.transcript) ? row.transcript : [],
+    createdAt: row.created_at,
+    endedAt: row.ended_at ?? null,
+  };
+}
+
+function mapDecision(row: any) {
+  return {
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    details: row.details ?? null,
+    status: row.status,
+    decision: row.decision ?? null,
+    decidedVia: row.decided_via ?? null,
+    leadId: row.lead_id ?? null,
+    createdAt: row.created_at,
+    decidedAt: row.decided_at ?? null,
+  };
+}
+
+/**
+ * Stores the founder's answer to an open decision and acts on it. Creator
+ * conversations hook in here (see resolveDecisionAction).
+ */
+async function resolveDecision(ctx: MarketingContext, id: string, answer: string, via: "phone" | "page"): Promise<{ ok: true; note: string } | { ok: false; error: string }> {
+  const stamp = nowOf(ctx).toISOString();
+  const { data: row, error } = await ctx.db.from("marketing_decisions")
+    .update({ status: "decided", decision: answer, decided_via: via, decided_at: stamp, updated_at: stamp })
+    .eq("id", id).eq("status", "open").select("*").maybeSingle();
+  if (error) throw error;
+  if (!row) return { ok: false, error: "That decision was already made or no longer exists." };
+  await audit(ctx, "decision.made", "decision", id, { via, kind: row.kind });
+  const note = await resolveDecisionAction(ctx, row);
+  return { ok: true, note };
+}
+
+async function voicePayload(ctx: MarketingContext) {
+  const config = await readVoice(ctx.db);
+  const [calls, decisions] = await Promise.all([
+    ctx.db.from("marketing_voice_calls").select("*").order("created_at", { ascending: false }).limit(20),
+    ctx.db.from("marketing_decisions").select("*").order("created_at", { ascending: false }).limit(30),
+  ]);
+  if (calls.error) throw calls.error;
+  if (decisions.error) throw decisions.error;
+  return {
+    config: publicVoiceConfig(config),
+    setup: {
+      missing: voiceSetupMissing(ctx),
+      incomingUrl: ctx.apiBaseUrl ? voiceUrl(ctx, "/marketing/voice/incoming") : null,
+      relayUrl: ctx.voice?.relayUrl ?? null,
+      fromNumber: ctx.voice?.fromNumber ?? null,
+    },
+    calls: (calls.data ?? []).map(mapVoiceCall),
+    decisions: (decisions.data ?? []).map(mapDecision),
+  };
+}
+
+
+/** What happens after a decision; creator conversations extend this. */
+async function resolveDecisionAction(_ctx: MarketingContext, _row: any): Promise<string> {
+  return "It is noted on the Marketing page.";
+}
+
 function clampDays(value: string | null): number {
   const days = Number.parseInt(value ?? "28", 10);
   return Number.isFinite(days) ? Math.min(90, Math.max(7, days)) : 28;
@@ -2246,14 +2835,29 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
         if (!row.publish_at) continue;
         const result = await publishAction(ctx, row, "schedule");
         // 429 = daily limit reached, 423 = marketing is stopped: it stays approved and goes out on a later run.
-        results.push({ id: row.id, ok: result.ok, skipped: result.status === 429 || result.status === 423, error: result.error ?? null });
+        const skipped = result.status === 429 || result.status === 423;
+        results.push({ id: row.id, ok: result.ok, skipped, error: result.error ?? null });
+        if (!result.ok && !skipped) {
+          await escalate(ctx, { kind: "failure", key: `publish-${row.id}`, title: `A scheduled ${PROVIDER_LABELS[PUBLISHERS[row.platform] as OAuthProvider] ?? row.platform ?? ""} post failed: ${result.error ?? "unknown error"}` });
+        }
       }
-      return json({ checked: (data ?? []).length, published: results.filter((item) => item.ok).length, results });
+      // Alerts that waited for the end of quiet hours go out now.
+      let alerts = "off";
+      try {
+        alerts = (await deliverAlerts(ctx)).status;
+      } catch (error: any) {
+        console.warn("[Marketing] Delivering phone alerts failed:", error?.message || error);
+        alerts = "error";
+      }
+      return json({ checked: (data ?? []).length, published: results.filter((item) => item.ok).length, results, alerts });
     } catch (error: any) {
       console.error("[Marketing] Publish job failed:", error?.message || error);
       return json({ error: "Publish job failed" }, { status: 500 });
     }
   }
+
+  const voiceResponse = await handleVoiceRoute(req, pathname, url, ctx);
+  if (voiceResponse) return voiceResponse;
 
   const publicResponse = await handlePublicMarketingRoute(req, pathname, url, ctx);
   if (publicResponse) return publicResponse;
@@ -2805,6 +3409,57 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
 
     if (pathname === "/marketing/autopilot/run" && method === "POST") {
       return json(await runAutopilot(ctx, "admin"));
+    }
+
+    // ---- Phone assistant --------------------------------------------------
+    if (pathname === "/marketing/voice" && method === "GET") {
+      return json(await voicePayload(ctx));
+    }
+
+    if (pathname === "/marketing/voice/config" && method === "POST") {
+      const current = await readVoice(db);
+      const body = await readBody(req);
+      const parsed = await parseVoiceUpdate(body, current);
+      if (!parsed.ok) return json({ error: parsed.error }, { status: 400 });
+      await writeConfig(ctx, "voice", { ...parsed.value });
+      // Never the PIN or the phone number in the log.
+      const changed = Object.keys(body ?? {}).filter((key) => key in parsed.value || key === "pin");
+      await audit(ctx, "config.voice", "config", "voice", { changed, enabled: parsed.value.enabled });
+      return json({ config: publicVoiceConfig(parsed.value) });
+    }
+
+    if (pathname === "/marketing/voice/test-call" && method === "POST") {
+      const missing = voiceSetupMissing(ctx);
+      if (missing.length) return json({ error: `Set these Supabase secrets first: ${missing.join(", ")}` }, { status: 503 });
+      const config = await readVoice(db);
+      if (!config.enabled || !config.phone) return json({ error: "Turn phone calls on and save your number first." }, { status: 409 });
+      const { data: active, error: activeError } = await db.from("marketing_voice_calls").select("id, updated_at").in("status", ["calling", "in_progress"]).gte("updated_at", new Date(now.getTime() - 30 * 60_000).toISOString()).limit(1);
+      if (activeError) throw activeError;
+      if ((active ?? []).length) return json({ error: "A call is already going on. Try again in a few minutes." }, { status: 409 });
+      const { data: row, error } = await db.from("marketing_voice_calls").insert({ direction: "outbound", kind: "test", reason: "Test call from the Marketing page.", status: "waiting" }).select("*").maybeSingle();
+      if (error) throw error;
+      const placed = await placeCall(ctx, row, config, alertLine({ kind: "test", title: "" }));
+      await audit(ctx, "voice.test_call", "voice_call", row.id, { ok: placed.ok });
+      if (!placed.ok) return json({ error: placed.error }, { status: 502 });
+      return json({ ok: true, id: row.id });
+    }
+
+    if (pathname === "/marketing/decisions/resolve" && method === "POST") {
+      const body = await readBody(req);
+      if (!isUuid(body?.id)) return json({ error: "Invalid decision id" }, { status: 400 });
+      if (body?.dismiss === true) {
+        const stamp = now.toISOString();
+        const { data, error } = await db.from("marketing_decisions").update({ status: "dismissed", decided_via: "page", decided_at: stamp, updated_at: stamp }).eq("id", body.id).eq("status", "open").select("*").maybeSingle();
+        if (error) throw error;
+        if (!data) return json({ error: "That decision was already made or no longer exists." }, { status: 409 });
+        await audit(ctx, "decision.dismissed", "decision", body.id, {});
+        return json({ decision: mapDecision(data) });
+      }
+      const answer = cleanText(body?.answer, 1000);
+      if (!answer) return json({ error: "Write your answer" }, { status: 400 });
+      const outcome = await resolveDecision(ctx, body.id, answer, "page");
+      if (!outcome.ok) return json({ error: outcome.error }, { status: 409 });
+      return json({ ok: true, note: outcome.note });
     }
 
     const takeDown = pathname.match(/^\/marketing\/seo-pages\/([^/]+)\/remove$/);

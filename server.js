@@ -14,6 +14,7 @@ import { generateGeminiRecommendations } from './server/gemini-recommendations.j
 import { checkBackendReadiness } from './server/runtime-readiness.js';
 import { canonicalRedirectLocation, shouldNoindex } from './server/canonical-redirect.js';
 import { getAdvancedRenewalDateKey, getZonedDateKey } from './shared/renewal-date.js';
+import { attachVoiceRelay } from './server/voice-relay.js';
 
 dotenv.config({ path: ['.env.local', '.env'] });
 
@@ -2401,6 +2402,9 @@ const server = http.createServer(async (req, res) => {
     res.end(responseBody);
   });
 });
+
+// Phone assistant: Twilio ConversationRelay connects to wss://<site>/voice/relay.
+attachVoiceRelay(server, { apiBase: REMOTE_API_BASE, anonKey: remoteApiAnonKey });
 
 server.listen(PORT, HOST, () => {
   console.log(`Server running on http://${HOST}:${PORT}`);

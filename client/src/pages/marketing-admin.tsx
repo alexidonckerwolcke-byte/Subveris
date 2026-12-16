@@ -92,7 +92,7 @@ export default function MarketingAdminPage() {
   const queryClient = useQueryClient();
   const [initialTab] = useState(() => {
     const tab = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
-    return tab && ["overview", "autopilot", "results", "leads", "approvals", "content", "agents", "email", "analytics", "integrations", "settings", "audit"].includes(tab) ? tab : "overview";
+    return tab && ["overview", "autopilot", "phone", "results", "leads", "approvals", "content", "agents", "email", "analytics", "integrations", "settings", "audit"].includes(tab) ? tab : "overview";
   });
   const [tab, setTab] = useState(initialTab);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(() => {
@@ -163,6 +163,7 @@ export default function MarketingAdminPage() {
         <TabsList className="flex h-auto flex-wrap justify-start">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="autopilot">Autopilot</TabsTrigger>
+          <TabsTrigger value="phone">Phone</TabsTrigger>
           <TabsTrigger value="results">Results</TabsTrigger>
           <TabsTrigger value="leads">Leads</TabsTrigger>
           <TabsTrigger value="approvals">Approvals{data?.actions?.byStatus?.pending ? ` (${data.actions.byStatus.pending})` : ""}</TabsTrigger>
@@ -177,6 +178,7 @@ export default function MarketingAdminPage() {
 
         <TabsContent value="overview"><Overview data={data} loading={overview.isLoading} /></TabsContent>
         <TabsContent value="autopilot"><AutopilotPanel userId={user.id} say={say} refreshAll={refreshAll} openTab={(next) => { setTab(next); window.scrollTo({ top: 0 }); }} /></TabsContent>
+        <TabsContent value="phone"><PhonePanel userId={user.id} say={say} /></TabsContent>
         <TabsContent value="results"><Results userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="leads"><Leads userId={user.id} say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} /></TabsContent>
         <TabsContent value="approvals"><Approvals userId={user.id} say={say} refreshAll={refreshAll} publishers={publishers} /></TabsContent>
@@ -189,6 +191,233 @@ export default function MarketingAdminPage() {
         <TabsContent value="audit"><AuditLog userId={user.id} /></TabsContent>
       </Tabs>
     </Shell>
+  );
+}
+
+// ---- Phone assistant ---------------------------------------------------------
+
+type VoiceConfigView = {
+  enabled: boolean; phone: string | null; language: string; timezone: string; quietStart: number; quietEnd: number;
+  maxCallsPerDay: number; callOnFailure: boolean; callOnDecision: boolean; smsFallback: boolean; pinSet: boolean;
+};
+type VoiceCall = {
+  id: string; direction: string; kind: string | null; reason: string | null; status: string; verified: boolean;
+  summary: string | null; error: string | null; transcript: { role: string; text: string }[]; createdAt: string; endedAt: string | null;
+};
+type Decision = { id: string; kind: string; title: string; details: string | null; status: string; decision: string | null; decidedVia: string | null; createdAt: string; decidedAt: string | null };
+
+const VOICE_LANGUAGE_LABELS: Record<string, string> = { "en-US": "English (US)", "en-GB": "English (UK)", "nl-NL": "Dutch", "fr-FR": "French" };
+const CALL_STATUS_LABELS: Record<string, string> = {
+  waiting: "Waiting (quiet hours or busy)", calling: "Calling", in_progress: "On the phone", completed: "Done", no_answer: "Not answered",
+  failed: "Failed", sms_sent: "Not answered: text sent", skipped: "Not called", merged: "Told in another call",
+};
+const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+
+function PhonePanel({ userId, say }: { userId: string; say: (text: string, tone?: "ok" | "error") => void }) {
+  const queryClient = useQueryClient();
+  const page = useQuery<any>({
+    queryKey: ["/api/marketing/voice", userId],
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/voice")).json(),
+    retry: false,
+  });
+  const autopilot = useQuery<any>({
+    queryKey: ["/api/marketing/autopilot", userId],
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/autopilot")).json(),
+  });
+  const config: VoiceConfigView | undefined = page.data?.config;
+  const [form, setForm] = useState<VoiceConfigView | null>(null);
+  const [pin, setPin] = useState("");
+  const [instructions, setInstructions] = useState<string | null>(null);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [openCall, setOpenCall] = useState<string | null>(null);
+  // First time: suggest this browser's time zone.
+  useEffect(() => {
+    if (config && !form) setForm(config.enabled || config.phone ? config : { ...config, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || config.timezone });
+  }, [config, form]);
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["/api/marketing/voice", userId] });
+    void queryClient.invalidateQueries({ queryKey: ["/api/marketing/autopilot", userId] });
+  };
+
+  const save = useMutation({
+    mutationFn: async (input: Record<string, unknown>) => (await apiRequest("POST", "/api/marketing/voice/config", input)).json(),
+    onSuccess: (data: any) => { setForm(data.config); setPin(""); say(data.config.enabled ? "Phone settings saved. Subveris calls you when something needs you." : "Phone settings saved. Calls are off."); refresh(); },
+    onError: (error) => say(errorMessage(error, "Could not save the phone settings."), "error"),
+  });
+  const testCall = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/voice/test-call")).json(),
+    onSuccess: () => { say("Calling you now. Pick up and talk to it."); refresh(); },
+    onError: (error) => say(errorMessage(error, "The test call failed."), "error"),
+  });
+  const saveInstructions = useMutation({
+    mutationFn: async (list: string[]) => (await apiRequest("POST", "/api/marketing/autopilot/config", { instructions: list })).json(),
+    onSuccess: () => { setInstructions(null); say("Instructions saved. Autopilot uses them from the next post."); refresh(); },
+    onError: (error) => say(errorMessage(error, "Could not save the instructions."), "error"),
+  });
+  const decide = useMutation({
+    mutationFn: async (input: { id: string; answer?: string; dismiss?: boolean }) => (await apiRequest("POST", "/api/marketing/decisions/resolve", input)).json(),
+    onSuccess: (data: any, input) => { setAnswers((current) => ({ ...current, [input.id]: "" })); say(input.dismiss ? "Decision dismissed." : `Decision saved. ${data.note ?? ""}`); refresh(); },
+    onError: (error) => say(errorMessage(error, "Could not save the decision."), "error"),
+  });
+
+  if (page.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (page.isError || !config || !form) {
+    return <Card><CardContent className="p-4 text-sm text-muted-foreground">The phone assistant is not available yet. Deploy the latest api function and run the latest migration (supabase/marketing-migrations-all.sql).</CardContent></Card>;
+  }
+  const setup = page.data.setup ?? {};
+  const missing: string[] = setup.missing ?? [];
+  const decisions: Decision[] = page.data.decisions ?? [];
+  const open = decisions.filter((item) => item.status === "open");
+  const calls: VoiceCall[] = page.data.calls ?? [];
+  const savedInstructions: string[] = autopilot.data?.config?.instructions ?? [];
+  const instructionText = instructions ?? savedInstructions.join("\n");
+  const changed = JSON.stringify(form) !== JSON.stringify(config) || pin.length > 0;
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>Phone assistant</CardTitle>
+          <CardDescription>Subveris calls you when something fails or needs a decision. Talk to it like an assistant: ask what is waiting, approve or reject items, pause everything, give instructions. You can also call it yourself, with your PIN.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4 text-sm">
+          {missing.length > 0 && (
+            <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-900">
+              <p className="font-medium">Not set up yet</p>
+              <p>Set these Supabase secrets (Edge Functions, Secrets): {missing.join(", ")}.</p>
+              <p className="mt-1">You need a Twilio account with a phone number that can call your country. In the Twilio Console turn on the "Predictive and Generative AI/ML Features Addendum" (Voice, Settings, General): the voice relay needs it.</p>
+            </div>
+          )}
+          {setup.incomingUrl && (
+            <div className="space-y-1">
+              <p className="font-medium">To call Subveris yourself</p>
+              <p className="text-muted-foreground">In Twilio, open your number and set "A call comes in" to Webhook, HTTP POST, with this address:</p>
+              <div className="flex items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 text-xs">{setup.incomingUrl}</code>
+                <Button variant="outline" size="sm" onClick={() => { void navigator.clipboard?.writeText(setup.incomingUrl); say("Address copied."); }}><Copy className="h-4 w-4" /><span className="sr-only">Copy address</span></Button>
+              </div>
+              {setup.fromNumber && <p className="text-muted-foreground">Subveris calls from {setup.fromNumber}. Save it in your contacts.</p>}
+            </div>
+          )}
+          <label className="flex items-start gap-3">
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.checked })} />
+            <span><span className="font-medium">Call me</span><span className="block text-muted-foreground">Off: nobody is called; problems still show here and in the daily email.</span></span>
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label htmlFor="voice-phone">Your phone number</Label>
+              <Input id="voice-phone" inputMode="tel" autoComplete="tel" placeholder="+32 470 12 34 56" value={form.phone ?? ""} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="voice-pin">PIN for calls to Subveris {config.pinSet ? "(set; type a new one to change it)" : "(not set)"}</Label>
+              <Input id="voice-pin" inputMode="numeric" autoComplete="off" type="password" placeholder="4 to 8 digits" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 8))} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="voice-language">Language</Label>
+              <select id="voice-language" className={selectClass + " w-full"} value={form.language} onChange={(event) => setForm({ ...form, language: event.target.value })}>
+                {Object.entries(VOICE_LANGUAGE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="voice-calls">Calls a day at most</Label>
+              <Input id="voice-calls" type="number" min={0} max={10} value={form.maxCallsPerDay} onChange={(event) => setForm({ ...form, maxCallsPerDay: Number(event.target.value) })} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="voice-quiet-start">No calls from</Label>
+              <select id="voice-quiet-start" className={selectClass + " w-full"} value={form.quietStart} onChange={(event) => setForm({ ...form, quietStart: Number(event.target.value) })}>
+                {HOURS.map((hour) => <option key={hour} value={hour}>{String(hour).padStart(2, "0")}:00</option>)}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="voice-quiet-end">until</Label>
+              <select id="voice-quiet-end" className={selectClass + " w-full"} value={form.quietEnd} onChange={(event) => setForm({ ...form, quietEnd: Number(event.target.value) })}>
+                {HOURS.map((hour) => <option key={hour} value={hour}>{String(hour).padStart(2, "0")}:00</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="voice-timezone">Time zone</Label>
+            <Input id="voice-timezone" className="sm:max-w-xs" value={form.timezone} onChange={(event) => setForm({ ...form, timezone: event.target.value })} />
+            <p className="text-muted-foreground">For example Europe/Brussels. Alerts during quiet hours wait and come in one call afterwards.</p>
+          </div>
+          <label className="flex items-center gap-3"><input type="checkbox" className="h-4 w-4" checked={form.callOnFailure} onChange={(event) => setForm({ ...form, callOnFailure: event.target.checked })} />Call when something fails (a post, an Autopilot run)</label>
+          <label className="flex items-center gap-3"><input type="checkbox" className="h-4 w-4" checked={form.callOnDecision} onChange={(event) => setForm({ ...form, callOnDecision: event.target.checked })} />Call when a decision is needed (for example a creator asks for money)</label>
+          <label className="flex items-center gap-3"><input type="checkbox" className="h-4 w-4" checked={form.smsFallback} onChange={(event) => setForm({ ...form, smsFallback: event.target.checked })} />Send a text message when I don't answer</label>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={!changed || save.isPending} onClick={() => save.mutate({
+              enabled: form.enabled, phone: form.phone ?? "", language: form.language, quietStart: form.quietStart, quietEnd: form.quietEnd,
+              maxCallsPerDay: form.maxCallsPerDay, callOnFailure: form.callOnFailure, callOnDecision: form.callOnDecision, smsFallback: form.smsFallback,
+              timezone: form.timezone.trim(),
+              ...(pin ? { pin } : {}),
+            })}>{save.isPending ? "Saving…" : "Save phone settings"}</Button>
+            <Button variant="outline" disabled={!config.enabled || missing.length > 0 || testCall.isPending || changed} onClick={() => testCall.mutate()}><Play className="mr-2 h-4 w-4" />Call me now (test)</Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Decisions waiting for you {open.length ? `(${open.length})` : ""}</CardTitle>
+          <CardDescription>Things only you can decide. Answer here or by phone; Subveris acts on your answer.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          {open.length === 0 && <p className="text-muted-foreground">Nothing to decide.</p>}
+          {open.map((item) => (
+            <div key={item.id} className="space-y-2 rounded-md border p-3">
+              <p className="font-medium">{item.title}</p>
+              {item.details && <p className="whitespace-pre-wrap text-muted-foreground">{item.details}</p>}
+              <Textarea aria-label={`Your answer to: ${item.title}`} rows={2} placeholder="Your answer, e.g. 'Offer 20% commission instead, no fixed fee.'" value={answers[item.id] ?? ""} onChange={(event) => setAnswers({ ...answers, [item.id]: event.target.value })} />
+              <div className="flex gap-2">
+                <Button size="sm" disabled={!(answers[item.id] ?? "").trim() || decide.isPending} onClick={() => decide.mutate({ id: item.id, answer: answers[item.id] })}>Send my answer</Button>
+                <Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ id: item.id, dismiss: true })}>Dismiss</Button>
+              </div>
+            </div>
+          ))}
+          {decisions.filter((item) => item.status !== "open").slice(0, 5).map((item) => (
+            <p key={item.id} className="text-muted-foreground">{formatDateTime(item.decidedAt)} · {item.title} → {item.status === "dismissed" ? "dismissed" : `"${item.decision}"`}{item.decidedVia ? ` (${item.decidedVia === "phone" ? "by phone" : "on this page"})` : ""}</p>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Standing instructions</CardTitle>
+          <CardDescription>Autopilot keeps these in mind for every post and newsletter it writes. You can also add one by phone ("from now on, talk more about the Family plan"). One per line, at most 10.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <Textarea aria-label="Standing instructions" rows={4} value={instructionText} onChange={(event) => setInstructions(event.target.value)} placeholder="Talk more about the Family plan" />
+          <Button size="sm" disabled={instructions === null || saveInstructions.isPending} onClick={() => saveInstructions.mutate(instructionText.split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 10))}>Save instructions</Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>Calls</CardTitle><CardDescription>The last 20 calls and alerts, with what was said and done.</CardDescription></CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          {calls.length === 0 && <p className="text-muted-foreground">No calls yet.</p>}
+          {calls.map((call) => (
+            <div key={call.id} className="rounded-md border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">{call.direction === "inbound" ? "You called" : call.kind === "test" ? "Test call" : "Subveris called you"} · {formatDateTime(call.createdAt)}</span>
+                <Badge variant="outline">{CALL_STATUS_LABELS[call.status] ?? call.status}</Badge>
+              </div>
+              {call.reason && <p className="text-muted-foreground">{call.reason}</p>}
+              {call.summary && <p>Done: {call.summary}</p>}
+              {call.error && <p className="text-red-700">{call.error}</p>}
+              {call.transcript.length > 0 && (
+                <button type="button" className="mt-1 text-xs underline" onClick={() => setOpenCall(openCall === call.id ? null : call.id)}>{openCall === call.id ? "Hide conversation" : "Show conversation"}</button>
+              )}
+              {openCall === call.id && (
+                <ul className="mt-2 space-y-1">
+                  {call.transcript.map((turn, index) => (
+                    <li key={index} className={turn.role === "tool" ? "text-xs text-muted-foreground" : ""}><span className="font-medium">{turn.role === "caller" ? "You" : turn.role === "assistant" ? "Subveris" : "Action"}:</span> {turn.text}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 

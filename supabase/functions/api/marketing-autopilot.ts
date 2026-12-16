@@ -21,6 +21,7 @@ import { escapeHtml } from "./marketing-email.ts";
 import type { LimitAdvice } from "./marketing-reports.ts";
 import { CHANNEL_LABELS, cleanChannels, SOCIAL_CHANNELS, type SocialChannel } from "./marketing-social.ts";
 import { cleanPageTopics, cleanQuestions, DEFAULT_VISIBILITY_QUESTIONS, SEO_PAGE_LIMITS, VISIBILITY_LIMITS } from "./marketing-seo-pages.ts";
+import { cleanInstructions, VOICE_LIMITS } from "./marketing-voice.ts";
 
 export const AUTOPILOT_DEFAULT_TOPICS = [
   "How to find subscriptions you forgot about",
@@ -77,6 +78,8 @@ export interface AutopilotConfig {
   aiVisibility: boolean;
   /** Empty: the default questions. */
   visibilityQuestions: string[];
+  /** Standing instructions from the founder (Marketing page or phone), used when Autopilot writes. */
+  instructions: string[];
 }
 
 function intIn(value: unknown, range: { min: number; max: number; default: number }): number {
@@ -119,6 +122,7 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
     pageTopics: cleanPageTopics(raw.pageTopics),
     aiVisibility: raw.aiVisibility === true,
     visibilityQuestions: cleanQuestions(raw.visibilityQuestions),
+    instructions: cleanInstructions(raw.instructions),
   };
 }
 
@@ -126,7 +130,7 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
 export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): { ok: true; value: AutopilotConfig } | { ok: false; error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "Send the settings to change" };
   const input = body as Record<string, unknown>;
-  const next: AutopilotConfig = { ...current, topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions] };
+  const next: AutopilotConfig = { ...current, topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions], instructions: [...current.instructions] };
   for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility"] as const) {
     if (key in input) {
       if (typeof input[key] !== "boolean") return { ok: false, error: `${key} must be true or false` };
@@ -167,6 +171,11 @@ export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): {
     if (!Array.isArray(input.visibilityQuestions) || input.visibilityQuestions.some((item) => typeof item !== "string")) return { ok: false, error: "visibilityQuestions must be a list of text" };
     if (input.visibilityQuestions.length > VISIBILITY_LIMITS.questions.max) return { ok: false, error: `At most ${VISIBILITY_LIMITS.questions.max} questions` };
     next.visibilityQuestions = cleanQuestions(input.visibilityQuestions);
+  }
+  if ("instructions" in input) {
+    if (!Array.isArray(input.instructions) || input.instructions.some((item) => typeof item !== "string")) return { ok: false, error: "instructions must be a list of text" };
+    if (input.instructions.length > VOICE_LIMITS.instructions.max) return { ok: false, error: `At most ${VOICE_LIMITS.instructions.max} instructions` };
+    next.instructions = cleanInstructions(input.instructions);
   }
   return { ok: true, value: next };
 }

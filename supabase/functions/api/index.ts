@@ -2228,6 +2228,16 @@ runtimeDeno?.serve?.(async (req: Request) => {
         return error ? null : data?.user?.created_at ?? null;
       },
       resendWebhookSecret: runtimeDeno?.env?.get("RESEND_WEBHOOK_SECRET")?.trim() || null,
+      voice: runtimeDeno?.env?.get("TWILIO_ACCOUNT_SID")?.trim() && runtimeDeno?.env?.get("TWILIO_AUTH_TOKEN")?.trim() && runtimeDeno?.env?.get("TWILIO_PHONE_NUMBER")?.trim()
+        ? {
+            accountSid: runtimeDeno.env.get("TWILIO_ACCOUNT_SID").trim(),
+            authToken: runtimeDeno.env.get("TWILIO_AUTH_TOKEN").trim(),
+            fromNumber: runtimeDeno.env.get("TWILIO_PHONE_NUMBER").trim().replace(/[\s().-]/g, ""),
+            // The website server relays the call's speech (server.js, /voice/relay).
+            relayUrl: runtimeDeno?.env?.get("MARKETING_VOICE_RELAY_URL")?.trim()
+              || `${(runtimeDeno?.env?.get("MARKETING_APP_ORIGIN")?.trim() || "https://subveris.com").replace(/^http/, "ws").replace(/\/+$/, "")}/voice/relay`,
+          }
+        : null,
       llm: GEMINI_API_KEY
         ? {
             name: "gemini",
