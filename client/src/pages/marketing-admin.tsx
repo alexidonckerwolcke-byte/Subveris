@@ -1513,8 +1513,9 @@ type AutopilotForm = { postsPerWeek: string; newsletterEveryDays: string; aiCall
 function autopilotForm(config: AutopilotConfigView): AutopilotForm {
   return {
     postsPerWeek: String(config.postsPerWeek), newsletterEveryDays: String(config.newsletterEveryDays), aiCallsPerRun: String(config.aiCallsPerRun),
-    language: config.language, topics: config.topics.join("\n"), seoPagesPerWeek: String(config.seoPagesPerWeek),
-    pageTopics: config.pageTopics.join("\n"), visibilityQuestions: config.visibilityQuestions.join("\n"),
+    // An api function deployed before a setting existed leaves it out: fall back to the defaults.
+    language: config.language ?? "en", topics: (config.topics ?? []).join("\n"), seoPagesPerWeek: String(config.seoPagesPerWeek ?? 2),
+    pageTopics: (config.pageTopics ?? []).join("\n"), visibilityQuestions: (config.visibilityQuestions ?? []).join("\n"),
   };
 }
 const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -1742,7 +1743,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
             </span>
           </label>
           <label className="flex items-start gap-3">
-            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={choice.seoPages ?? config.seoPages} disabled={saveConfig.isPending} onChange={(event) => toggle("seoPages", event.target.checked)} />
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={(choice.seoPages ?? config.seoPages) === true} disabled={saveConfig.isPending} onChange={(event) => toggle("seoPages", event.target.checked)} />
             <span>
               <span className="font-medium">Write and publish new guide pages</span>
               <span className="block text-muted-foreground">
@@ -1751,7 +1752,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
             </span>
           </label>
           <label className="flex items-start gap-3">
-            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={choice.aiVisibility ?? config.aiVisibility} disabled={saveConfig.isPending} onChange={(event) => toggle("aiVisibility", event.target.checked)} />
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={(choice.aiVisibility ?? config.aiVisibility) === true} disabled={saveConfig.isPending} onChange={(event) => toggle("aiVisibility", event.target.checked)} />
             <span>
               <span className="font-medium">Check every week whether Google's AI cites Subveris</span>
               <span className="block text-muted-foreground">Asks Gemini with Google Search up to 5 questions and records whether subveris.com is a source. One AI call per question, within the AI budget of a run. {data.searchReady ? "" : "Needs the GEMINI_API_KEY secret."}</span>
