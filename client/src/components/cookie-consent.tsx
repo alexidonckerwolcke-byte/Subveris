@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { CAMPAIGN_STORAGE_KEY } from "@/lib/campaign-attribution";
 import { useLocation } from "wouter";
 import {
   AFFILIATE_TRACKING_DISABLED_EVENT,
@@ -36,6 +37,7 @@ function clearStoredCategoryData(analytics: boolean, marketing: boolean) {
     window.localStorage.removeItem(AFFILIATE_TRACKING_DISABLED_KEY);
     window.localStorage.removeItem(AFFILIATE_VISITOR_TOKEN_KEY);
     window.localStorage.removeItem(AFFILIATE_VISITOR_EXPIRY_KEY);
+    window.localStorage.removeItem(CAMPAIGN_STORAGE_KEY);
   }
 }
 
@@ -220,7 +222,7 @@ function CookieConsentBanner({
               />
               <span>
                 <span className="block text-sm font-semibold">Marketing</span>
-                <span className="mt-1 block text-xs leading-5 text-slate-600 dark:text-muted-foreground">First-party affiliate referral attribution.</span>
+                <span className="mt-1 block text-xs leading-5 text-slate-600 dark:text-muted-foreground">First-party affiliate referral and campaign sign-up attribution.</span>
               </span>
             </label>
           </div>

@@ -37,6 +37,7 @@ import { generateGeminiRecommendations, GEMINI_RECOMMENDATION_MODEL } from "../.
 import { getPlanType, handleIntelligenceRequest, loadPortfolio } from "./intelligence.ts";
 import { handleFeedbackRequest } from "./feedback.ts";
 import { handleMarketingRequest, INTEGRATIONS as MARKETING_INTEGRATIONS, parseAdminIds } from "./marketing.ts";
+import { geminiUsage } from "./marketing-reports.ts";
 import { canJudgeLowUse, hasReliableNonUseEvidence } from "../../../shared/intelligence/index.ts";
 import { extractVerifiedBearerUserId } from "./auth.ts";
 
@@ -2117,11 +2118,13 @@ runtimeDeno?.serve?.(async (req: Request) => {
       const userId = await extractUserId(req);
       const isPublicSecurityRoute = pathname === "/security/session";
       const isExtensionSessionRoute = pathname === "/security/extension-session";
-      // Jobs (x-api-key), unsubscribe links (signed token) and Resend webhooks (signed body)
-      // have no login and no CSRF session; marketing.ts checks each of them.
+      // Jobs (x-api-key), unsubscribe links (signed token), Resend webhooks (signed body) and
+      // campaign visit counts (no personal data) have no login and no CSRF session;
+      // marketing.ts checks each of them.
       const isAdminRenewalRoute = pathname === "/admin/renewal-checks" || pathname === "/admin/intelligence-alerts" ||
         pathname === "/marketing/jobs/publish-due" || pathname === "/marketing/jobs/agents" ||
-        pathname === "/marketing/unsubscribe" || pathname === "/marketing/webhooks/resend";
+        pathname === "/marketing/unsubscribe" || pathname === "/marketing/webhooks/resend" ||
+        pathname === "/marketing/jobs/weekly-report" || pathname === "/marketing/visit";
       if (!userId && !isPublicSecurityRoute && !isExtensionSessionRoute && !isAdminRenewalRoute) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -2200,6 +2203,10 @@ runtimeDeno?.serve?.(async (req: Request) => {
       unsubscribeSecret: runtimeDeno?.env?.get("UNSUBSCRIBE_TOKEN_SECRET") ?? null,
       apiBaseUrl: SUPABASE_URL ? `${String(SUPABASE_URL).replace(/\/+$/, "")}/functions/v1/api` : null,
       getUserEmail,
+      getUserCreatedAt: async (userId: string) => {
+        const { data, error } = await supabase.auth.admin.getUserById(userId);
+        return error ? null : data?.user?.created_at ?? null;
+      },
       resendWebhookSecret: runtimeDeno?.env?.get("RESEND_WEBHOOK_SECRET")?.trim() || null,
       llm: GEMINI_API_KEY
         ? {
@@ -2211,7 +2218,12 @@ runtimeDeno?.serve?.(async (req: Request) => {
                 input: prompt,
                 store: false,
               });
-              return typeof interaction?.output_text === "string" ? interaction.output_text : null;
+              // Token counts feed the AI cost overview (Marketing > Results).
+              return {
+                text: typeof interaction?.output_text === "string" ? interaction.output_text : null,
+                ...geminiUsage(interaction),
+                model: GEMINI_MODEL,
+              };
             },
           }
         : null,
@@ -3900,6 +3912,8 @@ runtimeDeno?.serve?.(async (req: Request) => {
         // Marketing email history holds the address; a missing table (migration not run) must not block deletion.
         const marketingSends = await supabase.from('marketing_email_sends').delete().eq('user_id', userId);
         if (marketingSends.error) console.warn('[Account] Could not delete marketing email history:', marketingSends.error.message || marketingSends.error);
+        const marketingSignup = await supabase.from('marketing_signup_attributions').delete().eq('user_id', userId);
+        if (marketingSignup.error) console.warn('[Account] Could not delete campaign sign-up record:', marketingSignup.error.message || marketingSignup.error);
 
         console.log('[Account] Deleted user data for:', userId);
 

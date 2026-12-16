@@ -20,8 +20,17 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     marketing_agent_runs: [],
     notification_preferences: [],
     affiliates: [],
+    marketing_ai_calls: [],
+    marketing_config: [],
+    marketing_reports: [],
+    marketing_campaign_visits: [],
+    marketing_signup_attributions: [],
   };
-  const uuid = () => `00000000-0000-4000-8000-${String(++idCounter).padStart(12, "0")}`;
+  // Each id gets its own first block, like real random uuids (campaign tags use it).
+  const uuid = () => {
+    const n = ++idCounter;
+    return `${(0xa0000000 + n).toString(16)}-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  };
   const withDefaults = (table: string, row: Row): Row => {
     const now = new Date().toISOString();
     if (table === "marketing_leads") return { id: uuid(), status: "new", topics: [], score_reasons: [], created_at: now, updated_at: now, last_contacted_at: null, next_follow_up_at: null, ...row };
@@ -30,6 +39,9 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     if (table === "marketing_email_sends") return { id: uuid(), status: "sending", created_at: now, updated_at: now, user_id: null, lead_id: null, provider_message_id: null, error: null, ...row };
     if (table === "marketing_agent_runs") return { id: uuid(), created_at: now, summary: {}, ...row };
     if (table === "marketing_suppressions") return { created_at: now, source: null, ...row };
+    if (table === "marketing_ai_calls") return { id: uuid(), created_at: now, input_tokens: 0, output_tokens: 0, tokens_estimated: true, ...row };
+    if (table === "marketing_reports") return { id: uuid(), created_at: now, updated_at: now, recipients: 0, summary: {}, error: null, ...row };
+    if (table === "marketing_signup_attributions") return { created_at: now, ...row };
     return { ...row };
   };
   // Unique keys of the real tables.
@@ -41,6 +53,8 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     }
     if (table === "marketing_suppressions") return others.some((other) => other.email === row.email);
     if (table === "marketing_email_sends") return others.some((other) => other.action_id === row.action_id && other.recipient_email === row.recipient_email);
+    if (table === "marketing_reports") return others.some((other) => other.week_start === row.week_start);
+    if (table === "marketing_signup_attributions") return others.some((other) => other.user_id === row.user_id);
     return false;
   };
 
@@ -119,7 +133,15 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     return query;
   }
 
-  const rpc = async (name: string) => {
+  const rpc = async (name: string, args: Record<string, any> = {}) => {
+    if (name === "marketing_count_visit") {
+      if (!/^mkt-[a-z]+-[0-9a-f]{8}$/.test(args.p_campaign)) return { data: null, error: { code: "23514", message: "check violation" } };
+      const day = new Date().toISOString().slice(0, 10);
+      const row = tables.marketing_campaign_visits.find((item) => item.campaign === args.p_campaign && item.day === day);
+      if (row) row.visits++;
+      else tables.marketing_campaign_visits.push({ campaign: args.p_campaign, day, visits: 1 });
+      return { data: null, error: null };
+    }
     if (name !== "marketing_take_ai_call") return { data: null, error: { message: "unknown rpc" } };
     if (aiCallsLeft <= 0) return { data: false, error: null };
     aiCallsLeft--;

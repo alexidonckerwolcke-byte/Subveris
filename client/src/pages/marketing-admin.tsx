@@ -69,6 +69,8 @@ type Action = {
   status: string; execution: string; aiGenerated: boolean; decidedAt: string | null; decisionNote: string | null;
   executedAt: string | null; resultUrl: string | null; error: string | null; publishAt: string | null; createdAt: string;
   metadata: Record<string, any>;
+  campaign: string | null;
+  trackedBody: string | null;
 };
 
 const emptyLead = { name: "", kind: "creator", email: "", website: "", platform: "", handle: "", audienceSize: "", country: "", topics: "", notes: "" };
@@ -88,7 +90,7 @@ export default function MarketingAdminPage() {
   const queryClient = useQueryClient();
   const [initialTab] = useState(() => {
     const tab = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
-    return tab && ["overview", "leads", "approvals", "content", "agents", "email", "analytics", "integrations", "settings", "audit"].includes(tab) ? tab : "overview";
+    return tab && ["overview", "results", "leads", "approvals", "content", "agents", "email", "analytics", "integrations", "settings", "audit"].includes(tab) ? tab : "overview";
   });
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const say = (text: string, tone: "ok" | "error" = "ok") => setNotice({ tone, text });
@@ -150,6 +152,7 @@ export default function MarketingAdminPage() {
       <Tabs defaultValue={initialTab} className="space-y-4">
         <TabsList className="flex h-auto flex-wrap justify-start">
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="results">Results</TabsTrigger>
           <TabsTrigger value="leads">Leads</TabsTrigger>
           <TabsTrigger value="approvals">Approvals{data?.actions?.byStatus?.pending ? ` (${data.actions.byStatus.pending})` : ""}</TabsTrigger>
           <TabsTrigger value="content">Write a post</TabsTrigger>
@@ -162,6 +165,7 @@ export default function MarketingAdminPage() {
         </TabsList>
 
         <TabsContent value="overview"><Overview data={data} loading={overview.isLoading} /></TabsContent>
+        <TabsContent value="results"><Results userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="leads"><Leads userId={user.id} say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} /></TabsContent>
         <TabsContent value="approvals"><Approvals userId={user.id} say={say} refreshAll={refreshAll} publishers={publishers} /></TabsContent>
         <TabsContent value="content"><ContentWriter say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} settings={data?.settings} /></TabsContent>
@@ -618,6 +622,11 @@ function Approvals({ userId, say, refreshAll, publishers }: { userId: string; sa
               ) : (
                 <p className="whitespace-pre-wrap rounded-md border bg-muted/30 p-3 text-sm">{action.body}</p>
               )}
+              {action.campaign && (
+                <p className="text-xs text-muted-foreground">
+                  Links to Subveris get the campaign tag <code>{action.campaign}</code> when published, sent or copied, so visits and sign-ups show up under Results.
+                </p>
+              )}
               {action.error && <p className="text-sm text-red-700">{action.error}</p>}
               {action.resultUrl && <a className="inline-flex items-center gap-1 text-sm underline" href={action.resultUrl} target="_blank" rel="noreferrer noopener">View the post<ExternalLink className="h-3 w-3" /></a>}
               <div className="flex flex-wrap gap-2">
@@ -666,7 +675,7 @@ function Approvals({ userId, say, refreshAll, publishers }: { userId: string; sa
                 )}
                 {action.status === "approved" && (
                   <>
-                    <Button size="sm" variant="outline" onClick={() => copy(action.body)}><Copy className="mr-2 h-4 w-4" />Copy text</Button>
+                    <Button size="sm" variant="outline" onClick={() => copy(action.trackedBody ?? action.body)}><Copy className="mr-2 h-4 w-4" />{action.trackedBody ? "Copy text with tracked links" : "Copy text"}</Button>
                     {action.actionType !== "seo_task" && (
                       <Input className="w-64" placeholder="Link to the post (optional)" aria-label="Link to the post" value={links[action.id] ?? ""} onChange={(event) => setLinks({ ...links, [action.id]: event.target.value })} />
                     )}
@@ -1180,6 +1189,241 @@ function EmailPanel({ userId, say, refreshAll }: { userId: string; say: (text: s
                 </tbody>
               </table>
             </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+type AgentResult = {
+  agent: string; created: number; pending: number; kept: number; rejected: number; approvalRate: number | null;
+  published: number; doneByHand: number; failed: number; emailsSent: number; visits: number; signups: number; leadsAdded: number;
+  runs: { ok: number; skipped: number; failed: number };
+};
+type ResultsResponse = {
+  days: number;
+  results: {
+    agents: AgentResult[];
+    campaigns: { campaign: string; agent: string; actionId: string | null; title: string | null; platform: string | null; visits: number; signups: number }[];
+    totals: { visits: number; signups: number; published: number; emailsSent: number };
+  };
+  ai: {
+    calls: number; failed: number; inputTokens: number; outputTokens: number; estimatedCalls: number; estimatedCost: number | null; currency: string | null;
+    prices: { inputPerMillion: number; outputPerMillion: number; currency: string } | null;
+    byAgent: { agent: string; calls: number; inputTokens: number; outputTokens: number; estimatedCost: number | null }[];
+  };
+  advice: { agent: string; current: number; suggested: number; direction: "lower" | "raise"; reason: string }[];
+  weeklyReport: { enabled: boolean; emailReady: boolean; recent: { weekStart: string; status: string; recipients: number; error: string | null; sentAt: string }[] };
+};
+
+function formatMoney(value: number | null, currency: string | null) {
+  if (value === null || !currency) return "-";
+  return new Intl.NumberFormat("en", { style: "currency", currency, minimumFractionDigits: value < 1 ? 4 : 2, maximumFractionDigits: value < 1 ? 4 : 2 }).format(value);
+}
+
+function Results({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
+  const [days, setDays] = useState<7 | 30>(7);
+  const [prices, setPrices] = useState<{ input: string; output: string; currency: string } | null>(null);
+  // Shows the new choice at once; goes back to the saved value if saving fails.
+  const [reportChoice, setReportChoice] = useState<boolean | null>(null);
+  const results = useQuery<ResultsResponse>({
+    queryKey: ["/api/marketing/results", userId, days],
+    queryFn: async () => (await apiRequest("GET", `/api/marketing/results?days=${days}`)).json(),
+  });
+  const applyLimit = useMutation({
+    mutationFn: async (input: { agent: string; dailyLimit: number }) => (await apiRequest("POST", "/api/marketing/settings", input)).json(),
+    onSuccess: (_result, input) => { say(`Daily limit for ${AGENT_LABELS[input.agent] ?? input.agent} set to ${input.dailyLimit}.`); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not change the limit."), "error"),
+  });
+  const savePrices = useMutation({
+    mutationFn: async (input: Record<string, unknown>) => (await apiRequest("POST", "/api/marketing/config/ai-prices", input)).json(),
+    onSuccess: (result) => { say(result.prices ? "AI prices saved." : "AI prices removed."); setPrices(null); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not save the prices."), "error"),
+  });
+  const toggleReport = useMutation({
+    mutationFn: async (enabled: boolean) => (await apiRequest("POST", "/api/marketing/config/weekly-report", { enabled })).json(),
+    onSuccess: (result) => { say(result.enabled ? "Weekly report turned on." : "Weekly report turned off."); refreshAll(); },
+    onError: (error) => { setReportChoice(null); say(errorMessage(error, "Could not change the report setting."), "error"); },
+  });
+  const sendTest = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/reports/send-test", {})).json(),
+    onSuccess: (result) => say(`Report sent to ${result.sentTo}.`),
+    onError: (error) => say(errorMessage(error, "Could not send the report."), "error"),
+  });
+
+  if (results.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (results.isError || !results.data) return <p className="text-sm text-red-700">{errorMessage(results.error, "Results could not load.")}</p>;
+  const { results: data, ai, advice, weeklyReport } = results.data;
+  const shownCampaigns = data.campaigns.filter((item) => item.visits || item.signups);
+  const priceForm = prices ?? { input: ai.prices ? String(ai.prices.inputPerMillion) : "", output: ai.prices ? String(ai.prices.outputPerMillion) : "", currency: ai.prices?.currency ?? "USD" };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <select className={selectClass} aria-label="Period" value={days} onChange={(event) => setDays(event.target.value === "30" ? 30 : 7)}>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+        </select>
+        <p className="text-sm text-muted-foreground">Visits count every opened campaign link. Sign-ups count only new accounts whose visitor allowed marketing cookies, so the real number can be higher.</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Visits from campaign links" value={data.totals.visits} />
+        <Stat label="Sign-ups from campaign links" value={data.totals.signups} hint="With marketing consent only" />
+        <Stat label="Posts published by Subveris" value={data.totals.published} />
+        <Stat label="Emails sent" value={data.totals.emailsSent} hint="Outreach and newsletter" />
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Per agent</CardTitle>
+          <CardDescription>Approved counts items you kept (approved, then done or failed). The rate is approved items out of everything you decided in this period.</CardDescription>
+        </CardHeader>
+        <CardContent className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-sm">
+            <thead>
+              <tr className="text-left text-muted-foreground">
+                <th className="py-1 pr-3 font-normal">Agent</th>
+                <th className="whitespace-nowrap py-1 pr-3 text-right font-normal">New</th>
+                <th className="whitespace-nowrap py-1 pr-3 text-right font-normal">Approved</th>
+                <th className="whitespace-nowrap py-1 pr-3 text-right font-normal">Rejected</th>
+                <th className="whitespace-nowrap py-1 pr-3 text-right font-normal">Rate</th>
+                <th className="whitespace-nowrap py-1 pr-3 text-right font-normal">Published</th>
+                <th className="whitespace-nowrap py-1 pr-3 text-right font-normal">By hand</th>
+                <th className="whitespace-nowrap py-1 pr-3 text-right font-normal">Emails</th>
+                <th className="whitespace-nowrap py-1 pr-3 text-right font-normal">Leads</th>
+                <th className="whitespace-nowrap py-1 pr-3 text-right font-normal">Visits</th>
+                <th className="whitespace-nowrap py-1 text-right font-normal">Sign-ups</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.agents.map((item) => (
+                <tr key={item.agent} className="border-t">
+                  <td className="py-1.5 pr-3">{AGENT_LABELS[item.agent] ?? item.agent}{item.failed ? <span className="ml-2 text-xs text-red-700">{item.failed} failed</span> : null}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{item.created}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{item.kept}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{item.rejected}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{item.approvalRate === null ? "-" : `${Math.round(item.approvalRate * 100)}%`}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{item.published}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{item.doneByHand}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{item.emailsSent}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{item.leadsAdded}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{item.visits}</td>
+                  <td className="py-1.5 text-right tabular-nums">{item.signups}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Campaigns that brought visitors</CardTitle>
+          <CardDescription>Every link to Subveris in a published post or sent email carries utm_campaign=mkt-&lt;agent&gt;-&lt;item&gt;. Posts you share by hand are tracked when you use "Copy text with tracked links".</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {shownCampaigns.length === 0 ? <p className="text-sm text-muted-foreground">No visits from campaign links in this period yet.</p> : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead><tr className="text-left text-muted-foreground"><th className="py-1 pr-3 font-normal">Item</th><th className="py-1 pr-3 font-normal">Agent</th><th className="whitespace-nowrap py-1 pr-3 text-right font-normal">Visits</th><th className="whitespace-nowrap py-1 text-right font-normal">Sign-ups</th></tr></thead>
+                <tbody>
+                  {shownCampaigns.map((item) => (
+                    <tr key={item.campaign} className="border-t">
+                      <td className="py-1.5 pr-3"><span className="block">{item.title ?? "Deleted or older item"}</span><code className="text-xs text-muted-foreground">{item.campaign}</code></td>
+                      <td className="py-1.5 pr-3">{AGENT_LABELS[item.agent] ?? item.agent}{item.platform ? ` · ${PLATFORM_LABELS[item.platform] ?? item.platform}` : ""}</td>
+                      <td className="py-1.5 pr-3 text-right tabular-nums">{item.visits}</td>
+                      <td className="py-1.5 text-right tabular-nums">{item.signups}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Daily limit suggestions</CardTitle>
+          <CardDescription>Based on the last 30 days, counting only what happened since that limit was last changed. Nothing changes until you press Apply.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {advice.length === 0 ? <p className="text-sm text-muted-foreground">No changes suggested. Suggestions appear after at least 5 to 10 decisions per agent.</p> : advice.map((item) => (
+            <div key={item.agent} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">{AGENT_LABELS[item.agent] ?? item.agent}: {item.direction === "lower" ? "lower" : "raise"} the daily limit from {item.current} to {item.suggested}</p>
+                <p className="text-sm text-muted-foreground">{item.reason}</p>
+              </div>
+              <Button size="sm" variant="outline" disabled={applyLimit.isPending} onClick={() => applyLimit.mutate({ agent: item.agent, dailyLimit: item.suggested })}>Apply</Button>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">AI drafts and cost</CardTitle>
+          <CardDescription>
+            Tokens come from Gemini when it reports them{ai.estimatedCalls ? `; ${ai.estimatedCalls} of ${ai.calls} calls have estimated tokens (text length / 4)` : ""}. The cost is an estimate from the prices you enter: check them on your Google AI billing page.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Stat label="AI calls" value={ai.calls} hint={ai.failed ? `${ai.failed} failed` : undefined} />
+            <Stat label="Tokens in / out" value={`${ai.inputTokens.toLocaleString("en")} / ${ai.outputTokens.toLocaleString("en")}`} />
+            <Stat label="Estimated cost" value={ai.prices ? formatMoney(ai.estimatedCost, ai.currency) : "Enter prices"} />
+          </div>
+          {ai.byAgent.length > 0 && (
+            <p className="text-sm text-muted-foreground">
+              {ai.byAgent.map((item) => `${AGENT_LABELS[item.agent] ?? item.agent}: ${item.calls} call${item.calls === 1 ? "" : "s"}${item.estimatedCost !== null ? ` (${formatMoney(item.estimatedCost, ai.currency)})` : ""}`).join(" · ")}
+            </p>
+          )}
+          <form
+            className="flex flex-wrap items-end gap-3"
+            onSubmit={(event) => { event.preventDefault(); savePrices.mutate({ inputPerMillion: Number(priceForm.input), outputPerMillion: Number(priceForm.output), currency: priceForm.currency }); }}
+          >
+            <div className="space-y-1">
+              <Label htmlFor="price-input">Price per 1M input tokens</Label>
+              <Input id="price-input" className="w-40" inputMode="decimal" value={priceForm.input} onChange={(event) => setPrices({ ...priceForm, input: event.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="price-output">Price per 1M output tokens</Label>
+              <Input id="price-output" className="w-40" inputMode="decimal" value={priceForm.output} onChange={(event) => setPrices({ ...priceForm, output: event.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="price-currency">Currency</Label>
+              <select id="price-currency" className={`${selectClass} w-24`} value={priceForm.currency} onChange={(event) => setPrices({ ...priceForm, currency: event.target.value })}>
+                <option value="USD">USD</option>
+                <option value="EUR">EUR</option>
+              </select>
+            </div>
+            <Button type="submit" size="sm" variant="outline" disabled={savePrices.isPending || priceForm.input.trim() === "" || priceForm.output.trim() === ""}>Save prices</Button>
+            {ai.prices && <Button type="button" size="sm" variant="ghost" disabled={savePrices.isPending} onClick={() => savePrices.mutate({ clear: true })}>Remove prices</Button>}
+          </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Weekly report email</CardTitle>
+          <CardDescription>Every Monday after the agents run, the admins get the last 7 days by email: results per agent, best campaigns, what waits for you, AI cost and limit suggestions.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          {!weeklyReport.emailReady && <p className="text-amber-800">Not ready: add the Supabase secret RESEND_API_KEY.</p>}
+          <label className="flex items-center gap-2">
+            <input type="checkbox" className="h-4 w-4" checked={reportChoice ?? weeklyReport.enabled} disabled={toggleReport.isPending} onChange={(event) => { setReportChoice(event.target.checked); toggleReport.mutate(event.target.checked); }} />
+            Send the weekly report
+          </label>
+          <Button size="sm" variant="outline" disabled={!weeklyReport.emailReady || sendTest.isPending} onClick={() => sendTest.mutate()}>
+            <Mail className="mr-2 h-4 w-4" />{sendTest.isPending ? "Sending…" : "Send this week's report to me now"}
+          </Button>
+          {weeklyReport.recent.length > 0 && (
+            <ul className="space-y-1 text-muted-foreground">
+              {weeklyReport.recent.map((item) => (
+                <li key={item.weekStart}>Week of {item.weekStart}: {item.status === "sent" ? `sent to ${item.recipients} admin${item.recipients === 1 ? "" : "s"}` : item.status === "failed" ? <span className="text-red-700">failed{item.error ? ` (${item.error})` : ""}</span> : "sending"}</li>
+              ))}
+            </ul>
           )}
         </CardContent>
       </Card>

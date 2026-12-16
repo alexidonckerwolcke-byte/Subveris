@@ -58,10 +58,10 @@ What this means for lead generation: no platform gives an API for finding strang
 ### Phase 2: connections and analytics (built)
 OAuth connect flows for Google (Search Console, GA4, YouTube) and LinkedIn (own profile), encrypted token storage and refresh, publishing approved LinkedIn posts now or at a set time (hourly job), an Analytics tab (Search Console with SEO opportunities, GA4, Bing), and YouTube channel search for creator leads. Meta, X and TikTok wait for each platform's app review or paid tier; they stay "Needs platform approval first".
 
-### Phase 3: agents
+### Phase 3: agents (built)
 SEO agent (GSC queries with impressions but low CTR → page suggestions in the queue), influencer agent (YouTube Data API channel search → leads; accepted creators → affiliate program), email agent (B2B outreach one at a time and newsletter to opted-in users, with unsubscribe and suppression list).
 
-### Phase 4: tuning
+### Phase 4: tuning (built)
 Weekly report email, per-agent results (posts, clicks, sign-ups by UTM), cost tracking of AI calls, caps adjusted from the data.
 
 ## 5. What you must provide
@@ -207,3 +207,57 @@ How automatic mode works now: it can be switched on only for the Content and Soc
 
 Not built, on purpose: sending to bought or scraped lists, automatic follow-ups, and email to people who did not opt in or are not a public business contact.
 
+## 9. Phase 4: what exists now
+
+- `supabase/migrations/20261216_220000_marketing_phase4.sql`:
+  - `marketing_ai_calls`: one row per AI draft (purpose, agent, tokens, ok or failed).
+  - `marketing_config`: the weekly report switch and your AI prices.
+  - `marketing_reports`: one row per weekly report; the unique week stops a second send.
+  - `marketing_campaign_visits`: visits per campaign per day. No cookie, visitor id or IP address.
+  - `marketing_signup_attributions`: which campaign a new account came from. Deleted with the account.
+- `supabase/functions/api/marketing-reports.ts`: campaign tags, token counting and cost, results per agent, limit advice, the report text.
+- `client/src/components/campaign-capture.tsx`: counts campaign visits and, with Marketing consent, credits a sign-up.
+- `/marketing` → **Results** tab, and "Copy text with tracked links" in Approvals.
+- `.github/workflows/marketing-agents.yml`: after the agents, sends the weekly report (also when an agent failed).
+- Privacy policy and cookie policy: a paragraph on campaign links and the `subveris.campaign` value.
+- Tests: `tests/marketingResults.test.ts`.
+
+### How the numbers are made
+
+**Campaign links.**
+- Every link to subveris.com in a published LinkedIn post, an outreach email or a newsletter gets `utm_source`, `utm_medium` and `utm_campaign=mkt-<agent>-<first 8 characters of the item id>`.
+- Posts you share by hand: use "Copy text with tracked links".
+- Other links, email addresses and links that already have a `utm_campaign` stay as they are. SEO tasks and blog outlines are not tagged.
+
+**Visits.** Opening a campaign link adds one to that campaign's count for the day. This works for everyone, with or without cookies, because nothing is stored in the browser and the server keeps no visitor id or IP address. Only campaigns of items that exist are counted, and only from the Subveris site.
+
+**Sign-ups.**
+- Only when the visitor allowed Marketing in the cookie banner, the campaign is kept in the browser for 30 days.
+- If they create an account in that time, the account is credited to the campaign once and the value is removed. An account made before the visit is never credited.
+- So the sign-up number is a lower bound: visitors who declined cookies are not in it.
+
+**Per agent.** For the last 7 or 30 days: new items, approved, rejected, approval rate, published by Subveris, done by hand, emails sent, leads added, visits and sign-ups.
+
+**AI cost.**
+- Gemini's token counts are stored for each draft. When the provider gives none, tokens are estimated as text length / 4 and marked as estimated.
+- The cost appears only after you enter your price per million input and output tokens in Results. Copy them from your Google AI billing page; Subveris does not guess prices.
+
+**Daily limit suggestions.**
+- Lower: at least 10 decisions in 30 days and under 30% approved. The limit is halved.
+- Raise: at least 5 decisions, 70% or more approved, and the limit was reached on 4 of the last 7 days (SEO agent: 2 weekly runs stopped at the limit). The limit goes up by half.
+- Only decisions made since the limit was last changed count, so applying a suggestion does not bring the same one back.
+- Nothing changes until you press Apply.
+
+**Weekly report.**
+- Every Monday after the agents, each admin gets the last 7 days by email: the totals and results per agent, the best campaigns, items to approve, follow-ups due, AI calls and cost, subscribers, new suppressions and limit suggestions.
+- Sent at most once per week. A failed week is tried again on the next run.
+- Turn it off, or send this week's report to yourself now, in Results.
+
+### Setup for Phase 4
+
+1. Run `supabase/migrations/20261216_220000_marketing_phase4.sql` in the Supabase SQL editor, after the Phase 1 to 3 migrations.
+2. Redeploy the `api` edge function and Render.
+3. No new secrets: the report uses `RESEND_API_KEY` and goes to the login email of each id in `MARKETING_ADMIN_USER_IDS`.
+4. In `/marketing` → Results, enter your Gemini prices to see the cost.
+
+Not built, on purpose: Google Analytics campaign reports (the site uses PostHog, not GA4) and any tracking of people who declined cookies.

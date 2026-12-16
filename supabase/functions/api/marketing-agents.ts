@@ -26,12 +26,13 @@ export function seoKey(page: string, query: string): string {
 export type SeoSuggestion = SearchQueryPageRow & { kind: SeoOpportunity["kind"]; advice: string; key: string };
 
 /** The best new suggestions: rules from findSeoOpportunities, minus ones already in the queue. */
-export function pickSeoSuggestions(rows: SearchQueryPageRow[], existingKeys: Set<string>, limit: number): { picked: SeoSuggestion[]; found: number; alreadyQueued: number } {
+export function pickSeoSuggestions(rows: SearchQueryPageRow[], existingKeys: Set<string>, limit: number): { picked: SeoSuggestion[]; found: number; alreadyQueued: number; limitReached: boolean } {
   const opportunities = findSeoOpportunities(rows).map((item) => ({ ...item, key: seoKey(item.page, item.query) }));
   // One suggestion per page per run: two queries for the same page are one rewrite.
   const seenPages = new Set<string>();
   const picked: SeoSuggestion[] = [];
   let alreadyQueued = 0;
+  let limitReached = false;
   for (const item of opportunities) {
     if (existingKeys.has(item.key)) {
       alreadyQueued++;
@@ -39,11 +40,15 @@ export function pickSeoSuggestions(rows: SearchQueryPageRow[], existingKeys: Set
     }
     const pageKey = item.key.split("|")[0];
     if (seenPages.has(pageKey)) continue;
-    if (picked.length >= limit) break;
+    if (picked.length >= limit) {
+      // Another page was waiting: the limit, not a lack of work, stopped this run.
+      limitReached = true;
+      break;
+    }
     seenPages.add(pageKey);
     picked.push(item);
   }
-  return { picked, found: opportunities.length, alreadyQueued };
+  return { picked, found: opportunities.length, alreadyQueued, limitReached };
 }
 
 /** Only our own pages are fetched, never an address from somewhere else. */

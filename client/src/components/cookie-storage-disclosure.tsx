@@ -38,7 +38,8 @@ export function CookieStorageDisclosure() {
         <ul className="mt-2 list-disc space-y-1 pl-6 text-sm leading-6 text-muted-foreground">
           <li><code>subveris.affiliate.trackingEnabled</code> mirrors the current Marketing consent. The legacy <code>subveris.affiliate.trackingDisabled</code> value may be read for compatibility and is cleared when consent changes; the consent controls are now the source of the choice.</li>
           <li><code>subveris.affiliate.visitor</code> and <code>subveris.affiliate.expiresAt</code> are created only after Marketing consent and an eligible referral link visit. The visitor token is used for first-party affiliate attribution and expires according to the referral window.</li>
-          <li>Rejecting or withdrawing Marketing removes the local referral token and expiry and stops future referral capture.</li>
+          <li><code>subveris.campaign</code> is created only after Marketing consent, when you open a Subveris campaign link (a link with <code>utm_campaign=mkt-…</code>). It holds the campaign name and the time of the visit for up to 30 days. If you create an account in that time, the campaign is linked to your new account once and the value is removed.</li>
+          <li>Rejecting or withdrawing Marketing removes the local referral token, expiry and campaign value and stops future referral and campaign capture.</li>
         </ul>
       </div>
 

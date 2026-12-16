@@ -49,6 +49,27 @@ import {
   verifyMarketingUnsubscribeToken,
   verifyResendWebhook,
 } from "./marketing-email.ts";
+import {
+  adviseLimit,
+  type AiCallRow,
+  buildResults,
+  buildWeeklyReport,
+  busyDays,
+  campaignFor,
+  campaignIdRange,
+  estimateTokens,
+  LIMIT_ADVICE_AGENTS,
+  type LimitAdvice,
+  normalizeLlmResult,
+  parseAiPrices,
+  parseCampaign,
+  readAiPrices,
+  siteHosts,
+  summarizeAiUsage,
+  tagLinks,
+  utmFor,
+  weekStart,
+} from "./marketing-reports.ts";
 
 type Json = (body: unknown, init?: ResponseInit) => Response;
 
@@ -69,7 +90,8 @@ export const CSV_IMPORT_MAX_ROWS = 500;
 /** A text-generation backend. Gemini today; another provider only has to implement this. */
 export interface LlmProvider {
   name: string;
-  generate(prompt: string): Promise<string | null>;
+  /** Plain text, or { text, inputTokens, outputTokens, model } when the provider reports token use. */
+  generate(prompt: string): Promise<string | { text: string | null; inputTokens?: number | null; outputTokens?: number | null; model?: string | null } | null>;
 }
 
 export interface MarketingContext {
@@ -104,6 +126,9 @@ export interface MarketingContext {
   getUserEmail?: (userId: string) => Promise<string | null>;
   /** RESEND_WEBHOOK_SECRET (whsec_...), verifies bounce and complaint events. */
   resendWebhookSecret?: string | null;
+  // ---- Phase 4 ----
+  /** When a user account was created (campaign sign-up attribution). */
+  getUserCreatedAt?: (userId: string) => Promise<string | null>;
 }
 
 // ---------------------------------------------------------------------------
@@ -512,15 +537,35 @@ async function takeAiCall(ctx: MarketingContext): Promise<boolean> {
   return data === true;
 }
 
-async function generateDraft(ctx: MarketingContext, prompt: string): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
+/** Stores one AI call for the cost overview. A failure here never blocks the draft. */
+async function recordAiCall(ctx: MarketingContext, input: { purpose: string; agent: string | null; status: "ok" | "failed"; prompt: string; output: string | null; inputTokens: number | null; outputTokens: number | null; model: string | null }) {
+  const estimated = input.inputTokens === null || input.outputTokens === null;
+  const { error } = await ctx.db.from("marketing_ai_calls").insert({
+    purpose: input.purpose.slice(0, 60),
+    agent: input.agent,
+    provider: ctx.llm?.name ?? null,
+    model: input.model,
+    status: input.status,
+    input_tokens: input.inputTokens ?? estimateTokens(input.prompt),
+    output_tokens: input.outputTokens ?? estimateTokens(input.output),
+    tokens_estimated: estimated,
+    created_by: ctx.userId,
+  });
+  if (error) console.warn("[Marketing] AI usage write failed:", error.message || error);
+}
+
+async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
   if (!ctx.llm) return { ok: false, status: 503, error: "AI drafts are off: GEMINI_API_KEY is not set on the server. You can still write drafts yourself." };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI drafts is reached. Try again tomorrow.` };
   try {
-    const text = (await ctx.llm.generate(prompt))?.trim();
+    const result = normalizeLlmResult(await ctx.llm.generate(prompt));
+    const text = result.text?.trim();
+    await recordAiCall(ctx, { ...meta, status: text ? "ok" : "failed", prompt, output: text ?? null, inputTokens: result.inputTokens, outputTokens: result.outputTokens, model: result.model });
     if (!text) return { ok: false, status: 502, error: "The AI returned no text. Try again." };
     return { ok: true, text: text.slice(0, 20000) };
   } catch (error) {
     console.error("[Marketing] AI draft failed:", error);
+    await recordAiCall(ctx, { ...meta, status: "failed", prompt, output: null, inputTokens: null, outputTokens: 0, model: null });
     return { ok: false, status: 502, error: "The AI request failed. Try again in a minute." };
   }
 }
@@ -576,7 +621,24 @@ function mapAction(row: any) {
     publishAt: row.publish_at ?? null,
     metadata: row.metadata ?? {},
     createdAt: row.created_at,
+    ...trackingFor(row, siteHosts(null)),
   };
+}
+
+/** The campaign tag of an item and its text with tagged links (what gets published or sent). */
+function trackingFor(row: any, hosts: string[]): { campaign: string | null; trackedBody: string | null } {
+  const utm = row?.id && row?.agent ? utmFor({ agent: row.agent, actionType: row.action_type, platform: row.platform ?? null }) : null;
+  if (!utm) return { campaign: null, trackedBody: null };
+  const campaign = campaignFor(row.agent, row.id);
+  const tagged = tagLinks(String(row.body ?? ""), { hosts, ...utm, campaign });
+  return { campaign, trackedBody: tagged.tagged ? tagged.text : null };
+}
+
+function trackedText(ctx: MarketingContext, row: any, text: string): { text: string; campaign: string | null } {
+  const utm = utmFor({ agent: row.agent, actionType: row.action_type, platform: row.platform ?? null });
+  if (!utm) return { text, campaign: null };
+  const campaign = campaignFor(row.agent, row.id);
+  return { text: tagLinks(text, { hosts: siteHosts(ctx.appOrigin), ...utm, campaign }).text, campaign };
 }
 
 async function queueAction(ctx: MarketingContext, input: { agent: Agent; actionType: string; platform: string | null; title: string; body: string; leadId?: string | null; aiGenerated: boolean; metadata?: Record<string, unknown>; dedupeKey?: string }) {
@@ -659,8 +721,10 @@ async function publishAction(ctx: MarketingContext, row: any, trigger: "admin" |
   let update: Record<string, unknown>;
   let failure: ConnectionError | null = null;
   try {
-    const result = await publishToLinkedIn(connectionContext(ctx), row.body);
+    const tracked = trackedText(ctx, row, row.body);
+    const result = await publishToLinkedIn(connectionContext(ctx), tracked.text);
     update = { status: "executed", execution: "connected", executed_at: now.toISOString(), result_url: result.url, error: null, publish_at: null, updated_at: now.toISOString() };
+    if (tracked.campaign) update.metadata = { ...(row.metadata ?? {}), campaign: tracked.campaign };
   } catch (error) {
     if (!(error instanceof ConnectionError)) throw error;
     failure = error;
@@ -732,7 +796,7 @@ export async function runSeoAgent(ctx: MarketingContext, trigger: "admin" | "sch
   const { data: todayRows, error: todayError } = await ctx.db.from("marketing_actions").select("id, action_type").eq("agent", "seo").gte("created_at", startOfUtcDay(now));
   if (todayError) throw todayError;
   const remaining = setting.dailyLimit - (todayRows ?? []).filter((row: any) => row.action_type === "seo_task").length;
-  if (remaining <= 0) return recordRun(ctx, "seo", trigger, "skipped", { reason: `The daily limit of ${setting.dailyLimit} SEO suggestions is reached.` });
+  if (remaining <= 0) return recordRun(ctx, "seo", trigger, "skipped", { reason: `The daily limit of ${setting.dailyLimit} SEO suggestions is reached.`, limitReached: true });
   if (!hasGoogleScope(await integrationRows(ctx.db), GOOGLE_SCOPES.searchConsole)) {
     return recordRun(ctx, "seo", trigger, "skipped", { reason: "Connect Google with Search Console access first (Integrations)." });
   }
@@ -747,14 +811,14 @@ export async function runSeoAgent(ctx: MarketingContext, trigger: "admin" | "sch
   const { data: existing, error: existingError } = await ctx.db.from("marketing_actions").select("dedupe_key").eq("agent", "seo").gte("created_at", since);
   if (existingError) throw existingError;
   const keys = new Set<string>((existing ?? []).map((row: any) => row.dedupe_key).filter(Boolean));
-  const { picked, found, alreadyQueued } = pickSeoSuggestions(report.rows, keys, remaining);
+  const { picked, found, alreadyQueued, limitReached } = pickSeoSuggestions(report.rows, keys, remaining);
   let aiDrafts = 0;
   const created: string[] = [];
   for (const item of picked) {
     const current = await fetchPageMeta(ctx, item.page);
     let aiText: string | null = null;
     if (ctx.llm) {
-      const draft = await generateDraft(ctx, buildSeoPrompt(item, current));
+      const draft = await generateDraft(ctx, buildSeoPrompt(item, current), { purpose: "seo_suggestion", agent: "seo" });
       if (draft.ok) {
         aiText = draft.text;
         aiDrafts++;
@@ -772,7 +836,8 @@ export async function runSeoAgent(ctx: MarketingContext, trigger: "admin" | "sch
     });
     created.push(action.id);
   }
-  return recordRun(ctx, "seo", trigger, "ok", { site: report.site, period: `${report.startDate} to ${report.endDate}`, rowsRead: report.rows.length, opportunities: found, alreadyQueued, created: created.length, aiDrafts });
+  // limitReached: more new suggestions were waiting than the daily limit allowed (used for limit advice).
+  return recordRun(ctx, "seo", trigger, "ok", { site: report.site, period: `${report.startDate} to ${report.endDate}`, rowsRead: report.rows.length, opportunities: found, alreadyQueued, created: created.length, aiDrafts, limitReached });
 }
 
 export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin" | "schedule") {
@@ -946,7 +1011,8 @@ async function sendOutreachEmail(ctx: MarketingContext, row: any) {
     throw insertError;
   }
 
-  const { subject, text } = splitSubject(row.body, row.title);
+  const { subject, text: rawText } = splitSubject(row.body, row.title);
+  const { text } = trackedText(ctx, row, rawText);
   const email = await composeFor(ctx, "outreach", to, subject, text);
   const result = await sendOne(ctx.fetch ?? ((input, init) => fetch(input, init)), ctx.email!, email, `outreach-${row.id}-${sendRow.id}`);
   const stamp = now.toISOString();
@@ -997,7 +1063,9 @@ async function sendNewsletter(ctx: MarketingContext, row: any, test: boolean) {
   if (missing.length) return setupError(json, missing);
   if (!ctx.getUserEmail) return json({ error: "User emails cannot be read on this server." }, { status: 503 });
   if (row.platform !== "newsletter") return json({ error: "Only newsletter items can be sent to subscribers." }, { status: 409 });
-  const { subject, text } = splitSubject(row.body, row.title);
+  const split = splitSubject(row.body, row.title);
+  const subject = split.subject;
+  const { text } = trackedText(ctx, row, split.text);
   const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
 
   if (test) {
@@ -1063,6 +1131,218 @@ async function sendNewsletter(ctx: MarketingContext, row: any, test: boolean) {
   if (updateError) throw updateError;
   await audit(ctx, "email.newsletter_sent", "action", row.id, { sent, failed, remaining, suppressed: recipients.length - eligible.length });
   return json({ sent, failed, remaining, alreadySent: done.size, suppressed: recipients.length - eligible.length, finished, action: mapAction(updated ?? row) }, { status: failed && !sent ? 502 : 200 });
+}
+
+// ---------------------------------------------------------------------------
+// Phase 4: results per agent, AI cost, daily-limit advice and the weekly report
+// ---------------------------------------------------------------------------
+
+const DAY_MS = 86_400_000;
+const ADVICE_WINDOW_DAYS = 30;
+/** Actions this old are still read to name the campaigns that bring visits. */
+const CAMPAIGN_LOOKBACK_DAYS = 120;
+const ATTRIBUTION_MAX_DAYS = 30;
+
+async function readConfig(db: any, key: "weekly_report" | "ai_prices"): Promise<Record<string, unknown>> {
+  const { data, error } = await db.from("marketing_config").select("value").eq("key", key).maybeSingle();
+  if (error) throw error;
+  return data?.value && typeof data.value === "object" ? data.value : {};
+}
+
+async function writeConfig(ctx: MarketingContext, key: "weekly_report" | "ai_prices", value: Record<string, unknown>) {
+  const { error } = await ctx.db.from("marketing_config").upsert({ key, value, updated_by: ctx.userId, updated_at: nowOf(ctx).toISOString() }, { onConflict: "key" });
+  if (error) throw error;
+}
+
+function weeklyReportEnabled(value: Record<string, unknown>): boolean {
+  return value.enabled !== false;
+}
+
+async function loadResultData(ctx: MarketingContext, days: number) {
+  const { db } = ctx;
+  const now = nowOf(ctx).getTime();
+  const windowDays = Math.max(days, ADVICE_WINDOW_DAYS);
+  const windowStart = new Date(now - windowDays * DAY_MS).toISOString();
+  const [actions, sends, visits, signups, leads, runs, settingRows] = await Promise.all([
+    db.from("marketing_actions").select("id, agent, action_type, platform, status, execution, title, created_at, executed_at, decided_at").gte("created_at", new Date(now - CAMPAIGN_LOOKBACK_DAYS * DAY_MS).toISOString()).limit(5000),
+    db.from("marketing_email_sends").select("action_id, kind, status, created_at").gte("created_at", windowStart).limit(20000),
+    db.from("marketing_campaign_visits").select("campaign, day, visits").gte("day", windowStart.slice(0, 10)).limit(20000),
+    db.from("marketing_signup_attributions").select("campaign, created_at").gte("created_at", windowStart).limit(20000),
+    db.from("marketing_leads").select("source, created_at").gte("created_at", windowStart).limit(20000),
+    db.from("marketing_agent_runs").select("agent, status, summary, created_at").gte("created_at", windowStart).limit(1000),
+    db.from("marketing_settings").select("agent, updated_at"),
+  ]);
+  for (const result of [actions, sends, visits, signups, leads, runs, settingRows]) if (result.error) throw result.error;
+  const settingsChangedAt: Record<string, string> = {};
+  for (const row of settingRows.data ?? []) if (row.updated_at) settingsChangedAt[row.agent] = row.updated_at;
+  return { actions: actions.data ?? [], sends: sends.data ?? [], visits: visits.data ?? [], signups: signups.data ?? [], leads: leads.data ?? [], runs: runs.data ?? [], settingsChangedAt };
+}
+
+function limitAdvice(data: Awaited<ReturnType<typeof loadResultData>>, settings: Record<Agent, { mode: ExecutionMode; dailyLimit: number }>, now: Date): LimitAdvice[] {
+  const windowStart = now.getTime() - ADVICE_WINDOW_DAYS * DAY_MS;
+  const advice: LimitAdvice[] = [];
+  for (const agent of LIMIT_ADVICE_AGENTS) {
+    // Only what happened under the current settings counts: right after a limit
+    // change, the old decisions must not suggest the same change again.
+    const changed = data.settingsChangedAt[agent] ? new Date(data.settingsChangedAt[agent]).getTime() : 0;
+    const since = Math.max(windowStart, Number.isFinite(changed) ? changed : 0);
+    const after = (value: string | null | undefined) => Boolean(value) && new Date(value as string).getTime() >= since;
+    const limit = settings[agent].dailyLimit;
+    const decided = data.actions.filter((row: any) => row.agent === agent && row.status !== "pending" && after(row.decided_at));
+    const kept = decided.filter((row: any) => row.status !== "rejected").length;
+    let busy = 0;
+    if (agent === "content" || agent === "social") {
+      busy = busyDays(data.actions.filter((row: any) => row.agent === agent && row.status === "executed" && row.execution === "connected" && row.action_type === "post" && after(row.executed_at)).map((row: any) => row.executed_at), limit, now);
+    } else if (agent === "email") {
+      busy = busyDays(data.sends.filter((row: any) => row.kind === "outreach" && row.status !== "failed" && after(row.created_at)).map((row: any) => row.created_at), limit, now);
+    }
+    const limitedRuns = data.runs.filter((row: any) => row.agent === agent && after(row.created_at) && row.summary?.limitReached === true).length;
+    const item = adviseLimit({ agent, limit, decided: decided.length, kept, busyDays: busy, limitedRuns });
+    if (item) advice.push(item);
+  }
+  return advice;
+}
+
+async function aiUsageSince(ctx: MarketingContext, since: Date) {
+  const [calls, prices] = await Promise.all([
+    ctx.db.from("marketing_ai_calls").select("purpose, agent, status, input_tokens, output_tokens, tokens_estimated, created_at").gte("created_at", since.toISOString()).limit(20000),
+    readConfig(ctx.db, "ai_prices"),
+  ]);
+  if (calls.error) throw calls.error;
+  return summarizeAiUsage((calls.data ?? []) as AiCallRow[], readAiPrices(prices));
+}
+
+async function resultsPayload(ctx: MarketingContext, days: number) {
+  const now = nowOf(ctx);
+  const since = new Date(now.getTime() - days * DAY_MS);
+  const [data, settings, ai, reportConfig, reports] = await Promise.all([
+    loadResultData(ctx, days),
+    getSettings(ctx.db),
+    aiUsageSince(ctx, since),
+    readConfig(ctx.db, "weekly_report"),
+    ctx.db.from("marketing_reports").select("week_start, status, recipients, error, created_at, updated_at").order("week_start", { ascending: false }).limit(8),
+  ]);
+  if (reports.error) throw reports.error;
+  return {
+    days,
+    since: since.toISOString(),
+    results: buildResults({ agents: AGENTS, since, ...data }),
+    ai,
+    advice: limitAdvice(data, settings, now),
+    settings,
+    weeklyReport: {
+      enabled: weeklyReportEnabled(reportConfig),
+      emailReady: Boolean(ctx.email?.apiKey),
+      recent: (reports.data ?? []).map((row: any) => ({ weekStart: row.week_start, status: row.status, recipients: row.recipients, error: row.error, sentAt: row.updated_at ?? row.created_at })),
+    },
+  };
+}
+
+async function weeklyReportData(ctx: MarketingContext) {
+  const { db } = ctx;
+  const now = nowOf(ctx);
+  const since = new Date(now.getTime() - 7 * DAY_MS);
+  const [data, settings, ai, pending, leads, subscribers, suppressions] = await Promise.all([
+    loadResultData(ctx, 7),
+    getSettings(db),
+    aiUsageSince(ctx, since),
+    db.from("marketing_actions").select("id").eq("status", "pending"),
+    db.from("marketing_leads").select("status, next_follow_up_at"),
+    db.from("notification_preferences").select("user_id").eq("product_news", true),
+    db.from("marketing_suppressions").select("email").gte("created_at", since.toISOString()),
+  ]);
+  for (const result of [pending, leads, subscribers, suppressions]) if (result.error) throw result.error;
+  return {
+    periodStart: since.toISOString().slice(0, 10),
+    periodEnd: now.toISOString().slice(0, 10),
+    results: buildResults({ agents: AGENTS, since, ...data }),
+    ai,
+    pendingApprovals: (pending.data ?? []).length,
+    followUpsDue: (leads.data ?? []).filter((row: any) => row.next_follow_up_at && new Date(row.next_follow_up_at) <= now && row.status !== "do_not_contact").length,
+    newsletterSubscribers: (subscribers.data ?? []).length,
+    suppressionsAdded: (suppressions.data ?? []).length,
+    advice: limitAdvice(data, settings, now),
+  };
+}
+
+async function adminEmails(ctx: MarketingContext): Promise<string[]> {
+  if (!ctx.getUserEmail) return [];
+  const emails = await Promise.all(ctx.adminUserIds.map((id) => ctx.getUserEmail!(id).catch(() => null)));
+  return Array.from(new Set(emails.map((item) => (item ? extractAddress(item) : null)).filter((item): item is string => Boolean(item))));
+}
+
+async function sendReport(ctx: MarketingContext, recipients: string[], key: string) {
+  const data = await weeklyReportData(ctx);
+  const report = buildWeeklyReport(data, ctx.appOrigin ?? "https://subveris.com");
+  const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
+  const results = await Promise.all(recipients.map((to) => sendOne(fetchImpl, ctx.email!, { to, subject: report.subject, text: report.text, html: report.html, headers: {}, replyTo: null }, `${key}-${to}`)));
+  const errors = results.filter((item) => !item.ok).map((item) => (item as { error: string }).error);
+  return {
+    sent: results.filter((item) => item.ok).length,
+    errors,
+    summary: { totals: data.results.totals, pendingApprovals: data.pendingApprovals, followUpsDue: data.followUpsDue, aiCalls: data.ai.calls, advice: data.advice.length },
+  };
+}
+
+async function runWeeklyReportJob(ctx: MarketingContext) {
+  const { db, json } = ctx;
+  const now = nowOf(ctx);
+  if (!weeklyReportEnabled(await readConfig(db, "weekly_report"))) return json({ status: "skipped", reason: "The weekly report is turned off (Marketing > Results)." });
+  if (!ctx.email?.apiKey) return json({ status: "skipped", reason: "Set the RESEND_API_KEY secret to send the weekly report." });
+  const week = weekStart(now);
+  const { error: claimError } = await db.from("marketing_reports").insert({ week_start: week, status: "sending" });
+  if (claimError) {
+    if (claimError.code !== "23505") throw claimError;
+    const { data: existing, error } = await db.from("marketing_reports").select("status, updated_at").eq("week_start", week).maybeSingle();
+    if (error) throw error;
+    const stale = existing?.status === "sending" && now.getTime() - new Date(existing.updated_at).getTime() > 60 * 60 * 1000;
+    if (existing && existing.status !== "failed" && !stale) return json({ status: "skipped", reason: `The report for the week of ${week} was already ${existing.status === "sent" ? "sent" : "started"}.` });
+    await db.from("marketing_reports").update({ status: "sending", error: null, updated_at: now.toISOString() }).eq("week_start", week);
+  }
+  const recipients = await adminEmails(ctx);
+  if (!recipients.length) {
+    await db.from("marketing_reports").update({ status: "failed", error: "No admin email address found.", updated_at: now.toISOString() }).eq("week_start", week);
+    return json({ status: "failed", reason: "No admin email address found. Check MARKETING_ADMIN_USER_IDS." });
+  }
+  const outcome = await sendReport(ctx, recipients, `weekly-${week}`);
+  const status = outcome.sent ? "sent" : "failed";
+  const error = outcome.errors.length ? outcome.errors[0].slice(0, 500) : null;
+  await db.from("marketing_reports").update({ status, recipients: outcome.sent, summary: outcome.summary, error, updated_at: now.toISOString() }).eq("week_start", week);
+  await audit(ctx, status === "sent" ? "report.sent" : "report.failed", "report", null, { week, recipients: outcome.sent, failed: outcome.errors.length });
+  return json({ status, week, recipients: outcome.sent, failed: outcome.errors.length, reason: error ?? undefined });
+}
+
+/** True when the campaign names an existing item of that agent. */
+async function campaignExists(db: any, campaign: string): Promise<boolean> {
+  const parsed = parseCampaign(campaign);
+  if (!parsed) return false;
+  const range = campaignIdRange(parsed.idPrefix);
+  const { data, error } = await db.from("marketing_actions").select("id, agent").gte("id", range.from).lte("id", range.to).limit(5);
+  if (error) throw error;
+  return (data ?? []).some((row: any) => row.agent === parsed.agent && String(row.id).toLowerCase().startsWith(parsed.idPrefix));
+}
+
+function originAllowed(req: Request, ctx: MarketingContext): boolean {
+  const origin = req.headers.get("origin");
+  if (!origin) return false;
+  try {
+    const host = new URL(origin).hostname.toLowerCase().replace(/^www\./, "");
+    return siteHosts(ctx.appOrigin).some((item) => item.toLowerCase().replace(/^www\./, "") === host);
+  } catch {
+    return false;
+  }
+}
+
+/** Maps a missing table or column to the migration that adds it. */
+function databaseSetupError(json: Json, error: any): Response | null {
+  const message = String(error?.message || error);
+  if (error?.code === "42703" || /column .* does not exist|Could not find the '.*' column/i.test(message)) {
+    return json({ error: "The database is missing newer marketing columns. Run the marketing migrations in Supabase, in order, up to 20261216_220000_marketing_phase4.sql." }, { status: 503 });
+  }
+  if (error?.code === "42P01" || /relation .*marketing_.* does not exist|Could not find the table/i.test(message)) {
+    return json({ error: "Marketing tables are missing. Run the marketing migrations in Supabase, in order: 20261216_000000_marketing_platform.sql, 20261216_120000_marketing_phase2.sql, 20261216_180000_marketing_phase3.sql, 20261216_220000_marketing_phase4.sql." }, { status: 503 });
+  }
+  return null;
 }
 
 /** Unauthenticated routes: unsubscribe links, Resend webhooks and the weekly agent job. */
@@ -1136,6 +1416,69 @@ async function handlePublicMarketingRoute(req: Request, pathname: string, url: U
       }
     }
     return json({ results });
+  }
+
+  if (pathname === "/marketing/jobs/weekly-report") {
+    if (!ctx.isJob) return json({ error: "Forbidden" }, { status: 403 });
+    if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+    if (!db) return json({ error: "Database unavailable" }, { status: 503 });
+    try {
+      return await runWeeklyReportJob(ctx);
+    } catch (error: any) {
+      console.error("[Marketing] Weekly report failed:", error?.message || error);
+      return databaseSetupError(json, error) ?? json({ status: "failed", reason: "Unexpected error; see the function logs." }, { status: 500 });
+    }
+  }
+
+  // A visit from a tagged campaign link. Only a count per campaign and day is
+  // stored: no cookie, visitor id or IP address.
+  if (pathname === "/marketing/visit") {
+    if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+    if (!db) return json({ counted: false }, { status: 503 });
+    if (!originAllowed(req, ctx)) return json({ counted: false }, { status: 403 });
+    const campaign = (await readBody(req))?.campaign;
+    if (typeof campaign !== "string" || !parseCampaign(campaign)) return json({ counted: false }, { status: 400 });
+    try {
+      if (!(await campaignExists(db, campaign.trim().toLowerCase()))) return json({ counted: false }, { status: 404 });
+      const { error } = await db.rpc("marketing_count_visit", { p_campaign: campaign.trim().toLowerCase() });
+      if (error) throw error;
+      return json({ counted: true });
+    } catch (error: any) {
+      console.warn("[Marketing] Visit count failed:", error?.message || error);
+      return json({ counted: false }, { status: 503 });
+    }
+  }
+
+  // A new account that came from a campaign link. The browser only keeps the
+  // campaign when the visitor allowed marketing cookies.
+  if (pathname === "/marketing/attribution") {
+    if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+    if (!ctx.userId) return json({ error: "Login required" }, { status: 401 });
+    if (!db || !ctx.getUserCreatedAt) return json({ error: "Unavailable" }, { status: 503 });
+    const body = await readBody(req);
+    const campaign = typeof body?.campaign === "string" ? body.campaign.trim().toLowerCase() : "";
+    const landedAt = new Date(typeof body?.landedAt === "string" || typeof body?.landedAt === "number" ? body.landedAt : NaN);
+    if (!parseCampaign(campaign) || Number.isNaN(landedAt.getTime())) return json({ attributed: false, reason: "invalid" }, { status: 400 });
+    const now = nowOf(ctx).getTime();
+    if (landedAt.getTime() > now + 5 * 60 * 1000 || now - landedAt.getTime() > ATTRIBUTION_MAX_DAYS * DAY_MS) return json({ attributed: false, reason: "expired" });
+    try {
+      if (!(await campaignExists(db, campaign))) return json({ attributed: false, reason: "unknown_campaign" });
+      const createdAt = await ctx.getUserCreatedAt(ctx.userId);
+      if (!createdAt) return json({ error: "Unavailable" }, { status: 503 });
+      const created = new Date(createdAt).getTime();
+      // Only accounts made after the visit count as sign-ups from the campaign.
+      if (!Number.isFinite(created) || created < landedAt.getTime() - 10 * 60 * 1000) return json({ attributed: false, reason: "existing_account" });
+      if (created - landedAt.getTime() > ATTRIBUTION_MAX_DAYS * DAY_MS) return json({ attributed: false, reason: "expired" });
+      const { error } = await db.from("marketing_signup_attributions").insert({ user_id: ctx.userId, campaign, landed_at: landedAt.toISOString() });
+      if (error) {
+        if (error.code === "23505") return json({ attributed: false, reason: "already_attributed" });
+        throw error;
+      }
+      return json({ attributed: true });
+    } catch (error: any) {
+      console.warn("[Marketing] Attribution failed:", error?.message || error);
+      return json({ error: "Unavailable" }, { status: 503 });
+    }
   }
 
   return null;
@@ -1321,7 +1664,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       if (lead.status === "do_not_contact") return json({ error: "This lead asked not to be contacted." }, { status: 409 });
       const settings = await getSettings(db);
       const agent: Agent = lead.kind === "creator" ? "influencer" : "email";
-      const draft = await generateDraft(ctx, buildOutreachPrompt(lead, { goal, language: cleanText(body.language, 5) }));
+      const draft = await generateDraft(ctx, buildOutreachPrompt(lead, { goal, language: cleanText(body.language, 5) }), { purpose: "outreach_message", agent });
       if (!draft.ok) return json({ error: draft.error }, { status: draft.status });
       await audit(ctx, "ai.draft", "lead", lead.id, { agent, kind: "outreach" });
       if (settings[agent].mode === "manual") return json({ draft: draft.text, queued: false });
@@ -1337,9 +1680,9 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       const topic = cleanText(body?.topic, 300);
       if (!topic) return json({ error: "Write a topic" }, { status: 400 });
       const settings = await getSettings(db);
-      const draft = await generateDraft(ctx, buildContentPrompt({ platform, topic, angle: cleanText(body?.angle, 1000), language: cleanText(body?.language, 5) }));
-      if (!draft.ok) return json({ error: draft.error }, { status: draft.status });
       const agent: Agent = platform === "blog" ? "seo" : platform === "newsletter" ? "email" : "content";
+      const draft = await generateDraft(ctx, buildContentPrompt({ platform, topic, angle: cleanText(body?.angle, 1000), language: cleanText(body?.language, 5) }), { purpose: `${platform}_draft`, agent });
+      if (!draft.ok) return json({ error: draft.error }, { status: draft.status });
       await audit(ctx, "ai.draft", "content", null, { platform, agent });
       if (settings[agent].mode === "manual") return json({ draft: draft.text, queued: false });
       const action = await queueAction(ctx, { agent, actionType: "post", platform, title: topic, body: draft.text, aiGenerated: true });
@@ -1683,6 +2026,43 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       });
     }
 
+    // ---- Results (Phase 4) ------------------------------------------------
+    if (pathname === "/marketing/results" && method === "GET") {
+      return json(await resultsPayload(ctx, url.searchParams.get("days") === "30" ? 30 : 7));
+    }
+
+    if (pathname === "/marketing/config/ai-prices" && method === "POST") {
+      const body = await readBody(req);
+      if (body?.clear === true) {
+        await writeConfig(ctx, "ai_prices", {});
+        await audit(ctx, "config.ai_prices", "config", "ai_prices", { cleared: true });
+        return json({ prices: null });
+      }
+      const parsed = parseAiPrices(body);
+      if (!parsed.ok) return json({ error: parsed.error }, { status: 400 });
+      await writeConfig(ctx, "ai_prices", { ...parsed.value });
+      await audit(ctx, "config.ai_prices", "config", "ai_prices", { ...parsed.value });
+      return json({ prices: parsed.value });
+    }
+
+    if (pathname === "/marketing/config/weekly-report" && method === "POST") {
+      const body = await readBody(req);
+      if (typeof body?.enabled !== "boolean") return json({ error: "Send enabled: true or false" }, { status: 400 });
+      await writeConfig(ctx, "weekly_report", { enabled: body.enabled });
+      await audit(ctx, "config.weekly_report", "config", "weekly_report", { enabled: body.enabled });
+      return json({ enabled: body.enabled });
+    }
+
+    if (pathname === "/marketing/reports/send-test" && method === "POST") {
+      if (!ctx.email?.apiKey) return json({ error: "Set the RESEND_API_KEY secret to send email." }, { status: 503 });
+      const own = ctx.getUserEmail ? await ctx.getUserEmail(ctx.userId) : null;
+      const to = own ? extractAddress(own) : null;
+      if (!to) return json({ error: "Your account has no email address." }, { status: 409 });
+      const outcome = await sendReport(ctx, [to], `weekly-test-${now.getTime()}`);
+      await audit(ctx, outcome.sent ? "report.test_sent" : "report.failed", "report", null, { test: true });
+      return outcome.sent ? json({ sentTo: to }) : json({ error: outcome.errors[0] ?? "Sending failed" }, { status: 502 });
+    }
+
     if (pathname === "/marketing/settings" && method === "GET") {
       return json({ settings: await getSettings(db) });
     }
@@ -1719,14 +2099,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
     return json({ error: "Marketing endpoint not found" }, { status: 404 });
   } catch (error: any) {
     if (error instanceof ConnectionError) return json({ error: error.message, expired: error.expired || undefined }, { status: error.status });
-    const message = String(error?.message || error);
-    console.error("[Marketing] Request failed:", message);
-    if (error?.code === "42703" || /column .* does not exist|Could not find the '.*' column/i.test(message)) {
-      return json({ error: "The database is missing newer marketing columns. Run the migration 20261216_180000_marketing_phase3.sql in Supabase." }, { status: 503 });
-    }
-    if (error?.code === "42P01" || /relation .*marketing_.* does not exist|Could not find the table/i.test(message)) {
-      return json({ error: "Marketing tables are missing. Run the marketing migrations in Supabase, in order: 20261216_000000_marketing_platform.sql, 20261216_120000_marketing_phase2.sql, 20261216_180000_marketing_phase3.sql." }, { status: 503 });
-    }
-    return json({ error: "Marketing request failed" }, { status: 500 });
+    console.error("[Marketing] Request failed:", String(error?.message || error));
+    return databaseSetupError(json, error) ?? json({ error: "Marketing request failed" }, { status: 500 });
   }
 }
