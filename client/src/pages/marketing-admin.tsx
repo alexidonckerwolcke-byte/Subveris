@@ -75,6 +75,8 @@ type Action = {
 
 const emptyLead = { name: "", kind: "creator", email: "", website: "", platform: "", handle: "", audienceSize: "", country: "", topics: "", notes: "" };
 
+const CONNECT_NOTICE_KEY = "subveris.marketing.connectNotice";
+
 export default function MarketingAdminPage() {
   usePageMeta({
     title: "Marketing | Subveris admin",
@@ -93,7 +95,14 @@ export default function MarketingAdminPage() {
     return tab && ["overview", "autopilot", "results", "leads", "approvals", "content", "agents", "email", "analytics", "integrations", "settings", "audit"].includes(tab) ? tab : "overview";
   });
   const [tab, setTab] = useState(initialTab);
-  const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(() => {
+    // The OAuth callback page leaves its result here before it sends the admin back to Integrations.
+    if (typeof window === "undefined") return null;
+    const text = window.sessionStorage.getItem(CONNECT_NOTICE_KEY);
+    if (!text) return null;
+    window.sessionStorage.removeItem(CONNECT_NOTICE_KEY);
+    return { tone: "ok", text };
+  });
   const say = (text: string, tone: "ok" | "error" = "ok") => setNotice({ tone, text });
 
   const overview = useQuery<any>({
@@ -183,11 +192,11 @@ export default function MarketingAdminPage() {
   );
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({ children, back = { href: "/dashboard", label: "Back to the app" } }: { children: React.ReactNode; back?: { href: string; label: string } }) {
   return (
     <main className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6 sm:px-6">
-      <Link href="/dashboard" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="h-4 w-4" />Back to the app
+      <Link href={back.href} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft className="h-4 w-4" />{back.label}
       </Link>
       {children}
     </main>
@@ -2008,6 +2017,7 @@ export function MarketingOAuthCallbackPage() {
   usePageMeta({ title: "Connecting… | Subveris admin", description: "Restricted.", canonical: "https://subveris.com/marketing" });
   const { user } = useAuth();
   const [, navigate] = useLocation();
+  const queryClient = useQueryClient();
   const [params] = useState(() => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search));
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const sent = useRef(false);
@@ -2024,12 +2034,19 @@ export function MarketingOAuthCallbackPage() {
     sent.current = true;
     apiRequest("POST", "/api/marketing/oauth/complete", { state: params.get("state"), code: params.get("code"), error: params.get("error") })
       .then((response) => response.json())
-      .then((data) => setResult({ ok: true, text: `${PROVIDER_NAMES[data.provider] ?? "The account"} is connected${data.accountLabel ? ` as ${data.accountLabel}` : ""}.` }))
+      .then((data) => {
+        const text = `${PROVIDER_NAMES[data.provider] ?? "The account"} is connected${data.accountLabel ? ` as ${data.accountLabel}` : ""}.`;
+        setResult({ ok: true, text });
+        // Go straight back to Integrations with fresh data; the notice shows there.
+        window.sessionStorage.setItem(CONNECT_NOTICE_KEY, text);
+        void queryClient.invalidateQueries({ predicate: (query) => String(query.queryKey[0] ?? "").startsWith("/api/marketing") });
+        navigate("/marketing?tab=integrations", { replace: true });
+      })
       .catch((error) => setResult({ ok: false, text: errorMessage(error, "The connection failed.") }));
-  }, [user, params]);
+  }, [user, params, navigate, queryClient]);
 
   return (
-    <Shell>
+    <Shell back={{ href: "/marketing?tab=integrations", label: "Back to Marketing" }}>
       <Card>
         <CardHeader>
           <CardTitle>{result ? (result.ok ? "Connected" : "Not connected") : user ? "Connecting…" : "Sign in first"}</CardTitle>
