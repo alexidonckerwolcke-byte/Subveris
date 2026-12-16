@@ -1,6 +1,6 @@
 # Subveris marketing platform: audit and implementation plan
 
-Status: Phase 1 built (see "Phase 1: what exists now"). Phases 2 to 4 are planned, not built.
+Status: Phases 1 and 2 built (see sections 6 and 7). Phases 3 and 4 are planned, not built.
 Last updated: 2026-12-16.
 
 ## 1. Audit of the existing codebase
@@ -55,8 +55,8 @@ What this means for lead generation: no platform gives an API for finding strang
 3. Admin dashboard `/marketing`: Overview, Leads, Approvals, Content, Integrations, Settings, Audit log.
 4. Tests for the gate, scoring, modes, queue transitions, encryption and input checks.
 
-### Phase 2: connections and analytics
-OAuth connect flows (Google for GSC, GA4 and YouTube; LinkedIn; Meta), encrypted token storage and refresh, a scheduled job that publishes approved posts to connected accounts, and an analytics tab fed by GSC and GA4.
+### Phase 2: connections and analytics (built)
+OAuth connect flows for Google (Search Console, GA4, YouTube) and LinkedIn (own profile), encrypted token storage and refresh, publishing approved LinkedIn posts now or at a set time (hourly job), an Analytics tab (Search Console with SEO opportunities, GA4, Bing), and YouTube channel search for creator leads. Meta, X and TikTok wait for each platform's app review or paid tier; they stay "Needs platform approval first".
 
 ### Phase 3: agents
 SEO agent (GSC queries with impressions but low CTR → page suggestions in the queue), influencer agent (YouTube Data API channel search → leads; accepted creators → affiliate program), email agent (B2B outreach one at a time and newsletter to opted-in users, with unsubscribe and suppression list).
@@ -84,3 +84,42 @@ Weekly report email, per-agent results (posts, clicks, sign-ups by UTM), cost tr
 - `tests/marketingApi.test.ts`
 
 Nothing in Phase 1 posts to a social network or sends email. All seven integrations show "not connected" until Phase 2 builds and you approve each connection.
+
+## 7. Phase 2: what exists now
+
+- `supabase/migrations/20261216_120000_marketing_phase2.sql`: OAuth state table, account id and metadata on integrations, `publish_at` on actions.
+- `supabase/functions/api/marketing-connections.ts`: OAuth (PKCE for Google), token refresh, Search Console, GA4, YouTube, LinkedIn publishing, Bing.
+- `supabase/functions/api/marketing-crypto.ts`: AES-GCM token encryption.
+- `/marketing/oauth/callback`: the page Google and LinkedIn send you back to. It removes the code from the address bar and hands it to the API with your admin login, so only the admin who clicked Connect can finish it, within 10 minutes, once.
+- `.github/workflows/marketing-publish.yml`: hourly, publishes approved posts whose time has come. A post held back by the daily limit waits for the next run.
+- Tests: `tests/marketingConnections.test.ts`.
+
+How automatic mode works now: it can be switched on only for the Content and Social agents, and only while LinkedIn is connected. Then an AI LinkedIn draft is approved and published immediately, up to the agent's daily limit. Drafts for other platforms still wait for approval. Disconnecting LinkedIn puts every agent back on Approval.
+
+### Setup for Phase 2
+
+**1. Secrets (Supabase → Edge Functions → Secrets)**
+
+| Secret | Value |
+|---|---|
+| `MARKETING_TOKEN_KEY` | Output of `openssl rand -base64 32`. Keep it: losing it means reconnecting every account. |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | From step 2 |
+| `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | From step 3 |
+| `BING_WEBMASTER_API_KEY` (optional) | Bing Webmaster Tools → Settings → API access |
+| `MARKETING_GSC_SITE` (optional) | e.g. `sc-domain:subveris.com`. Without it the first subveris.com property is used. |
+| `MARKETING_GA4_PROPERTY_ID` (optional) | e.g. `123456789`. Without it the property whose name contains "Subveris" is used. |
+| `MARKETING_APP_ORIGIN` (optional) | Defaults to `https://subveris.com` |
+
+**2. Google Cloud console**
+1. Create a project, then enable: Google Search Console API, Google Analytics Data API, Google Analytics Admin API, YouTube Data API v3.
+2. OAuth consent screen: External. Add the scopes `webmasters.readonly`, `analytics.readonly`, `youtube.readonly`, `openid`, `email`.
+3. Credentials → OAuth client ID → Web application. Authorized redirect URI: `https://subveris.com/marketing/oauth/callback`.
+4. Important: while the consent screen is in "Testing", Google expires refresh tokens after 7 days, so the connection would need reconnecting weekly. Set the publishing status to "In production". Google may ask for verification for these scopes; until then you see an "unverified app" warning when you connect, which is fine for your own account.
+
+**3. LinkedIn developer portal (linkedin.com/developers)**
+1. Create an app (it must be linked to a LinkedIn Company Page; create one for Subveris if needed).
+2. Products: add "Sign In with LinkedIn using OpenID Connect" and "Share on LinkedIn".
+3. Auth → Authorized redirect URL: `https://subveris.com/marketing/oauth/callback`.
+4. LinkedIn access tokens last 60 days and normal apps get no refresh token: the Integrations tab shows "Expired: reconnect" when it is time.
+
+**4. GitHub Actions** uses the existing `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `ADMIN_API_KEY` secrets of the production environment. Nothing new.

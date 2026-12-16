@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "wouter";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Copy, ExternalLink, RotateCw, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, Check, Copy, ExternalLink, Link2, RotateCw, Search, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,7 +27,7 @@ const LEAD_STATUSES = ["new", "qualified", "contacted", "replied", "negotiating"
 const STATUS_LABELS: Record<string, string> = {
   new: "New", qualified: "Qualified", contacted: "Contacted", replied: "Replied", negotiating: "Negotiating",
   won: "Won", lost: "Lost", do_not_contact: "Do not contact",
-  pending: "Waiting for approval", approved: "Approved, post by hand", rejected: "Rejected", executed: "Done", failed: "Failed",
+  pending: "Waiting for approval", approved: "Approved", rejected: "Rejected", executed: "Done", failed: "Failed",
 };
 const PLATFORMS = ["linkedin", "x", "instagram", "facebook", "tiktok", "reddit", "youtube", "blog", "newsletter"] as const;
 const PLATFORM_LABELS: Record<string, string> = {
@@ -38,7 +38,9 @@ const INTEGRATION_STATUS: Record<string, { label: string; tone: string }> = {
   connected: { label: "Connected", tone: "bg-emerald-100 text-emerald-800 border-emerald-200" },
   ready_to_connect: { label: "Ready to connect", tone: "bg-sky-100 text-sky-800 border-sky-200" },
   not_configured: { label: "Not set up", tone: "bg-amber-100 text-amber-800 border-amber-200" },
-  not_built: { label: "Coming in a later phase", tone: "bg-muted text-muted-foreground" },
+  not_built: { label: "Needs platform approval first", tone: "bg-muted text-muted-foreground" },
+  later_phase: { label: "Planned for a later phase", tone: "bg-muted text-muted-foreground" },
+  missing_permission: { label: "Permission missing: reconnect", tone: "bg-amber-100 text-amber-800 border-amber-200" },
   manual_only: { label: "By hand only", tone: "bg-muted text-muted-foreground" },
   expired: { label: "Expired: reconnect", tone: "bg-red-100 text-red-800 border-red-200" },
   error: { label: "Error", tone: "bg-red-100 text-red-800 border-red-200" },
@@ -64,7 +66,7 @@ type Lead = {
 type Action = {
   id: string; agent: string; actionType: string; platform: string | null; title: string; body: string; leadId: string | null;
   status: string; execution: string; aiGenerated: boolean; decidedAt: string | null; decisionNote: string | null;
-  executedAt: string | null; resultUrl: string | null; error: string | null; createdAt: string;
+  executedAt: string | null; resultUrl: string | null; error: string | null; publishAt: string | null; createdAt: string;
 };
 
 const emptyLead = { name: "", kind: "creator", email: "", website: "", platform: "", handle: "", audienceSize: "", country: "", topics: "", notes: "" };
@@ -82,6 +84,10 @@ export default function MarketingAdminPage() {
 
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [initialTab] = useState(() => {
+    const tab = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
+    return tab && ["overview", "leads", "approvals", "content", "analytics", "integrations", "settings", "audit"].includes(tab) ? tab : "overview";
+  });
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const say = (text: string, tone: "ok" | "error" = "ok") => setNotice({ tone, text });
 
@@ -121,6 +127,7 @@ export default function MarketingAdminPage() {
   }
 
   const data = overview.data;
+  const publishers: string[] = data?.publishers ?? [];
   return (
     <Shell>
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -138,12 +145,13 @@ export default function MarketingAdminPage() {
         </div>
       )}
 
-      <Tabs defaultValue="overview" className="space-y-4">
+      <Tabs defaultValue={initialTab} className="space-y-4">
         <TabsList className="flex h-auto flex-wrap justify-start">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="leads">Leads</TabsTrigger>
           <TabsTrigger value="approvals">Approvals{data?.actions?.byStatus?.pending ? ` (${data.actions.byStatus.pending})` : ""}</TabsTrigger>
           <TabsTrigger value="content">Write a post</TabsTrigger>
+          <TabsTrigger value="analytics">Analytics</TabsTrigger>
           <TabsTrigger value="integrations">Integrations</TabsTrigger>
           <TabsTrigger value="settings">Settings</TabsTrigger>
           <TabsTrigger value="audit">Audit log</TabsTrigger>
@@ -151,9 +159,10 @@ export default function MarketingAdminPage() {
 
         <TabsContent value="overview"><Overview data={data} loading={overview.isLoading} /></TabsContent>
         <TabsContent value="leads"><Leads userId={user.id} say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} /></TabsContent>
-        <TabsContent value="approvals"><Approvals userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
+        <TabsContent value="approvals"><Approvals userId={user.id} say={say} refreshAll={refreshAll} publishers={publishers} /></TabsContent>
         <TabsContent value="content"><ContentWriter say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} settings={data?.settings} /></TabsContent>
-        <TabsContent value="integrations"><Integrations userId={user.id} /></TabsContent>
+        <TabsContent value="analytics"><Analytics userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
+        <TabsContent value="integrations"><Integrations userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="settings"><Settings settings={data?.settings} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="audit"><AuditLog userId={user.id} /></TabsContent>
       </Tabs>
@@ -193,7 +202,7 @@ function Overview({ data, loading }: { data: any; loading: boolean }) {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Leads" value={data.leads.total} hint={`${byStatus.qualified ?? 0} qualified, ${byStatus.won ?? 0} won`} />
         <Stat label="Follow-ups due" value={data.leads.followUpsDue} />
-        <Stat label="Waiting for approval" value={actions.pending ?? 0} hint={`${actions.approved ?? 0} approved, not yet posted`} />
+        <Stat label="Waiting for approval" value={actions.pending ?? 0} hint={`${actions.approved ?? 0} approved, not yet published`} />
         <Stat label="Integrations connected" value={`${data.integrations.connected} of ${data.integrations.total}`} />
       </div>
       <Card>
@@ -208,7 +217,11 @@ function Overview({ data, loading }: { data: any; loading: boolean }) {
         <CardHeader><CardTitle className="text-base">What runs today</CardTitle></CardHeader>
         <CardContent className="space-y-2 text-sm text-muted-foreground">
           <p>AI drafts: {data.ai.available ? `on (${data.ai.provider}, up to ${data.ai.dailyLimit} a day)` : "off. Set GEMINI_API_KEY on the server to turn them on."}</p>
-          <p>Publishing: no account is connected yet, so approved posts are copied and posted by you, then marked done here. Connecting accounts is Phase 2 (see docs/marketing-platform-plan.md).</p>
+          <p>
+            Publishing: {data.publishers?.length
+              ? `approved ${data.publishers.map((item: string) => PLATFORM_LABELS[item] ?? item).join(", ")} posts can be published from Approvals, now or at a set time (checked every hour). Other platforms you post by hand.`
+              : "no publishing account is connected, so approved posts are copied and posted by you, then marked done here. Connect LinkedIn under Integrations to publish from here."}
+          </p>
         </CardContent>
       </Card>
     </div>
@@ -222,6 +235,7 @@ function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: 
   const [showForm, setShowForm] = useState(false);
   const [csv, setCsv] = useState("");
   const [showImport, setShowImport] = useState(false);
+  const [showYouTube, setShowYouTube] = useState(false);
   const [openLead, setOpenLead] = useState<string | null>(null);
   const [goal, setGoal] = useState("");
   const [manualDraft, setManualDraft] = useState<string | null>(null);
@@ -281,7 +295,8 @@ function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: 
           {LEAD_STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}
         </select>
         <div className="ml-auto flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => { setShowImport((value) => !value); setShowForm(false); }}><Upload className="mr-2 h-4 w-4" />Import CSV</Button>
+          <Button variant="outline" size="sm" onClick={() => { setShowYouTube((value) => !value); setShowImport(false); setShowForm(false); }}><Search className="mr-2 h-4 w-4" />Find YouTube creators</Button>
+          <Button variant="outline" size="sm" onClick={() => { setShowImport((value) => !value); setShowForm(false); setShowYouTube(false); }}><Upload className="mr-2 h-4 w-4" />Import CSV</Button>
           <Button size="sm" onClick={() => { setShowForm((value) => !value); setShowImport(false); }}>Add a lead</Button>
         </div>
       </div>
@@ -317,6 +332,8 @@ function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: 
           </CardContent>
         </Card>
       )}
+
+      {showYouTube && <YouTubeSearch say={say} refreshAll={refreshAll} />}
 
       {showImport && (
         <Card>
@@ -407,6 +424,69 @@ function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: 
   );
 }
 
+function YouTubeSearch({ say, refreshAll }: { say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
+  const [query, setQuery] = useState("");
+  const [region, setRegion] = useState("BE");
+  const [added, setAdded] = useState<Record<string, boolean>>({});
+  const search = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/youtube/search", { query, region: region || undefined })).json(),
+    onError: (error) => say(errorMessage(error, "YouTube search failed."), "error"),
+  });
+  const add = useMutation({
+    mutationFn: async (channel: any) => (await apiRequest("POST", "/api/marketing/leads", {
+      name: channel.name,
+      kind: "creator",
+      platform: "youtube",
+      handle: channel.handle,
+      website: channel.url,
+      audienceSize: channel.subscribers,
+      country: channel.country,
+      topics: [query],
+      source: "youtube_api",
+      notes: channel.description || null,
+    })).json(),
+    onSuccess: (result, channel) => { setAdded((current) => ({ ...current, [channel.channelId]: true })); say(`Added ${result.lead.name} (score ${result.lead.score}).`); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not add the channel."), "error"),
+  });
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Find YouTube creators</CardTitle>
+        <CardDescription>Searches public channels through the YouTube Data API (uses your Google connection). The API gives no email addresses: find their business contact on the channel's About page.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); search.mutate(); }}>
+          <div className="min-w-[14rem] flex-1 space-y-1">
+            <Label htmlFor="yt-query">Topic</Label>
+            <Input id="yt-query" required maxLength={100} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="budgetteren, personal finance, besparen" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="yt-region">Country</Label>
+            <Input id="yt-region" className="w-20" maxLength={2} value={region} onChange={(event) => setRegion(event.target.value.toUpperCase())} />
+          </div>
+          <Button type="submit" disabled={!query.trim() || search.isPending}>{search.isPending ? "Searching…" : "Search"}</Button>
+        </form>
+        {search.data?.channels && (search.data.channels.length === 0 ? <p className="text-sm text-muted-foreground">No channels found.</p> : (
+          <ul className="divide-y rounded-md border">
+            {search.data.channels.map((channel: any) => (
+              <li key={channel.channelId} className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm">
+                <div className="min-w-0 flex-1">
+                  <a className="font-medium hover:underline" href={channel.url} target="_blank" rel="noreferrer noopener">{channel.name}</a>
+                  <p className="text-xs text-muted-foreground">{[channel.handle, channel.subscribers === null ? "subscribers hidden" : `${channel.subscribers.toLocaleString()} subscribers`, channel.country, `score ${channel.score}`].filter(Boolean).join(" · ")}</p>
+                  {channel.description && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{channel.description}</p>}
+                </div>
+                <Button size="sm" variant="outline" disabled={channel.alreadyLead || added[channel.channelId] || add.isPending} onClick={() => add.mutate(channel)}>
+                  {channel.alreadyLead || added[channel.channelId] ? "In leads" : "Add as lead"}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
 function Field({ label, value, onChange, type = "text", required, inputMode, className }: { label: string; value: string; onChange: (value: string) => void; type?: string; required?: boolean; inputMode?: "numeric"; className?: string }) {
   const id = `field-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   return (
@@ -417,8 +497,9 @@ function Field({ label, value, onChange, type = "text", required, inputMode, cla
   );
 }
 
-function Approvals({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
+function Approvals({ userId, say, refreshAll, publishers }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void; publishers: string[] }) {
   const [filter, setFilter] = useState("pending");
+  const [schedules, setSchedules] = useState<Record<string, string>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [links, setLinks] = useState<Record<string, string>>({});
   const actions = useQuery<{ actions: Action[] }>({
@@ -430,6 +511,11 @@ function Approvals({ userId, say, refreshAll }: { userId: string; say: (text: st
     onSuccess: (result) => { say(`Saved: ${STATUS_LABELS[result.action.status] ?? result.action.status}.`); refreshAll(); },
     onError: (error) => say(errorMessage(error, "Could not update the item."), "error"),
   });
+  const publish = useMutation({
+    mutationFn: async (id: string) => (await apiRequest("POST", "/api/marketing/actions/publish", { id })).json(),
+    onSuccess: () => { say("Published."); refreshAll(); },
+    onError: (error) => { say(errorMessage(error, "Publishing failed."), "error"); refreshAll(); },
+  });
   const copy = async (text: string) => {
     try { await navigator.clipboard.writeText(text); say("Copied. Paste it on the platform, then mark it done here."); }
     catch { say("Copy failed. Select the text and copy it by hand.", "error"); }
@@ -439,7 +525,7 @@ function Approvals({ userId, say, refreshAll }: { userId: string; say: (text: st
     <div className="space-y-4">
       <select className={selectClass} aria-label="Filter approvals" value={filter} onChange={(event) => setFilter(event.target.value)}>
         <option value="pending">Waiting for approval</option>
-        <option value="approved">Approved, post by hand</option>
+        <option value="approved">Approved</option>
         <option value="executed">Done</option>
         <option value="rejected">Rejected</option>
         <option value="failed">Failed</option>
@@ -480,6 +566,26 @@ function Approvals({ userId, say, refreshAll }: { userId: string; say: (text: st
                   <Button size="sm" disabled={update.isPending} onClick={() => update.mutate({ id: action.id, status: "approved", ...(edits[action.id] !== undefined && edits[action.id] !== action.body ? { body: edits[action.id] } : {}) })}>
                     <Check className="mr-2 h-4 w-4" />Approve
                   </Button>
+                )}
+                {action.status === "approved" && action.platform && publishers.includes(action.platform) && (
+                  <>
+                    <Button size="sm" disabled={publish.isPending} onClick={() => { if (window.confirm(`Publish this post to ${PLATFORM_LABELS[action.platform!] ?? action.platform} now?`)) publish.mutate(action.id); }}>
+                      <Send className="mr-2 h-4 w-4" />{publish.isPending ? "Publishing…" : `Publish to ${PLATFORM_LABELS[action.platform] ?? action.platform}`}
+                    </Button>
+                    {action.publishAt ? (
+                      <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                        <CalendarClock className="h-4 w-4" />Scheduled for {formatDateTime(action.publishAt)}
+                        <Button size="sm" variant="ghost" onClick={() => update.mutate({ id: action.id, publishAt: null })}>Cancel schedule</Button>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-2">
+                        <Input type="datetime-local" className="w-56" aria-label="Publish at" value={schedules[action.id] ?? ""} onChange={(event) => setSchedules({ ...schedules, [action.id]: event.target.value })} />
+                        <Button size="sm" variant="outline" disabled={!schedules[action.id]} onClick={() => update.mutate({ id: action.id, publishAt: new Date(schedules[action.id]).toISOString() })}>
+                          <CalendarClock className="mr-2 h-4 w-4" />Schedule
+                        </Button>
+                      </span>
+                    )}
+                  </>
                 )}
                 {action.status === "approved" && (
                   <>
@@ -578,18 +684,65 @@ function ContentWriter({ say, refreshAll, aiAvailable, settings }: { say: (text:
   );
 }
 
-function Integrations({ userId }: { userId: string }) {
-  const integrations = useQuery<{ integrations: any[] }>({
+const CONNECTIONS: { provider: "google" | "linkedin"; label: string; covers: string }[] = [
+  { provider: "google", label: "Google", covers: "Search Console, Google Analytics 4 and YouTube search (read only)" },
+  { provider: "linkedin", label: "LinkedIn", covers: "Publishing approved posts to your own profile" },
+];
+
+function Integrations({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
+  const integrations = useQuery<{ integrations: any[]; connections: Record<string, { setupMissing: string | null; account: string | null; status: string }>; redirectUri: string }>({
     queryKey: ["/api/marketing/integrations", userId],
     queryFn: async () => (await apiRequest("GET", "/api/marketing/integrations")).json(),
   });
+  const connect = useMutation({
+    mutationFn: async (provider: string) => (await apiRequest("POST", "/api/marketing/oauth/start", { provider })).json(),
+    onSuccess: (result) => { window.location.assign(result.url); },
+    onError: (error) => say(errorMessage(error, "Could not start the connection."), "error"),
+  });
+  const disconnectMutation = useMutation({
+    mutationFn: async (provider: string) => (await apiRequest("POST", "/api/marketing/integrations/disconnect", { provider })).json(),
+    onSuccess: (result) => { say(result.revoked ? "Disconnected and access revoked." : "Disconnected. Also remove Subveris from the account's connected apps to be sure."); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not disconnect."), "error"),
+  });
   if (integrations.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (integrations.isError) return <p className="text-sm text-red-700">{errorMessage(integrations.error, "Integrations could not load.")}</p>;
+  const data = integrations.data!;
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">Accounts connect through each platform's own sign-in (OAuth). Subveris never asks for your passwords. The connect buttons arrive in Phase 2.</p>
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Connected accounts</CardTitle>
+          <CardDescription>You sign in on Google's or LinkedIn's own page. Subveris never sees your password; it stores an encrypted access token you can revoke at any time.</CardDescription>
+        </CardHeader>
+        <CardContent className="divide-y">
+          {CONNECTIONS.map((item) => {
+            const connection = data.connections?.[item.provider];
+            const connected = connection?.status === "connected";
+            const problem = connection?.status === "expired" || connection?.status === "error";
+            return (
+              <div key={item.provider} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="font-medium">{item.label}{connection?.account ? <span className="font-normal text-muted-foreground"> · {connection.account}</span> : null}</p>
+                  <p className="text-sm text-muted-foreground">{item.covers}</p>
+                  {connection?.setupMissing && <p className="text-xs text-amber-700">{connection.setupMissing}</p>}
+                  {problem && <p className="text-xs text-red-700">The connection {connection.status === "expired" ? "expired" : "has an error"}. Connect again.</p>}
+                </div>
+                <div className="flex gap-2">
+                  <Button size="sm" variant={connected ? "outline" : "default"} disabled={Boolean(connection?.setupMissing) || connect.isPending} onClick={() => connect.mutate(item.provider)}>
+                    <Link2 className="mr-2 h-4 w-4" />{connected ? "Reconnect" : problem ? "Connect again" : `Connect ${item.label}`}
+                  </Button>
+                  {(connected || problem) && (
+                    <Button size="sm" variant="ghost" className="text-red-700" onClick={() => { if (window.confirm(`Disconnect ${item.label}?`)) disconnectMutation.mutate(item.provider); }}>Disconnect</Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          <p className="pt-3 text-xs text-muted-foreground">Redirect URL to register in the Google and LinkedIn developer consoles: <code className="rounded bg-muted px-1">{data.redirectUri}</code></p>
+        </CardContent>
+      </Card>
       <div className="grid gap-3 md:grid-cols-2">
-        {integrations.data?.integrations.map((item) => {
+        {data.integrations.map((item) => {
           const state = INTEGRATION_STATUS[item.status] ?? INTEGRATION_STATUS.not_built;
           return (
             <Card key={item.provider}>
@@ -603,14 +756,178 @@ function Integrations({ userId }: { userId: string }) {
                 <p>{item.canDo}</p>
                 <p className="text-muted-foreground">Limit: {item.cannotDo}</p>
                 <p className="text-muted-foreground">Needs: {item.needs.join(", ")}</p>
-                {item.missingSecrets.length > 0 && item.status !== "manual_only" && (
+                {item.missingSecrets.length > 0 && !["manual_only", "connected", "not_built", "later_phase"].includes(item.status) && (
                   <p className="text-xs text-muted-foreground">Server secrets not set: {item.missingSecrets.join(", ")}</p>
                 )}
+                {item.lastError && item.status !== "connected" && <p className="text-xs text-red-700">{item.lastError}</p>}
               </CardContent>
             </Card>
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function ReportError({ error, fallback }: { error: unknown; fallback: string }) {
+  const status = (error as any)?.status;
+  return (
+    <p className="text-sm text-muted-foreground">
+      {errorMessage(error, fallback)}
+      {status === 409 && <> Open <span className="font-medium">Integrations</span> to connect it.</>}
+    </p>
+  );
+}
+
+function formatPercent(value: number) {
+  return `${(value * 100).toFixed(1)}%`;
+}
+
+function Analytics({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
+  const [days, setDays] = useState("28");
+  const report = <T,>(name: string, path: string) => ({
+    queryKey: [`/api/marketing/analytics/${name}`, userId, days],
+    queryFn: async (): Promise<T> => (await apiRequest("GET", `/api/marketing/analytics/${path}?days=${days}`)).json(),
+    retry: false,
+    staleTime: 10 * 60_000,
+  });
+  const gsc = useQuery<any>(report("search-console", "search-console"));
+  const ga = useQuery<any>(report("google-analytics", "google-analytics"));
+  const bing = useQuery<any>(report("bing", "bing"));
+  const task = useMutation({
+    mutationFn: async (item: any) => (await apiRequest("POST", "/api/marketing/actions", {
+      agent: "seo",
+      platform: "blog",
+      title: `SEO: ${item.query}`.slice(0, 200),
+      body: `${item.advice}\n\nImpressions: ${item.impressions}, clicks: ${item.clicks}, CTR: ${formatPercent(item.ctr)}, position: ${item.position.toFixed(1)} (last ${days} days).`,
+    })).json(),
+    onSuccess: () => { say("SEO task added to Approvals."); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not add the task."), "error"),
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2">
+        <Label htmlFor="analytics-days">Period</Label>
+        <select id="analytics-days" className={selectClass} value={days} onChange={(event) => setDays(event.target.value)}>
+          <option value="7">Last 7 days</option><option value="28">Last 28 days</option><option value="90">Last 90 days</option>
+        </select>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Google Search</CardTitle>
+          <CardDescription>{gsc.data ? `${gsc.data.site}, ${gsc.data.startDate} to ${gsc.data.endDate} (Search Console lags 3 days)` : "From Search Console"}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {gsc.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : gsc.isError ? <ReportError error={gsc.error} fallback="Search Console could not load." /> : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-4">
+                <Stat label="Clicks" value={gsc.data.totals.clicks} />
+                <Stat label="Impressions" value={gsc.data.totals.impressions} />
+                <Stat label="CTR" value={formatPercent(gsc.data.totals.ctr)} />
+                <Stat label="Average position" value={gsc.data.totals.position ? gsc.data.totals.position.toFixed(1) : "-"} />
+              </div>
+              <div>
+                <h3 className="mb-2 text-sm font-medium">Opportunities</h3>
+                {gsc.data.opportunities.length === 0 ? <p className="text-sm text-muted-foreground">None yet: a query needs at least 30 impressions in this period.</p> : (
+                  <ul className="space-y-2">
+                    {gsc.data.opportunities.map((item: any) => (
+                      <li key={item.query} className="flex flex-wrap items-start justify-between gap-2 rounded-md border p-3 text-sm">
+                        <div className="min-w-0 flex-1"><p className="font-medium">{item.query}</p><p className="text-muted-foreground">{item.advice}</p></div>
+                        <Button size="sm" variant="outline" disabled={task.isPending} onClick={() => task.mutate(item)}>Add as SEO task</Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <ReportTable title="Top queries" rows={gsc.data.queries} nameKey="query" />
+              <ReportTable title="Top pages" rows={gsc.data.pages} nameKey="page" />
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Visits (Google Analytics 4)</CardTitle>
+          <CardDescription>{ga.data ? `${ga.data.property.name}, last ${ga.data.days} days` : "From GA4. Only visitors who accepted analytics cookies are counted."}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {ga.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : ga.isError ? <ReportError error={ga.error} fallback="Google Analytics could not load." /> : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Stat label="Sessions" value={ga.data.totals.sessions} />
+                <Stat label="Users" value={ga.data.totals.users} />
+                <Stat label="Key events" value={ga.data.totals.keyEvents} />
+              </div>
+              <SimpleTable title="By channel" rows={ga.data.channels} />
+              <SimpleTable title="By source / medium" rows={ga.data.sources} />
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle className="text-base">Bing</CardTitle></CardHeader>
+        <CardContent>
+          {bing.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : bing.isError ? <ReportError error={bing.error} fallback="Bing could not load." /> : (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">{bing.data.totals.clicks} clicks from {bing.data.totals.impressions} impressions.</p>
+              <ReportTable title="Top queries" rows={bing.data.queries} nameKey="query" />
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function ReportTable({ title, rows, nameKey }: { title: string; rows: any[]; nameKey: string }) {
+  if (!rows?.length) return <p className="text-sm text-muted-foreground">{title}: no data for this period.</p>;
+  return (
+    <div className="overflow-x-auto">
+      <h3 className="mb-2 text-sm font-medium">{title}</h3>
+      <table className="w-full text-sm">
+        <thead className="border-b text-left text-muted-foreground">
+          <tr><th className="py-2 pr-3 font-medium">{nameKey === "page" ? "Page" : "Query"}</th><th className="py-2 pr-3 text-right font-medium">Clicks</th><th className="py-2 pr-3 text-right font-medium">Impressions</th><th className="py-2 pr-3 text-right font-medium">CTR</th><th className="py-2 text-right font-medium">Position</th></tr>
+        </thead>
+        <tbody>
+          {rows.slice(0, 20).map((row) => (
+            <tr key={row[nameKey]} className="border-b last:border-0">
+              <td className="max-w-[22rem] truncate py-2 pr-3" title={row[nameKey]}>{nameKey === "page" ? String(row[nameKey]).replace(/^https?:\/\/[^/]+/, "") || "/" : row[nameKey]}</td>
+              <td className="py-2 pr-3 text-right tabular-nums">{row.clicks}</td>
+              <td className="py-2 pr-3 text-right tabular-nums">{row.impressions}</td>
+              <td className="py-2 pr-3 text-right tabular-nums">{formatPercent(row.ctr)}</td>
+              <td className="py-2 text-right tabular-nums">{row.position ? row.position.toFixed(1) : "-"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SimpleTable({ title, rows }: { title: string; rows: { name: string; sessions: number; users: number; keyEvents: number }[] }) {
+  if (!rows?.length) return <p className="text-sm text-muted-foreground">{title}: no data for this period.</p>;
+  return (
+    <div className="overflow-x-auto">
+      <h3 className="mb-2 text-sm font-medium">{title}</h3>
+      <table className="w-full text-sm">
+        <thead className="border-b text-left text-muted-foreground">
+          <tr><th className="py-2 pr-3 font-medium">Name</th><th className="py-2 pr-3 text-right font-medium">Sessions</th><th className="py-2 pr-3 text-right font-medium">Users</th><th className="py-2 text-right font-medium">Key events</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.name} className="border-b last:border-0">
+              <td className="py-2 pr-3">{row.name}</td>
+              <td className="py-2 pr-3 text-right tabular-nums">{row.sessions}</td>
+              <td className="py-2 pr-3 text-right tabular-nums">{row.users}</td>
+              <td className="py-2 text-right tabular-nums">{row.keyEvents}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -682,5 +999,43 @@ function AuditLog({ userId }: { userId: string }) {
         </table>
       </CardContent>
     </Card>
+  );
+}
+
+/** Google and LinkedIn send the admin back here with ?code&state. The code goes to the API in a POST, never in a logged URL. */
+export function MarketingOAuthCallbackPage() {
+  usePageMeta({ title: "Connecting… | Subveris admin", description: "Restricted.", canonical: "https://subveris.com/marketing" });
+  const { user } = useAuth();
+  const [, navigate] = useLocation();
+  const [params] = useState(() => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search));
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const sent = useRef(false);
+
+  useEffect(() => {
+    const robots = document.head.querySelector("meta[name='robots']");
+    robots?.setAttribute("content", "noindex, nofollow");
+    // Remove the one-time code from the address bar and history.
+    window.history.replaceState(null, "", "/marketing/oauth/callback");
+  }, []);
+
+  useEffect(() => {
+    if (!user || sent.current) return;
+    sent.current = true;
+    apiRequest("POST", "/api/marketing/oauth/complete", { state: params.get("state"), code: params.get("code"), error: params.get("error") })
+      .then((response) => response.json())
+      .then((data) => setResult({ ok: true, text: `${data.provider === "google" ? "Google" : "LinkedIn"} is connected${data.accountLabel ? ` as ${data.accountLabel}` : ""}.` }))
+      .catch((error) => setResult({ ok: false, text: errorMessage(error, "The connection failed.") }));
+  }, [user, params]);
+
+  return (
+    <Shell>
+      <Card>
+        <CardHeader>
+          <CardTitle>{result ? (result.ok ? "Connected" : "Not connected") : user ? "Connecting…" : "Sign in first"}</CardTitle>
+          <CardDescription>{result?.text ?? (user ? "Saving the connection." : "Sign in with your admin account, then start the connection again.")}</CardDescription>
+        </CardHeader>
+        <CardContent><Button onClick={() => navigate("/marketing?tab=integrations")}>Back to Integrations</Button></CardContent>
+      </Card>
+    </Shell>
   );
 }

@@ -3,6 +3,26 @@
 // Kept free of Deno-only APIs so it can be unit tested with vitest.
 // Plan and limits: docs/marketing-platform-plan.md.
 
+export { decryptToken, encryptToken } from "./marketing-crypto.ts";
+import {
+  analyticsReport,
+  bingQueryReport,
+  ConnectionError,
+  type ConnectionContext,
+  completeOAuth,
+  disconnect,
+  type FetchLike,
+  GOOGLE_SCOPES,
+  type OAuthClient,
+  type OAuthProvider,
+  missingConnectionSetup,
+  oauthRedirectUri,
+  publishToLinkedIn,
+  searchConsoleReport,
+  searchYouTubeChannels,
+  startOAuth,
+} from "./marketing-connections.ts";
+
 type Json = (body: unknown, init?: ResponseInit) => Response;
 
 export const AGENTS = ["content", "social", "seo", "leads", "influencer", "email"] as const;
@@ -34,11 +54,23 @@ export interface MarketingContext {
   /** Names of server secrets that are set, used to show what an integration still needs. */
   configuredSecrets?: string[];
   now?: () => Date;
+  // ---- Phase 2 ----
+  fetch?: FetchLike;
+  /** MARKETING_TOKEN_KEY: 32 bytes, base64. Without it nothing can be connected. */
+  tokenKey?: string | null;
+  oauthClients?: Partial<Record<OAuthProvider, OAuthClient>>;
+  /** Where the admin page lives; the OAuth redirect URI is {appOrigin}/marketing/oauth/callback. */
+  appOrigin?: string;
+  /** True for the scheduled job request (x-api-key checked in index.ts). */
+  isJob?: boolean;
+  bing?: { apiKey: string; siteUrl: string } | null;
+  searchConsoleSite?: string | null;
+  ga4PropertyId?: string | null;
 }
 
 // ---------------------------------------------------------------------------
-// Integrations: what each one needs. Nothing here is "connected" until a token
-// row exists with status 'connected' (Phase 2 adds the OAuth flows).
+// Integrations: what each one needs. A platform shows "Connected" only when a
+// token row exists with status 'connected' and the needed permission was granted.
 // ---------------------------------------------------------------------------
 
 export interface IntegrationSpec {
@@ -48,35 +80,45 @@ export interface IntegrationSpec {
   cannotDo: string;
   needs: string[];
   secrets: string[];
-  phase: number;
+  /** built: works in this version. manual: kept by hand on purpose. planned: needs the platform's approval first. later: a later phase of this project. */
+  availability: "built" | "manual" | "planned" | "later";
+  /** OAuth connection it uses (one Google connection covers Search Console, GA4 and YouTube). */
+  connection?: OAuthProvider;
+  /** Permission the connection must include. */
+  scope?: string;
 }
 
+const GOOGLE_SECRETS = ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "MARKETING_TOKEN_KEY"];
+
 export const INTEGRATIONS: IntegrationSpec[] = [
-  { provider: "gemini", label: "Gemini (AI drafts)", canDo: "Writes post and message drafts for the approval queue.", cannotDo: "Never publishes or sends anything itself.", needs: ["GEMINI_API_KEY secret"], secrets: ["GEMINI_API_KEY"], phase: 1 },
-  { provider: "google_search_console", label: "Google Search Console", canDo: "Reads queries, clicks and positions for subveris.com.", cannotDo: "Cannot change rankings or submit pages in bulk.", needs: ["Google OAuth client id and secret", "Read-only Search Console scope"], secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], phase: 2 },
-  { provider: "google_analytics", label: "Google Analytics 4", canDo: "Reads visits and sign-ups by source.", cannotDo: "Read only.", needs: ["Google OAuth client id and secret", "GA4 property id"], secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], phase: 2 },
-  { provider: "youtube", label: "YouTube", canDo: "Finds channels on a topic through the Data API; reads your channel stats.", cannotDo: "No contact details from the API; no bulk comments.", needs: ["Google OAuth client id and secret", "YouTube Data API enabled"], secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], phase: 2 },
-  { provider: "linkedin", label: "LinkedIn", canDo: "Posts to your profile; Company Page posts after LinkedIn approves Community Management.", cannotDo: "No people search and no messaging through the API.", needs: ["LinkedIn developer app", "Community Management approval for page posts"], secrets: ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], phase: 2 },
-  { provider: "meta", label: "Facebook Page and Instagram", canDo: "Posts to your Page and Instagram business account; replies to people who wrote first.", cannotDo: "No user search and no cold DMs.", needs: ["Meta app", "Business verification", "App review for publishing"], secrets: ["META_APP_ID", "META_APP_SECRET", "MARKETING_TOKEN_KEY"], phase: 2 },
-  { provider: "x", label: "X", canDo: "Posts from your account.", cannotDo: "No cold DMs.", needs: ["Paid X API tier"], secrets: ["X_CLIENT_ID", "X_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], phase: 2 },
-  { provider: "tiktok", label: "TikTok", canDo: "Posts videos after TikTok audits the app.", cannotDo: "Unaudited apps can only post privately.", needs: ["TikTok developer app", "Content Posting API audit"], secrets: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], phase: 2 },
-  { provider: "reddit", label: "Reddit", canDo: "Kept manual: drafts only, you post them yourself.", cannotDo: "Automated promotion breaks subreddit rules; commercial API use needs Reddit's approval.", needs: ["Nothing: by hand only"], secrets: [], phase: 0 },
-  { provider: "bing_webmaster", label: "Bing Webmaster Tools", canDo: "Reads Bing search stats.", cannotDo: "Read only.", needs: ["Bing Webmaster API key"], secrets: ["BING_WEBMASTER_API_KEY"], phase: 2 },
-  { provider: "resend", label: "Email (Resend)", canDo: "Already sends product emails. Marketing email comes in Phase 3, only to people who opted in, plus one-to-one business outreach.", cannotDo: "No bulk cold email to consumers.", needs: ["RESEND_API_KEY secret (already used by reminders)"], secrets: ["RESEND_API_KEY"], phase: 3 },
-  { provider: "make", label: "Make", canDo: "Receives approved items through a webhook.", cannotDo: "Only what your Make scenario does.", needs: ["A Make webhook URL"], secrets: ["MAKE_WEBHOOK_URL"], phase: 2 },
+  { provider: "gemini", label: "Gemini (AI drafts)", canDo: "Writes post and message drafts for the approval queue.", cannotDo: "Never publishes or sends anything itself.", needs: ["GEMINI_API_KEY secret"], secrets: ["GEMINI_API_KEY"], availability: "built" },
+  { provider: "google_search_console", label: "Google Search Console", canDo: "Reads queries, clicks and positions for subveris.com and lists SEO opportunities.", cannotDo: "Read only: cannot change rankings.", needs: ["Google OAuth client", "Google Search Console API enabled"], secrets: GOOGLE_SECRETS, availability: "built", connection: "google", scope: GOOGLE_SCOPES.searchConsole },
+  { provider: "google_analytics", label: "Google Analytics 4", canDo: "Reads visits, users and key events by channel and source.", cannotDo: "Read only.", needs: ["Google OAuth client", "Google Analytics Data API and Admin API enabled"], secrets: GOOGLE_SECRETS, availability: "built", connection: "google", scope: GOOGLE_SCOPES.analytics },
+  { provider: "youtube", label: "YouTube", canDo: "Finds channels on a topic through the Data API, to add as creator leads.", cannotDo: "No contact details from the API; no comments or messages.", needs: ["Google OAuth client", "YouTube Data API v3 enabled"], secrets: GOOGLE_SECRETS, availability: "built", connection: "google", scope: GOOGLE_SCOPES.youtube },
+  { provider: "linkedin", label: "LinkedIn (your profile)", canDo: "Publishes approved posts to your own LinkedIn profile.", cannotDo: "No people search and no messaging. Company Page posts need LinkedIn's Community Management approval.", needs: ["LinkedIn developer app with 'Sign In with LinkedIn using OpenID Connect' and 'Share on LinkedIn'"], secrets: ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "linkedin", scope: "w_member_social" },
+  { provider: "bing_webmaster", label: "Bing Webmaster Tools", canDo: "Reads Bing search queries and clicks.", cannotDo: "Read only.", needs: ["Bing Webmaster API key"], secrets: ["BING_WEBMASTER_API_KEY"], availability: "built" },
+  { provider: "meta", label: "Facebook Page and Instagram", canDo: "Planned: posts to your Page and Instagram business account.", cannotDo: "No user search and no cold DMs.", needs: ["Meta app", "Business verification", "App review for pages_manage_posts and instagram_content_publish"], secrets: ["META_APP_ID", "META_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "planned" },
+  { provider: "x", label: "X", canDo: "Planned: posts from your account.", cannotDo: "No cold DMs.", needs: ["Paid X API tier"], secrets: ["X_CLIENT_ID", "X_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "planned" },
+  { provider: "tiktok", label: "TikTok", canDo: "Planned: posts videos once TikTok audits the app.", cannotDo: "Unaudited apps can only post privately.", needs: ["TikTok developer app", "Content Posting API audit"], secrets: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "planned" },
+  { provider: "reddit", label: "Reddit", canDo: "Kept manual: drafts only, you post them yourself.", cannotDo: "Automated promotion breaks subreddit rules; commercial API use needs Reddit's approval.", needs: ["Nothing: by hand only"], secrets: [], availability: "manual" },
+  { provider: "resend", label: "Email (Resend)", canDo: "Already sends product emails. Marketing email comes in Phase 3, only to people who opted in, plus one-to-one business outreach.", cannotDo: "No bulk cold email to consumers.", needs: ["RESEND_API_KEY secret (already used by reminders)"], secrets: ["RESEND_API_KEY"], availability: "later" },
+  { provider: "make", label: "Make", canDo: "Planned: receives approved items through a webhook.", cannotDo: "Only what your Make scenario does.", needs: ["A Make webhook URL"], secrets: ["MAKE_WEBHOOK_URL"], availability: "later" },
 ];
 
-/** Action types that have a working server-side executor. Empty in Phase 1. */
-export const CONNECTED_EXECUTORS: ReadonlySet<string> = new Set();
+/** Platforms the server can publish to, and the connection each needs. */
+export const PUBLISHERS: Record<string, OAuthProvider> = { linkedin: "linkedin" };
+/** Agents whose drafts can be published by a connected account. */
+const PUBLISHING_AGENTS: ReadonlySet<string> = new Set(["content", "social"]);
 
 export function integrationStatus(spec: IntegrationSpec, row: any | null, configuredSecrets: string[]) {
   const missingSecrets = spec.secrets.filter((secret) => !configuredSecrets.includes(secret));
-  let status: "connected" | "ready_to_connect" | "not_configured" | "manual_only" | "expired" | "error" | "not_built";
-  if (spec.phase === 0) status = "manual_only";
-  else if (spec.provider === "gemini") status = missingSecrets.length ? "not_configured" : "connected";
-  else if (row?.status === "connected") status = "connected";
+  let status: "connected" | "ready_to_connect" | "not_configured" | "manual_only" | "expired" | "error" | "not_built" | "later_phase" | "missing_permission";
+  if (spec.availability === "manual") status = "manual_only";
+  else if (spec.availability === "planned") status = "not_built";
+  else if (spec.availability === "later") status = "later_phase";
+  else if (spec.provider === "gemini" || spec.provider === "bing_webmaster") status = missingSecrets.length ? "not_configured" : "connected";
+  else if (row?.status === "connected") status = spec.scope && !(row.scopes ?? []).includes(spec.scope) ? "missing_permission" : "connected";
   else if (row?.status === "expired" || row?.status === "error") status = row.status;
-  else if (spec.phase > 1) status = "not_built";
   else status = missingSecrets.length ? "not_configured" : "ready_to_connect";
   return {
     provider: spec.provider,
@@ -85,7 +127,8 @@ export function integrationStatus(spec: IntegrationSpec, row: any | null, config
     cannotDo: spec.cannotDo,
     needs: spec.needs,
     missingSecrets,
-    phase: spec.phase,
+    availability: spec.availability,
+    connection: spec.connection ?? null,
     status,
     accountLabel: row?.account_label ?? null,
     connectedAt: row?.connected_at ?? null,
@@ -185,11 +228,13 @@ export function canTransition(from: string, to: string): boolean {
   return (ACTION_TRANSITIONS[from as ActionStatus] ?? []).includes(to as ActionStatus);
 }
 
-/** Automatic mode is only allowed for agents whose actions have a connected executor. */
-export function modeAllowed(agent: Agent, mode: ExecutionMode): { ok: true } | { ok: false; error: string } {
+/** Automatic mode is only allowed for agents that can publish through a connected account. */
+export function modeAllowed(agent: Agent, mode: ExecutionMode, connectedPublishers: string[] = []): { ok: true } | { ok: false; error: string } {
   if (mode !== "automatic") return { ok: true };
-  const hasExecutor = Array.from(CONNECTED_EXECUTORS).some((type) => type.startsWith(`${agent}:`));
-  if (!hasExecutor) {
+  if (!PUBLISHING_AGENTS.has(agent)) {
+    return { ok: false, error: `The ${agent} agent has nothing it can publish by itself, so Automatic is not available. Use Approval or Manual.` };
+  }
+  if (!connectedPublishers.length) {
     return { ok: false, error: `Automatic mode needs a connected account that can publish for the ${agent} agent. None is connected yet, so use Approval or Manual.` };
   }
   return { ok: true };
@@ -393,44 +438,6 @@ export function buildOutreachPrompt(lead: any, input: { goal: string; language?:
 }
 
 // ---------------------------------------------------------------------------
-// Token encryption for Phase 2 OAuth tokens (AES-GCM, 256-bit key in base64).
-// ---------------------------------------------------------------------------
-
-function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(value);
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  bytes.forEach((byte) => (binary += String.fromCharCode(byte)));
-  return btoa(binary);
-}
-
-async function importTokenKey(keyBase64: string): Promise<CryptoKey> {
-  const raw = base64ToBytes(keyBase64.trim());
-  if (raw.length !== 32) throw new Error("MARKETING_TOKEN_KEY must be 32 bytes in base64 (openssl rand -base64 32)");
-  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
-}
-
-export async function encryptToken(plain: string, keyBase64: string): Promise<string> {
-  const key = await importTokenKey(keyBase64);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plain)));
-  return `v1:${bytesToBase64(iv)}:${bytesToBase64(cipher)}`;
-}
-
-export async function decryptToken(value: string, keyBase64: string): Promise<string> {
-  const [version, ivPart, cipherPart] = value.split(":");
-  if (version !== "v1" || !ivPart || !cipherPart) throw new Error("Unknown token format");
-  const key = await importTokenKey(keyBase64);
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: base64ToBytes(ivPart) }, key, base64ToBytes(cipherPart));
-  return new TextDecoder().decode(plain);
-}
-
-// ---------------------------------------------------------------------------
 // Request handling
 // ---------------------------------------------------------------------------
 
@@ -526,12 +533,14 @@ function mapAction(row: any) {
     executedAt: row.executed_at,
     resultUrl: row.result_url,
     error: row.error,
+    publishAt: row.publish_at ?? null,
     createdAt: row.created_at,
   };
 }
 
 async function queueAction(ctx: MarketingContext, input: { agent: Agent; actionType: string; platform: string | null; title: string; body: string; leadId?: string | null; aiGenerated: boolean }) {
-  const execution = CONNECTED_EXECUTORS.has(`${input.agent}:${input.actionType}`) ? "connected" : "by_hand";
+  // "connected" = the server can publish this platform once its account is connected.
+  const execution = input.actionType === "post" && input.platform && PUBLISHERS[input.platform] ? "connected" : "by_hand";
   const { data, error } = await ctx.db
     .from("marketing_actions")
     .insert({
@@ -553,25 +562,124 @@ async function queueAction(ctx: MarketingContext, input: { agent: Agent; actionT
   return mapAction(data);
 }
 
+const INTEGRATION_COLUMNS = "provider, status, account_label, account_id, scopes, token_expires_at, last_error, connected_at, metadata";
+
+function connectionContext(ctx: MarketingContext): ConnectionContext {
+  return {
+    db: ctx.db,
+    userId: ctx.userId,
+    fetch: ctx.fetch ?? ((input, init) => fetch(input, init)),
+    tokenKey: ctx.tokenKey ?? null,
+    oauthClients: ctx.oauthClients ?? {},
+    appOrigin: ctx.appOrigin ?? "https://subveris.com",
+    now: () => (ctx.now ? ctx.now() : new Date()),
+  };
+}
+
+async function integrationRows(db: any): Promise<Map<string, any>> {
+  const { data, error } = await db.from("marketing_integrations").select(INTEGRATION_COLUMNS);
+  if (error) throw error;
+  return new Map((data ?? []).map((row: any) => [row.provider, row]));
+}
+
+function integrationList(ctx: MarketingContext, rows: Map<string, any>) {
+  return INTEGRATIONS.map((spec) => integrationStatus(spec, rows.get(spec.connection ?? spec.provider) ?? null, ctx.configuredSecrets ?? []));
+}
+
+/** Platforms (e.g. "linkedin") whose publishing account is connected right now. */
+function connectedPublishers(rows: Map<string, any>): string[] {
+  return Object.entries(PUBLISHERS)
+    .filter(([, provider]) => rows.get(provider)?.status === "connected")
+    .map(([platform]) => platform);
+}
+
+function startOfUtcDay(date: Date): string {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())).toISOString();
+}
+
+/** Publishes one approved action through its connected account. Records success or failure on the action. */
+async function publishAction(ctx: MarketingContext, row: any, trigger: "admin" | "automatic" | "schedule"): Promise<{ ok: boolean; action: any; error?: string; status?: number }> {
+  const now = ctx.now ? ctx.now() : new Date();
+  if (row.status !== "approved") return { ok: false, action: mapAction(row), error: "Only approved items can be published", status: 409 };
+  const provider = row.platform ? PUBLISHERS[row.platform] : undefined;
+  if (!provider || row.action_type !== "post") return { ok: false, action: mapAction(row), error: "Subveris cannot publish to this platform. Post it by hand.", status: 409 };
+  const settings = await getSettings(ctx.db);
+  const agent = (AGENTS as readonly string[]).includes(row.agent) ? (row.agent as Agent) : "content";
+  const { data: todayRows, error: countError } = await ctx.db.from("marketing_actions").select("id, execution").eq("status", "executed").eq("agent", agent).gte("executed_at", startOfUtcDay(now));
+  if (countError) throw countError;
+  const publishedToday = (todayRows ?? []).filter((item: any) => item.execution === "connected").length;
+  if (publishedToday >= settings[agent].dailyLimit) {
+    return { ok: false, action: mapAction(row), error: `The ${agent} agent already published ${publishedToday} posts today (limit ${settings[agent].dailyLimit}).`, status: 429 };
+  }
+
+  let update: Record<string, unknown>;
+  let failure: ConnectionError | null = null;
+  try {
+    const result = await publishToLinkedIn(connectionContext(ctx), row.body);
+    update = { status: "executed", execution: "connected", executed_at: now.toISOString(), result_url: result.url, error: null, publish_at: null, updated_at: now.toISOString() };
+  } catch (error) {
+    if (!(error instanceof ConnectionError)) throw error;
+    failure = error;
+    update = { status: "failed", error: error.message.slice(0, 2000), updated_at: now.toISOString() };
+  }
+  const { data, error } = await ctx.db.from("marketing_actions").update(update).eq("id", row.id).eq("status", "approved").select("*").maybeSingle();
+  if (error) throw error;
+  await audit(ctx, failure ? "action.publish_failed" : "action.published", "action", row.id, { platform: row.platform, trigger, error: failure?.message ?? null });
+  const action = mapAction(data ?? { ...row, ...update });
+  return failure ? { ok: false, action, error: failure.message, status: failure.status } : { ok: true, action };
+}
+
+function missingSetup(ctx: MarketingContext, provider: OAuthProvider): string | null {
+  return missingConnectionSetup(connectionContext(ctx), provider);
+}
+
+function clampDays(value: string | null): number {
+  const days = Number.parseInt(value ?? "28", 10);
+  return Number.isFinite(days) ? Math.min(90, Math.max(7, days)) : 28;
+}
+
 const LEAD_UPDATE_FIELDS = ["name", "kind", "email", "website", "platform", "handle", "audienceSize", "country", "topics", "notes", "lawfulBasis"] as const;
 
 export async function handleMarketingRequest(req: Request, pathname: string, url: URL, ctx: MarketingContext): Promise<Response | null> {
   if (pathname !== "/marketing" && !pathname.startsWith("/marketing/")) return null;
   const { db, json } = ctx;
   const method = req.method.toUpperCase();
+  const now = ctx.now ? ctx.now() : new Date();
+
+  // Scheduled job (GitHub Actions, x-api-key): publish approved posts whose time has come.
+  if (pathname === "/marketing/jobs/publish-due") {
+    if (!ctx.isJob) return json({ error: "Forbidden" }, { status: 403 });
+    if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+    if (!db) return json({ error: "Database unavailable" }, { status: 503 });
+    try {
+      const { data, error } = await db.from("marketing_actions").select("*").eq("status", "approved").lte("publish_at", now.toISOString()).order("publish_at", { ascending: true }).limit(20);
+      if (error) throw error;
+      const results = [];
+      for (const row of data ?? []) {
+        if (!row.publish_at) continue;
+        const result = await publishAction(ctx, row, "schedule");
+        // 429 = daily limit reached: it stays approved and goes out on a later run.
+        results.push({ id: row.id, ok: result.ok, skipped: result.status === 429, error: result.error ?? null });
+      }
+      return json({ checked: (data ?? []).length, published: results.filter((item) => item.ok).length, results });
+    } catch (error: any) {
+      console.error("[Marketing] Publish job failed:", error?.message || error);
+      return json({ error: "Publish job failed" }, { status: 500 });
+    }
+  }
+
   if (!ctx.userId) return json({ error: "Login required" }, { status: 401 });
   if (!isMarketingAdmin(ctx.userId, ctx.adminUserIds)) return json({ error: "Forbidden" }, { status: 403 });
   if (!db) return json({ error: "Database unavailable" }, { status: 503 });
-  const now = ctx.now ? ctx.now() : new Date();
 
   try {
     // ---- Overview -------------------------------------------------------
     if (pathname === "/marketing/overview" && method === "GET") {
-      const [leads, actions, settings, integrationRows] = await Promise.all([
+      const [leads, actions, settings, rows] = await Promise.all([
         db.from("marketing_leads").select("status, next_follow_up_at"),
         db.from("marketing_actions").select("status"),
         getSettings(db),
-        db.from("marketing_integrations").select("*"),
+        integrationRows(db),
       ]);
       if (leads.error) throw leads.error;
       if (actions.error) throw actions.error;
@@ -583,14 +691,14 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       }
       const actionCounts: Record<string, number> = {};
       for (const row of actions.data ?? []) actionCounts[row.status] = (actionCounts[row.status] ?? 0) + 1;
-      const rows = new Map((integrationRows.data ?? []).map((row: any) => [row.provider, row]));
-      const integrations = INTEGRATIONS.map((spec) => integrationStatus(spec, rows.get(spec.provider) ?? null, ctx.configuredSecrets ?? []));
+      const integrations = integrationList(ctx, rows);
       return json({
         leads: { total: (leads.data ?? []).length, byStatus: leadCounts, followUpsDue },
         actions: { byStatus: actionCounts },
         settings,
         ai: { available: Boolean(ctx.llm), provider: ctx.llm?.name ?? null, dailyLimit: AI_DAILY_CALL_LIMIT },
         integrations: { connected: integrations.filter((item) => item.status === "connected").length, total: integrations.length },
+        publishers: connectedPublishers(rows),
       });
     }
 
@@ -717,7 +825,99 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       await audit(ctx, "ai.draft", "content", null, { platform, agent });
       if (settings[agent].mode === "manual") return json({ draft: draft.text, queued: false });
       const action = await queueAction(ctx, { agent, actionType: "post", platform, title: topic, body: draft.text, aiGenerated: true });
+      if (settings[agent].mode === "automatic" && PUBLISHERS[platform]) {
+        const rows = await integrationRows(db);
+        if (connectedPublishers(rows).includes(platform)) {
+          const { data: approved, error: approveError } = await db.from("marketing_actions")
+            .update({ status: "approved", decided_at: now.toISOString(), decision_note: "Automatic mode", updated_at: now.toISOString() })
+            .eq("id", action.id).eq("status", "pending").select("*").maybeSingle();
+          if (approveError) throw approveError;
+          if (approved) {
+            await audit(ctx, "action.updated", "action", action.id, { from: "pending", to: "approved", automatic: true });
+            const published = await publishAction(ctx, approved, "automatic");
+            return json({ draft: draft.text, queued: true, automatic: true, published: published.ok, publishError: published.error ?? null, action: published.action }, { status: 201 });
+          }
+        }
+      }
       return json({ draft: draft.text, queued: true, action }, { status: 201 });
+    }
+
+    // ---- Connections (Phase 2) -----------------------------------------
+    if (pathname === "/marketing/oauth/start" && method === "POST") {
+      const body = await readBody(req);
+      const provider = body?.provider;
+      if (provider !== "google" && provider !== "linkedin") return json({ error: "Unknown platform" }, { status: 400 });
+      const authorizeUrl = await startOAuth(connectionContext(ctx), provider);
+      await audit(ctx, "connection.started", "integration", provider, {});
+      return json({ url: authorizeUrl, redirectUri: oauthRedirectUri(ctx.appOrigin ?? "https://subveris.com") });
+    }
+
+    if (pathname === "/marketing/oauth/complete" && method === "POST") {
+      const body = await readBody(req);
+      const state = typeof body?.state === "string" ? body.state.slice(0, 200) : "";
+      const code = typeof body?.code === "string" ? body.code.slice(0, 2000) : "";
+      if (!state || !code) {
+        const denied = typeof body?.error === "string" ? body.error.slice(0, 100) : null;
+        return json({ error: denied === "access_denied" ? "You cancelled the sign-in. Nothing was connected." : "The sign-in did not return a code. Start again." }, { status: 400 });
+      }
+      const result = await completeOAuth(connectionContext(ctx), { state, code });
+      await audit(ctx, "connection.connected", "integration", result.provider, { account: result.accountLabel, scopes: result.scopes });
+      return json({ connected: true, ...result });
+    }
+
+    if (pathname === "/marketing/integrations/disconnect" && method === "POST") {
+      const body = await readBody(req);
+      const provider = body?.provider;
+      if (provider !== "google" && provider !== "linkedin") return json({ error: "Unknown platform" }, { status: 400 });
+      const result = await disconnect(connectionContext(ctx), provider);
+      // Automatic mode depends on a connected publisher; fall back to approval.
+      if (provider === "linkedin") {
+        await db.from("marketing_settings").update({ mode: "approval", updated_by: ctx.userId, updated_at: now.toISOString() }).eq("mode", "automatic");
+      }
+      await audit(ctx, "connection.disconnected", "integration", provider, { revokedAtPlatform: result.revoked });
+      return json({ disconnected: true, revoked: result.revoked });
+    }
+
+    if (pathname === "/marketing/analytics/search-console" && method === "GET") {
+      return json(await searchConsoleReport(connectionContext(ctx), clampDays(url.searchParams.get("days")), ctx.searchConsoleSite ?? null));
+    }
+
+    if (pathname === "/marketing/analytics/google-analytics" && method === "GET") {
+      return json(await analyticsReport(connectionContext(ctx), clampDays(url.searchParams.get("days")), ctx.ga4PropertyId ?? null));
+    }
+
+    if (pathname === "/marketing/analytics/bing" && method === "GET") {
+      if (!ctx.bing?.apiKey) return json({ error: "Set the BING_WEBMASTER_API_KEY secret to read Bing data." }, { status: 503 });
+      return json(await bingQueryReport(connectionContext(ctx), ctx.bing.apiKey, ctx.bing.siteUrl, clampDays(url.searchParams.get("days"))));
+    }
+
+    if (pathname === "/marketing/youtube/search" && method === "POST") {
+      const body = await readBody(req);
+      const query = cleanText(body?.query, 100);
+      if (!query) return json({ error: "Write what the channels are about" }, { status: 400 });
+      const regionRaw = cleanText(body?.region, 2)?.toUpperCase() ?? null;
+      const region = regionRaw && /^[A-Z]{2}$/.test(regionRaw) ? regionRaw : null;
+      const channels = await searchYouTubeChannels(connectionContext(ctx), query, region);
+      const { data: existing, error } = await db.from("marketing_leads").select("website");
+      if (error) throw error;
+      const known = new Set((existing ?? []).map((row: any) => row.website).filter(Boolean));
+      await audit(ctx, "youtube.search", "lead", null, { query, region, results: channels.length });
+      return json({
+        channels: channels.map((channel) => {
+          const preview = scoreLead({ kind: "creator", audienceSize: channel.subscribers, country: channel.country, topics: [query], website: channel.url, source: "youtube_api" });
+          return { ...channel, score: preview.score, alreadyLead: known.has(channel.url) };
+        }),
+      });
+    }
+
+    if (pathname === "/marketing/actions/publish" && method === "POST") {
+      const body = await readBody(req);
+      if (!body || !isUuid(body.id)) return json({ error: "Invalid action id" }, { status: 400 });
+      const { data: row, error } = await db.from("marketing_actions").select("*").eq("id", body.id).maybeSingle();
+      if (error) throw error;
+      if (!row) return json({ error: "Action not found" }, { status: 404 });
+      const result = await publishAction(ctx, row, "admin");
+      return result.ok ? json({ published: true, action: result.action }) : json({ error: result.error, action: result.action }, { status: result.status ?? 502 });
     }
 
     // ---- Approval queue -------------------------------------------------
@@ -767,9 +967,6 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       if ("status" in body) {
         const next = String(body.status);
         if (!canTransition(current.status, next)) return json({ error: `A ${current.status} item cannot become ${next}` }, { status: 409 });
-        if (next === "executed" && current.execution === "connected") {
-          return json({ error: "Connected items are published by the scheduler, not marked by hand" }, { status: 409 });
-        }
         update.status = next;
         if (next === "approved" || next === "rejected") {
           update.decided_by = ctx.userId;
@@ -785,6 +982,20 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
         if (next === "failed") update.error = cleanText(body.note, 2000) ?? "Marked as failed";
       }
 
+      if ("publishAt" in body) {
+        const targetStatus = (update.status as string | undefined) ?? current.status;
+        if (body.publishAt === null || body.publishAt === "") update.publish_at = null;
+        else {
+          if (targetStatus !== "approved") return json({ error: "Only approved items can get a publish time" }, { status: 409 });
+          if (!current.platform || !PUBLISHERS[current.platform]) return json({ error: "Subveris cannot publish to this platform; post it by hand." }, { status: 409 });
+          const when = new Date(String(body.publishAt));
+          if (Number.isNaN(when.getTime())) return json({ error: "Invalid publish time" }, { status: 400 });
+          if (when.getTime() > now.getTime() + 90 * 86_400_000) return json({ error: "Schedule at most 90 days ahead" }, { status: 400 });
+          update.publish_at = when.toISOString();
+        }
+      }
+      if (update.status && update.status !== "approved") update.publish_at = null;
+
       const { data, error } = await db.from("marketing_actions").update(update).eq("id", body.id).eq("status", current.status).select("*").maybeSingle();
       if (error) throw error;
       if (!data) return json({ error: "This item changed meanwhile. Reload and try again." }, { status: 409 });
@@ -797,10 +1008,15 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
 
     // ---- Integrations, settings, audit ---------------------------------
     if (pathname === "/marketing/integrations" && method === "GET") {
-      const { data, error } = await db.from("marketing_integrations").select("provider, status, account_label, scopes, token_expires_at, last_error, connected_at");
-      if (error) throw error;
-      const rows = new Map((data ?? []).map((row: any) => [row.provider, row]));
-      return json({ integrations: INTEGRATIONS.map((spec) => integrationStatus(spec, rows.get(spec.provider) ?? null, ctx.configuredSecrets ?? [])) });
+      const rows = await integrationRows(db);
+      return json({
+        integrations: integrationList(ctx, rows),
+        connections: {
+          google: { setupMissing: missingSetup(ctx, "google"), account: rows.get("google")?.account_label ?? null, status: rows.get("google")?.status ?? "not_connected" },
+          linkedin: { setupMissing: missingSetup(ctx, "linkedin"), account: rows.get("linkedin")?.account_label ?? null, status: rows.get("linkedin")?.status ?? "not_connected" },
+        },
+        redirectUri: oauthRedirectUri(ctx.appOrigin ?? "https://subveris.com"),
+      });
     }
 
     if (pathname === "/marketing/settings" && method === "GET") {
@@ -814,7 +1030,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       const update: Record<string, unknown> = { agent, updated_by: ctx.userId, updated_at: now.toISOString() };
       if ("mode" in body!) {
         if (typeof body!.mode !== "string" || !(MODES as readonly string[]).includes(body!.mode)) return json({ error: "Unknown mode" }, { status: 400 });
-        const allowed = modeAllowed(agent as Agent, body!.mode as ExecutionMode);
+        const allowed = modeAllowed(agent as Agent, body!.mode as ExecutionMode, connectedPublishers(await integrationRows(db)));
         if (!allowed.ok) return json({ error: allowed.error }, { status: 409 });
         update.mode = body!.mode;
       }
@@ -838,6 +1054,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
 
     return json({ error: "Marketing endpoint not found" }, { status: 404 });
   } catch (error: any) {
+    if (error instanceof ConnectionError) return json({ error: error.message, expired: error.expired || undefined }, { status: error.status });
     const message = String(error?.message || error);
     console.error("[Marketing] Request failed:", message);
     if (error?.code === "42P01" || /relation .*marketing_.* does not exist|Could not find the table/i.test(message)) {

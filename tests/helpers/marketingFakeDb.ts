@@ -14,12 +14,13 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     marketing_settings: ["content", "social", "seo", "leads", "influencer", "email"].map((agent) => ({ agent, mode: "approval", daily_limit: 5 })),
     marketing_integrations: [],
     marketing_audit_log: [],
+    marketing_oauth_states: [],
   };
   const uuid = () => `00000000-0000-4000-8000-${String(++idCounter).padStart(12, "0")}`;
   const withDefaults = (table: string, row: Row): Row => {
     const now = new Date().toISOString();
     if (table === "marketing_leads") return { id: uuid(), status: "new", topics: [], score_reasons: [], created_at: now, updated_at: now, last_contacted_at: null, next_follow_up_at: null, ...row };
-    if (table === "marketing_actions") return { id: uuid(), created_at: now, updated_at: now, ...row };
+    if (table === "marketing_actions") return { id: uuid(), created_at: now, updated_at: now, publish_at: null, executed_at: null, ...row };
     if (table === "marketing_audit_log") return { id: ++idCounter, created_at: now, ...row };
     return { ...row };
   };
@@ -74,6 +75,9 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
       upsert: (row: Row, opts: { onConflict: string }) => { op = "upsert"; payload = row; onConflict = opts.onConflict; return query; },
       eq: (col: string, value: unknown) => { filters.push((row) => row[col] === value); return query; },
       in: (col: string, values: unknown[]) => { filters.push((row) => values.includes(row[col])); return query; },
+      lt: (col: string, value: any) => { filters.push((row) => row[col] != null && row[col] < value); return query; },
+      lte: (col: string, value: any) => { filters.push((row) => row[col] != null && row[col] <= value); return query; },
+      gte: (col: string, value: any) => { filters.push((row) => row[col] != null && row[col] >= value); return query; },
       order: (col: string, opts?: { ascending?: boolean }) => { orderBy.push({ col, asc: opts?.ascending !== false }); return query; },
       limit: (n: number) => { limit = n; return query; },
       single: async () => {

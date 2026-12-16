@@ -2117,7 +2117,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
       const userId = await extractUserId(req);
       const isPublicSecurityRoute = pathname === "/security/session";
       const isExtensionSessionRoute = pathname === "/security/extension-session";
-      const isAdminRenewalRoute = pathname === "/admin/renewal-checks" || pathname === "/admin/intelligence-alerts";
+      const isAdminRenewalRoute = pathname === "/admin/renewal-checks" || pathname === "/admin/intelligence-alerts" || pathname === "/marketing/jobs/publish-due";
       if (!userId && !isPublicSecurityRoute && !isExtensionSessionRoute && !isAdminRenewalRoute) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -2168,6 +2168,23 @@ runtimeDeno?.serve?.(async (req: Request) => {
       json: (body, init) => sendJson(body, init),
       configuredSecrets: Array.from(new Set(MARKETING_INTEGRATIONS.flatMap((spec) => spec.secrets)))
         .filter((name) => Boolean(runtimeDeno?.env?.get(name)?.trim())),
+      fetch: (input: string, init?: RequestInit) => fetch(input, init),
+      tokenKey: runtimeDeno?.env?.get("MARKETING_TOKEN_KEY")?.trim() || null,
+      oauthClients: {
+        google: runtimeDeno?.env?.get("GOOGLE_OAUTH_CLIENT_ID")?.trim() && runtimeDeno?.env?.get("GOOGLE_OAUTH_CLIENT_SECRET")?.trim()
+          ? { clientId: runtimeDeno.env.get("GOOGLE_OAUTH_CLIENT_ID").trim(), clientSecret: runtimeDeno.env.get("GOOGLE_OAUTH_CLIENT_SECRET").trim() }
+          : undefined,
+        linkedin: runtimeDeno?.env?.get("LINKEDIN_CLIENT_ID")?.trim() && runtimeDeno?.env?.get("LINKEDIN_CLIENT_SECRET")?.trim()
+          ? { clientId: runtimeDeno.env.get("LINKEDIN_CLIENT_ID").trim(), clientSecret: runtimeDeno.env.get("LINKEDIN_CLIENT_SECRET").trim() }
+          : undefined,
+      },
+      appOrigin: runtimeDeno?.env?.get("MARKETING_APP_ORIGIN")?.trim() || "https://subveris.com",
+      isJob: isAdminRequest(req, getAdminApiKey()),
+      bing: runtimeDeno?.env?.get("BING_WEBMASTER_API_KEY")?.trim()
+        ? { apiKey: runtimeDeno.env.get("BING_WEBMASTER_API_KEY").trim(), siteUrl: runtimeDeno?.env?.get("MARKETING_BING_SITE_URL")?.trim() || "https://subveris.com/" }
+        : null,
+      searchConsoleSite: runtimeDeno?.env?.get("MARKETING_GSC_SITE")?.trim() || null,
+      ga4PropertyId: runtimeDeno?.env?.get("MARKETING_GA4_PROPERTY_ID")?.trim() || null,
       llm: GEMINI_API_KEY
         ? {
             name: "gemini",

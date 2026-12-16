@@ -43,7 +43,7 @@ const APP_SHELL_ROUTES = new Set([
   // App pages without their own prerendered HTML: serve the noindex shell, not a copy of the homepage.
   '/cookies', '/affiliate',
   // Admin-only marketing workspace (noindex shell; the API checks MARKETING_ADMIN_USER_IDS).
-  '/marketing',
+  '/marketing', '/marketing/oauth/callback',
 ]);
 let DIST_PATH = path.join(__dirname, STATIC_DIR);
 if (!fs.existsSync(DIST_PATH)) {

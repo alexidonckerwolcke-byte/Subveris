@@ -159,7 +159,7 @@ describe("approval queue", () => {
     const generated = await call("POST", "/marketing/content/generate", { platform: "linkedin", topic: "Why we built Subveris without bank login", language: "en" });
     expect(generated.status).toBe(201);
     expect(generated.body.queued).toBe(true);
-    expect(generated.body.action).toMatchObject({ status: "pending", execution: "by_hand", aiGenerated: true, platform: "linkedin", agent: "content" });
+    expect(generated.body.action).toMatchObject({ status: "pending", execution: "connected", aiGenerated: true, platform: "linkedin", agent: "content" });
     expect(prompts[0]).toContain("Do not invent numbers");
     const id = generated.body.action.id;
 
@@ -228,13 +228,14 @@ describe("settings and integrations", () => {
     expect(integrations).toHaveLength(INTEGRATIONS.length);
     expect(integrations.filter((item: any) => item.status === "connected")).toHaveLength(0);
     expect(integrations.find((item: any) => item.provider === "reddit").status).toBe("manual_only");
-    expect(integrations.find((item: any) => item.provider === "linkedin").status).toBe("not_built");
+    expect(integrations.find((item: any) => item.provider === "linkedin").status).toBe("not_configured");
+    expect(integrations.find((item: any) => item.provider === "meta").status).toBe("not_built");
 
     const gemini = INTEGRATIONS.find((spec) => spec.provider === "gemini")!;
     expect(integrationStatus(gemini, null, ["GEMINI_API_KEY"]).status).toBe("connected");
     expect(integrationStatus(gemini, null, []).status).toBe("not_configured");
     const linkedin = INTEGRATIONS.find((spec) => spec.provider === "linkedin")!;
-    expect(integrationStatus(linkedin, { status: "connected", account_label: "Subveris" }, []).status).toBe("connected");
+    expect(integrationStatus(linkedin, { status: "connected", account_label: "Subveris", scopes: ["w_member_social"] }, []).status).toBe("connected");
   });
 
   it("overview counts leads, follow-ups and queue items", async () => {
