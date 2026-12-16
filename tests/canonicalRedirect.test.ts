@@ -45,6 +45,12 @@ describe("canonical redirects", () => {
     expect(canonicalRedirectLocation(req("/auth/callback/?code=x"))).toBeNull();
   });
 
+  it("drops the old _asset_reload parameter but keeps referral codes", () => {
+    expect(canonicalRedirectLocation(req("/?_asset_reload=1796947200032"))).toBe("https://subveris.com/");
+    expect(canonicalRedirectLocation(req("/?ref=Smol+Hunt&_asset_reload=1796947200032"))).toBe("https://subveris.com/?ref=Smol+Hunt");
+    expect(canonicalRedirectLocation(req("/?ref=Smol+Hunt"))).toBeNull();
+  });
+
   it("keeps the custom cancel tool out of search results", () => {
     expect(shouldNoindex("/cancel-custom?name=Foo")).toBe(true);
     expect(shouldNoindex("/cancel-netflix")).toBe(false);

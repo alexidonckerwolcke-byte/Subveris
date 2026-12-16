@@ -30,7 +30,11 @@ export function canonicalRedirectLocation({ method = 'GET', url = '/', headers =
   if (method !== 'GET' && method !== 'HEAD') return null;
   const host = requestHost(headers);
   const [pathPart, ...rest] = String(url || '/').split('?');
-  const query = rest.length ? `?${rest.join('?')}` : '';
+  const rawQuery = rest.join('?');
+  // Drop the old asset-reload cache buster; the rest of the query (e.g. ?ref=) stays.
+  const keptParams = rawQuery ? rawQuery.split('&').filter((part) => part && !/^_asset_reload(=|$)/.test(part)) : [];
+  const droppedParam = rawQuery !== '' && keptParams.length !== rawQuery.split('&').filter(Boolean).length;
+  const query = keptParams.length ? `?${keptParams.join('&')}` : '';
   if (pathPart.startsWith('/api/')) return null;
 
   const lowerPath = pathPart.toLowerCase();
@@ -42,7 +46,7 @@ export function canonicalRedirectLocation({ method = 'GET', url = '/', headers =
   // Files (with an extension) and the auth callback are left alone.
   const trailingSlash = pathPart.length > 1 && pathPart.endsWith('/')
     && !pathPart.startsWith('/auth/') && !/\.[a-z0-9]+\/+$/i.test(pathPart);
-  if (!isWww && !fixCase && !movedTo && !trailingSlash) return null;
+  if (!isWww && !fixCase && !movedTo && !trailingSlash && !droppedParam) return null;
   let path = movedTo || (fixCase ? lowerPath : pathPart);
   if (!movedTo && trailingSlash) path = path.replace(/\/+$/, '') || '/';
   return `https://${canonicalHost}${path || '/'}${query}`;

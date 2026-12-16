@@ -26,12 +26,12 @@ window.addEventListener("vite:preloadError", (event) => {
 
 	hasRetriedPreload = true;
 	recoveryStorage?.setItem(preloadRecoveryKey, String(Date.now()));
-	const url = new URL(window.location.href);
-	url.searchParams.set("_asset_reload", String(Date.now()));
-	window.location.replace(url.toString());
+	// The HTML is served with no-cache, so a plain reload fetches the new asset list.
+	// No extra query parameter: it created duplicate URLs that search engines indexed.
+	window.location.reload();
 });
 
-if (new URL(window.location.href).searchParams.has("_asset_reload")) {
+if (recoveryStorage?.getItem(preloadRecoveryKey)) {
 	window.setTimeout(() => recoveryStorage?.removeItem(preloadRecoveryKey), 30_000);
 }
 
