@@ -28,6 +28,12 @@ describe("canonical redirects", () => {
     expect(canonicalRedirectLocation(req("/auth/callback?code=AbC"))).toBeNull();
   });
 
+  it("moves the old product review address to /why-subveris", () => {
+    expect(canonicalRedirectLocation(req("/why-subveris-best-subscription-manager"))).toBe("https://subveris.com/why-subveris");
+    expect(canonicalRedirectLocation(req("/why-subveris-best-subscription-manager/", "www.subveris.com"))).toBe("https://subveris.com/why-subveris");
+    expect(canonicalRedirectLocation(req("/why-subveris"))).toBeNull();
+  });
+
   it("keeps the custom cancel tool out of search results", () => {
     expect(shouldNoindex("/cancel-custom?name=Foo")).toBe(true);
     expect(shouldNoindex("/cancel-netflix")).toBe(false);

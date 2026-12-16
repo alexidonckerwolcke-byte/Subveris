@@ -3,73 +3,58 @@ import { usePageMeta } from "@/lib/usePageMeta";
 import { Button } from "@/components/ui/button";
 import { cancelPages } from "@/components/cancel-page-helpers";
 import { ArrowRight } from "lucide-react";
-import { PRODUCT_POSITIONING } from "@/lib/product-positioning";
+
+const CHECKED_LABEL = "15 December 2026";
 
 const rankings = [
   {
     rank: 1,
     name: "Subveris",
-    bestFor: "Subscription tracking with usage and renewal review",
-    summary: PRODUCT_POSITIONING.description,
-    strengths: ["Cost-per-use insights", "Optimizer recommendations", "Usage tracking", "Family subscription management", "Cancel guides"],
-    pricing: "Free + paid plans",
+    bestFor: "Best for seeing which subscriptions you actually use",
+    summary: "Tracks what you pay and how often you use each subscription, without a bank login. Usage comes from an optional browser extension or your own logs, and the Savings Engine explains each suggestion with the numbers behind it.",
+    strengths: ["Cost per use and value scores", "Usage tracking (extension or manual)", "Renewal calendar", "Family plan with per-member spend", "Free cancellation guides"],
+    pricing: "Free for 3 subscriptions; Premium €7.99/month; Family €14.99/month",
   },
   {
     rank: 2,
     name: "Rocket Money",
-    bestFor: "Best for budget automation and bill tracking",
-    summary: "Strong bill management and cancellation support, especially for people who want a more automated subscription cleanup workflow.",
-    strengths: ["Bill monitoring", "Spending alerts", "Cancellation support"],
-    pricing: "Paid",
+    bestFor: "Best if you want someone to cancel for you",
+    summary: "Links your bank accounts and cards to find recurring charges. The free version lets you see and track subscriptions; Premium adds a concierge that contacts providers to cancel for you. Rocket Money says this usually takes 2 to 10 days and is not guaranteed.",
+    strengths: ["Finds subscriptions from linked accounts", "Cancellation concierge (Premium)", "Budgets and spending insights"],
+    pricing: "Free; Premium is pay-what-you-think-is-fair (about $7–$14/month)",
   },
   {
     rank: 3,
-    name: "Monarch Money",
-    bestFor: "Best for personal finance and household budgeting",
-    summary: "Excellent for managing subscriptions within a wider money plan, though it is less specialized for subscription-only optimization.",
-    strengths: ["Budgeting", "Cash flow planning", "Family-friendly dashboards"],
-    pricing: "Paid",
+    name: "Monarch",
+    bestFor: "Best for a full household budget",
+    summary: "A complete personal-finance app. It spots recurring charges once a merchant has charged you two or three times, and shows upcoming bills next to budgets, cash flow and net worth.",
+    strengths: ["Recurring charge detection", "Budgets and cash flow", "Shared household access"],
+    pricing: "$14.99/month or $99.99/year; 7-day free trial",
   },
   {
     rank: 4,
     name: "YNAB",
-    bestFor: "Best for zero-based budgeting and habit building",
-    summary: "Very strong for budgeting discipline, but not as purpose-built for recurring subscription optimization by itself.",
-    strengths: ["Budgeting system", "Goal planning", "Smoothing cash flow"],
-    pricing: "Paid",
+    bestFor: "Best for zero-based budgeting",
+    summary: "A budgeting method and app where every unit of income gets a job. Subscriptions are planned expenses inside your budget rather than a separate tracker, which suits people who want to change their money habits.",
+    strengths: ["Zero-based budgeting", "Goals and targets", "Bank import or manual entry"],
+    pricing: "$14.99/month or $109/year; 34-day free trial",
   },
   {
     rank: 5,
-    name: "Trim",
-    bestFor: "Best for automatic savings and bill negotiation",
-    summary: "Useful for negotiating bills and finding waste, but less transparent and less flexible than a full subscription optimization platform.",
-    strengths: ["Bill negotiation", "Savings automation", "Expense insights"],
-    pricing: "Paid",
-  },
-  {
-    rank: 6,
     name: "Bobby",
-    bestFor: "Best for simple recurring spend tracking",
-    summary: "A clean and simple choice for basic recurring cost tracking, especially for users who want a less complex setup.",
-    strengths: ["Simple tracking", "Recurring reminders", "Budget awareness"],
-    pricing: "Freemium",
+    bestFor: "Best free manual tracker for iPhone",
+    summary: "A simple iPhone app where you add subscriptions by hand and see what is due next. There is no bank connection. The app is free, with small one-time in-app purchases to lift limits.",
+    strengths: ["Manual entry, no bank login", "Upcoming payments overview", "One-time purchases, no subscription"],
+    pricing: "Free; optional in-app purchases from $0.99",
   },
-  {
-    rank: 7,
-    name: "Spendee",
-    bestFor: "Best for mobile-first budgeting",
-    summary: "A practical budgeting app that works well for day-to-day money management but is not as optimized for subscription-only reviews.",
-    strengths: ["Mobile budget management", "Shared wallets", "Expense categories"],
-    pricing: "Freemium",
-  },
-  {
-    rank: 8,
-    name: "DoNotPay",
-    bestFor: "Best for contesting charges and service cancellations",
-    summary: "Helpful when the problem is mainly bill negotiation or cancellation escalation, but it is not the broadest subscription optimization platform.",
-    strengths: ["Charge disputes", "Cancellation help", "Consumer support"],
-    pricing: "Paid",
-  },
+];
+
+const comparisonRows: Array<[string, string, string, string, string]> = [
+  ["Subveris", "Yes, up to 3 subscriptions", "No", "Yes, extension or manual logs", "No, step-by-step guides"],
+  ["Rocket Money", "Yes", "Yes", "No", "Yes, Premium concierge"],
+  ["Monarch", "No, 7-day trial", "Usually (manual accounts possible)", "No", "No"],
+  ["YNAB", "No, 34-day trial", "Optional", "No", "No"],
+  ["Bobby", "Yes (iPhone)", "No", "No", "No"],
 ];
 
 const faqs = [
@@ -82,26 +67,27 @@ const faqs = [
     answer: "A subscription-focused tool centers on individual recurring services, renewals, and value per use. A broader budgeting app may be a better fit when the main need is household cash flow, category budgets, or a wider view of accounts.",
   },
   {
-    question: "What makes a subscription optimizer good?",
-    answer: "The best tools make it easy to see what you pay, how often you use each service, whether it is underused, and whether it is worth keeping before the next renewal date.",
+    question: "Do I need to connect my bank to track subscriptions?",
+    answer: "No. Bank-linked apps such as Rocket Money and Monarch find charges automatically, but you can also add subscriptions by hand in Subveris, Bobby or YNAB. Manual tracking takes a few minutes up front and shares no bank data.",
   },
   {
     question: "Can I track subscriptions for free?",
-    answer: "Yes. Subveris offers a free tier for basic tracking and recurring spend visibility, with more advanced optimization features available on paid plans.",
+    answer: "Yes. Subveris tracks up to 3 subscriptions free, Rocket Money has a free version that lists subscriptions from linked accounts, and Bobby is a free manual tracker for iPhone. Monarch and YNAB are paid after a free trial.",
   },
 ];
 
 export default function BestSubscriptionTrackersPage() {
   usePageMeta({
-    title: "Subscription Tracker Comparison | Usage, Cost and Renewals | Subveris",
-    description: "Compare subscription tools by recurring-cost visibility, recorded usage, estimated cost per use, renewal management, and broader budgeting. This publisher-authored comparison includes Subveris.",
+    title: "Best Subscription Tracking Apps and Software (2026)",
+    description: "Compare Subveris, Rocket Money, Monarch, YNAB and Bobby on price, free plans, bank login, usage tracking and cancellation help. Checked December 2026.",
+    modifiedTime: "2026-12-15T00:00:00Z",
     canonical: "https://subveris.com/best-subscription-trackers",
   });
 
   const structuredData = {
     "@context": "https://schema.org",
     "@type": "ItemList",
-    name: "Best subscription trackers and optimizers",
+    name: "Best subscription tracking apps and software",
     description: "A publisher-authored comparison of subscription tracking, usage insights, cost-per-use estimates, renewal management, and broader budgeting tools.",
     itemListOrder: "Descending",
     numberOfItems: rankings.length,
@@ -139,6 +125,7 @@ export default function BestSubscriptionTrackersPage() {
             <span>Subveris</span>
           </Link>
           <nav aria-label="Page navigation" className="hidden gap-7 text-sm text-slate-600 sm:flex">
+            <a href="#comparison" className="hover:text-slate-950">Comparison</a>
             <a href="#rankings" className="hover:text-slate-950">Rankings</a>
             <a href="#methodology" className="hover:text-slate-950">Methodology</a>
             <a href="#faq" className="hover:text-slate-950">FAQ</a>
@@ -154,19 +141,44 @@ export default function BestSubscriptionTrackersPage() {
           <div className="max-w-3xl">
             <p className="text-sm font-semibold text-emerald-800">Subscription software guide</p>
             <h1 className="mt-4 text-4xl font-bold leading-tight tracking-tight text-slate-950 sm:text-5xl">
-              Compare subscription trackers by usage, cost, and renewal needs
+              Best subscription tracking apps and software, compared
             </h1>
             <p className="mt-5 max-w-2xl text-lg leading-8 text-slate-600">
-              Compare how tools help with recurring costs, recorded usage, cost-per-use estimates, renewal decisions, and broader budgeting. Subveris is included in this comparison and is the publisher's own product; see the methodology and limitations below.
+              Five subscription tracking tools compared on what they cost, whether they need your bank login, whether they show how much you use each service, and whether they cancel for you. Subveris is our own product; prices for the others come from their own websites and app listings.
             </p>
-            <p className="mt-5 text-sm text-slate-500">Reviewed October 2026 <span aria-hidden="true">·</span> 8 tools compared</p>
+            <p className="mt-5 text-sm text-slate-500">Prices checked {CHECKED_LABEL} <span aria-hidden="true">·</span> {rankings.length} tools compared</p>
+          </div>
+        </section>
+
+        <section id="comparison" className="mx-auto max-w-6xl scroll-mt-8 px-5 py-8 sm:px-8">
+          <h2 className="text-2xl font-bold tracking-tight text-slate-950">Subscription trackers side by side</h2>
+          <div className="mt-5 overflow-x-auto">
+            <table className="w-full min-w-[44rem] border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-300 text-xs uppercase text-slate-500">
+                  <th scope="col" className="py-3 pr-4 font-semibold">Tool</th>
+                  <th scope="col" className="py-3 pr-4 font-semibold">Free plan</th>
+                  <th scope="col" className="py-3 pr-4 font-semibold">Bank login needed</th>
+                  <th scope="col" className="py-3 pr-4 font-semibold">Shows how often you use each service</th>
+                  <th scope="col" className="py-3 font-semibold">Cancels for you</th>
+                </tr>
+              </thead>
+              <tbody>
+                {comparisonRows.map(([tool, ...cells]) => (
+                  <tr key={tool} className="border-b border-slate-200">
+                    <th scope="row" className="py-3 pr-4 font-semibold text-slate-950">{tool}</th>
+                    {cells.map((cell, index) => <td key={index} className="py-3 pr-4 text-slate-700">{cell}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
 
         <section id="rankings" className="mx-auto max-w-6xl scroll-mt-8 px-5 py-8 sm:px-8">
           <div className="mb-6 border-b border-slate-300 pb-4">
             <h2 className="text-2xl font-bold tracking-tight text-slate-950">Our rankings</h2>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Ranked for subscription visibility, value analysis, practical optimization tools, and suitability for different needs.</p>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Ranked for how well each tool helps you see, judge and cut subscriptions. The best choice depends on the job: see the notes under each tool.</p>
           </div>
           <div className="divide-y divide-slate-200 border-y border-slate-200">
             {rankings.map((item) => (
@@ -249,7 +261,7 @@ export default function BestSubscriptionTrackersPage() {
 
         <section className="mx-auto max-w-6xl border-t border-slate-200 px-5 py-8 sm:px-8">
           <p className="text-sm text-slate-600">
-            Read our <Link href="/why-subveris-best-subscription-manager" className="font-medium text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900">in-depth Subveris product review</Link> for more on privacy, usage insights, and renewal planning.
+            Read our <Link href="/why-subveris" className="font-medium text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900">in-depth Subveris product review</Link> for more on privacy, usage insights, and renewal planning.
           </p>
         </section>
 

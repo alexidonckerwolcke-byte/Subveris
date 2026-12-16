@@ -7,7 +7,6 @@ import { AuthModal } from "@/components/auth-modal";
 import { CookieSettingsLink } from "@/components/cookie-consent";
 import { BillingCycleToggle, type BillingCycle } from "@/components/billing-cycle-toggle";
 import { usePageMeta } from "@/lib/usePageMeta";
-import { PRODUCT_POSITIONING } from "@/lib/product-positioning";
 import { FEATURES, type FeatureId } from "@/lib/features";
 
 // Scroll reveal for the homepage sections.
@@ -250,8 +249,8 @@ const FAQS = [
 
 export default function HomePage() {
   usePageMeta({
-    title: "Subscription Tracker Without Bank Login | Subveris",
-    description: PRODUCT_POSITIONING.description,
+    title: "Subscription Tracker App Without Bank Login | Subveris",
+    description: "Track every subscription, see what you pay per month and year, how often you use each one and what to cancel. No bank login needed. Free plan.",
     canonical: "https://subveris.com/",
   });
 
@@ -609,7 +608,7 @@ export default function HomePage() {
           <span>© {new Date().getFullYear()} Subveris</span>
           <nav aria-label="Footer" className="flex flex-wrap gap-x-6 gap-y-3">
             <a href="/best-subscription-trackers" className="home-link">Subscription tracker rankings</a>
-            <a href="/why-subveris-best-subscription-manager" className="home-link">Subveris product review</a>
+            <a href="/why-subveris" className="home-link">Subveris product review</a>
             <a href="/terms" className="home-link">Terms</a>
             <a href="/privacy" className="home-link">Privacy</a>
             <a href="/security" className="home-link">Security</a>

@@ -70,7 +70,7 @@ try {
 
   const fallbackMetadata = {
     "/docs": {
-      title: "Subveris Documentation | Subscription Tracking and Optimization",
+      title: "Subveris Help Docs: Tracking, Usage and Savings",
       description: "Learn how Subveris tracks subscriptions, records usage, analyzes cost per use, and helps you manage renewals.",
     },
     "/contact": {
@@ -221,8 +221,8 @@ try {
       }));
       const structuredFaqs = faqSchema?.mainEntity || [];
 
-      if (visibleFaqs.length !== 3 || structuredFaqs.length !== 3) {
-        throw new Error(`${route} must render exactly three visible FAQ items and matching FAQ JSON-LD`);
+      if (visibleFaqs.length < 3 || structuredFaqs.length !== visibleFaqs.length) {
+        throw new Error(`${route} must render at least three visible FAQ items and matching FAQ JSON-LD`);
       }
       for (let index = 0; index < visibleFaqs.length; index += 1) {
         if (

@@ -1,0 +1,298 @@
+import { useState } from "react";
+import { Link } from "wouter";
+import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { AuthModal } from "@/components/auth-modal";
+import { CancelRelatedGuides } from "@/components/cancel-page-helpers";
+import { usePageMeta } from "@/lib/usePageMeta";
+
+export interface CancelGuideMethod {
+  /** Section heading, e.g. "Cancel on iPhone (Apple billing)". */
+  heading: string;
+  intro?: string;
+  steps: string[];
+  note?: string;
+}
+
+export interface CancelGuideSection {
+  heading: string;
+  paragraphs?: string[];
+  points?: string[];
+}
+
+export interface CancelGuideFaq {
+  question: string;
+  answer: string;
+}
+
+export interface CancelGuideSource {
+  label: string;
+  url: string;
+}
+
+export interface CancelGuide {
+  /** Path on subveris.com, e.g. "/cancel-tinder-gold". */
+  path: string;
+  /** Name used in breadcrumbs and structured data. */
+  productName: string;
+  badge: string;
+  /** Under 60 characters so Google shows it whole. */
+  title: string;
+  /** Under 160 characters. */
+  description: string;
+  h1: string;
+  /** One-paragraph answer shown first: what to do, in plain words. */
+  quickAnswer: string;
+  /** ISO date the steps were last checked against the official sources. */
+  lastChecked: string;
+  warning?: { heading: string; text: string };
+  /** First section tells readers how to find out who bills them. */
+  findBiller?: CancelGuideSection;
+  methods: CancelGuideMethod[];
+  afterCancel: CancelGuideSection;
+  extraSections?: CancelGuideSection[];
+  faqs: CancelGuideFaq[];
+  sources: CancelGuideSource[];
+  cta: string;
+  /** Show the related-guides block (off for the billing-provider guides that link elsewhere). */
+  showRelated?: boolean;
+}
+
+const SITE = "https://subveris.com";
+const PUBLISHED = "2025-06-01";
+
+const card = "rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur";
+
+export function formatGuideDate(iso: string) {
+  const [year, month, day] = iso.split("-").map(Number);
+  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  return `${day} ${months[month - 1]} ${year}`;
+}
+
+function sectionId(heading: string) {
+  return heading.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+function GuideSection({ section }: { section: CancelGuideSection }) {
+  return (
+    <section className={card} id={sectionId(section.heading)}>
+      <h2 className="text-2xl font-semibold tracking-tight">{section.heading}</h2>
+      {section.paragraphs?.map((text) => (
+        <p key={text} className="mt-3 text-base leading-8 text-slate-600">{text}</p>
+      ))}
+      {section.points && (
+        <ul className="mt-4 space-y-3">
+          {section.points.map((point) => (
+            <li key={point} className="flex gap-3 leading-7 text-slate-600">
+              <CheckCircle2 className="mt-1 h-4 w-4 flex-shrink-0 text-emerald-600" aria-hidden="true" />
+              <span>{point}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export function CancelGuideJsonLd({ guide }: { guide: CancelGuide }) {
+  const url = `${SITE}${guide.path}`;
+  const modified = `${guide.lastChecked}T00:00:00Z`;
+  const article = {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    headline: guide.h1,
+    description: guide.description,
+    url,
+    mainEntityOfPage: url,
+    datePublished: `${PUBLISHED}T00:00:00Z`,
+    dateModified: modified,
+    image: `${SITE}/assets/subveris-social-guides-1200x630.png`,
+    author: { "@type": "Organization", name: "Subveris", url: SITE },
+    publisher: { "@type": "Organization", name: "Subveris", url: SITE, logo: { "@type": "ImageObject", url: `${SITE}/assets/logo.png?v=3` } },
+    citation: guide.sources.map((source) => source.url),
+  };
+  const firstMethod = guide.methods[0];
+  const howTo = {
+    "@context": "https://schema.org",
+    "@type": "HowTo",
+    name: guide.h1,
+    description: guide.quickAnswer,
+    dateModified: modified,
+    step: firstMethod.steps.map((text, index) => ({
+      "@type": "HowToStep",
+      position: index + 1,
+      name: `Step ${index + 1}`,
+      text,
+      url: `${url}#${sectionId(firstMethod.heading)}`,
+    })),
+  };
+  const faq = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    dateModified: modified,
+    mainEntity: guide.faqs.map((item) => ({
+      "@type": "Question",
+      name: item.question,
+      acceptedAnswer: { "@type": "Answer", text: item.answer },
+    })),
+  };
+  const breadcrumb = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: SITE },
+      { "@type": "ListItem", position: 2, name: "Cancel subscriptions", item: `${SITE}/cancel-subscriptions` },
+      { "@type": "ListItem", position: 3, name: guide.productName, item: url },
+    ],
+  };
+  return (
+    <>
+      {[article, howTo, faq, breadcrumb].map((schema) => (
+        <script key={schema["@type"]} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />
+      ))}
+    </>
+  );
+}
+
+export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const canonical = `${SITE}${guide.path}`;
+
+  usePageMeta({
+    title: guide.title,
+    description: guide.description,
+    canonical,
+    image: `${SITE}/assets/subveris-social-guides-1200x630.png`,
+    author: "Subveris",
+    type: "guide",
+    publishedTime: `${PUBLISHED}T00:00:00Z`,
+    modifiedTime: `${guide.lastChecked}T00:00:00Z`,
+  });
+
+  return (
+    <main className="cancel-guide-page min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.14),_transparent_35%),linear-gradient(135deg,_#f8fffc_0%,_#f3f7f9_100%)] text-slate-900">
+      <div className="mx-auto flex max-w-4xl flex-col gap-8 px-4 py-10 sm:px-6 lg:px-8">
+        <nav aria-label="Breadcrumb" className="text-sm text-slate-600">
+          <Link href="/" className="underline-offset-4 hover:underline">Home</Link>
+          <span aria-hidden="true"> / </span>
+          <Link href="/cancel-subscriptions" className="underline-offset-4 hover:underline">Cancel subscriptions</Link>
+          <span aria-hidden="true"> / </span>
+          <span>{guide.productName}</span>
+        </nav>
+
+        <header className="rounded-[28px] border border-emerald-500/20 bg-white/80 p-8 shadow-[0_25px_80px_-30px_rgba(15,23,42,0.35)] backdrop-blur-xl">
+          <div className="inline-flex items-center rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-sm font-medium text-emerald-700">{guide.badge}</div>
+          <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-5xl">{guide.h1}</h1>
+          <div className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-5">
+            <p className="text-sm font-semibold uppercase tracking-wide text-emerald-800">Short answer</p>
+            <p className="mt-2 text-lg leading-8 text-slate-800">{guide.quickAnswer}</p>
+          </div>
+          <p className="mt-5 text-sm text-slate-600">
+            <strong>Last checked:</strong> <time dateTime={guide.lastChecked}>{formatGuideDate(guide.lastChecked)}</time>
+            {" · "}Checked against the official help pages listed under Sources. Menu names can differ slightly by country and app version.
+          </p>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className="inline-flex items-center justify-center rounded-full bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500"
+            >
+              Track my renewals free
+            </button>
+            <Link
+              href="/cancel-subscriptions"
+              className="inline-flex items-center justify-center rounded-full border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-100"
+            >
+              All cancellation guides
+            </Link>
+          </div>
+        </header>
+
+        {guide.methods.length > 1 && (
+          <nav aria-label="On this page" className={card}>
+            <h2 className="text-lg font-semibold">On this page</h2>
+            <ul className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+              {[...(guide.findBiller ? [guide.findBiller.heading] : []), ...guide.methods.map((method) => method.heading), guide.afterCancel.heading].map((heading) => (
+                <li key={heading}>
+                  <a href={`#${sectionId(heading)}`} className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800">{heading}</a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+
+        {guide.warning && (
+          <section className="rounded-[24px] border border-red-500/30 bg-amber-50/80 p-7">
+            <div className="flex gap-4">
+              <AlertCircle className="h-6 w-6 flex-shrink-0 text-amber-700" aria-hidden="true" />
+              <div>
+                <h2 className="text-xl font-semibold text-amber-950">{guide.warning.heading}</h2>
+                <p className="mt-2 text-base leading-8 text-amber-900">{guide.warning.text}</p>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {guide.findBiller && <GuideSection section={guide.findBiller} />}
+
+        {guide.methods.map((method) => (
+          <section key={method.heading} id={sectionId(method.heading)} className={card}>
+            <h2 className="text-2xl font-semibold tracking-tight">{method.heading}</h2>
+            {method.intro && <p className="mt-3 text-base leading-8 text-slate-600">{method.intro}</p>}
+            <ol className="mt-5 space-y-3 pl-5 text-slate-700">
+              {method.steps.map((step) => (
+                <li key={step} className="list-decimal pl-1 leading-7">{step}</li>
+              ))}
+            </ol>
+            {method.note && <p className="mt-4 rounded-xl bg-slate-100 px-4 py-3 text-sm leading-7 text-slate-700">{method.note}</p>}
+          </section>
+        ))}
+
+        <GuideSection section={guide.afterCancel} />
+        {guide.extraSections?.map((section) => <GuideSection key={section.heading} section={section} />)}
+
+        <section id="faq" className={card}>
+          <h2 className="text-2xl font-semibold tracking-tight">Frequently asked questions</h2>
+          <div className="mt-5 space-y-6">
+            {guide.faqs.map((faq) => (
+              <div key={faq.question}>
+                <h3 className="text-xl font-semibold tracking-tight text-slate-900">{faq.question}</h3>
+                <p className="mt-3 text-base leading-8 text-slate-600">{faq.answer}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className={card}>
+          <h2 className="text-2xl font-semibold tracking-tight">Sources</h2>
+          <p className="mt-3 text-sm leading-7 text-slate-600">
+            These steps were checked on <time dateTime={guide.lastChecked}>{formatGuideDate(guide.lastChecked)}</time> against the service's own help pages. Subveris is not affiliated with {guide.productName}. If a step no longer matches what you see, the official page below is the final word.
+          </p>
+          <ul className="mt-4 space-y-2 text-sm">
+            {guide.sources.map((source) => (
+              <li key={source.url}>
+                <a className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800" href={source.url} target="_blank" rel="noopener noreferrer">{source.label}</a>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {guide.showRelated !== false && <CancelRelatedGuides current={guide.path} />}
+        <CancelGuideJsonLd guide={guide} />
+
+        <section className="rounded-[32px] border border-emerald-500/20 bg-gradient-to-br from-emerald-700 via-emerald-600 to-teal-700 p-8 text-white shadow-[0_25px_90px_-35px_rgba(5,150,105,0.6)]">
+          <h2 className="text-3xl font-semibold tracking-tight">Never miss the next renewal date</h2>
+          <p className="mt-4 max-w-3xl text-lg leading-8 text-emerald-50">{guide.cta}</p>
+          <button
+            type="button"
+            onClick={() => setAuthModalOpen(true)}
+            className="mt-7 inline-flex items-center justify-center rounded-full bg-emerald-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500"
+          >
+            Create your free account
+          </button>
+        </section>
+      </div>
+
+      <AuthModal open={authModalOpen} onOpenChange={setAuthModalOpen} defaultTab="signup" />
+    </main>
+  );
+}

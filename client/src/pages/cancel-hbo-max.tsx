@@ -7,8 +7,8 @@ import { CancelRelatedGuides, CancelPageFaq, CancelPageJsonLd, getProductWhyCopy
 
 export default function CancelHBOMaxPage() {
           const meta = {
-            title: "How to cancel HBO Max subscription: stop recurring charges | Subveris",
-            description: "Cancel HBO Max the easy way, stop recurring billing, and keep access until your current plan period ends.",
+            title: "How to Cancel HBO Max Subscription",
+            description: "Cancel HBO Max on the website or through the app store, TV or phone provider that bills you, and keep watching until your billing period ends.",
             canonical: "https://subveris.com/cancel-hbo-max",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",

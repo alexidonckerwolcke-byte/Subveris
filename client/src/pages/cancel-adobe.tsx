@@ -41,8 +41,8 @@ export default function CancelAdobePage() {
   const [authDefaultTab, setAuthDefaultTab] = useState<'signin' | 'signup'>('signup');
   
           const meta = {
-            title: "How to cancel Adobe subscription: stop recurring charges | Subveris",
-            description: "Cancel Adobe and stop recurring fees with this step-by-step guide. Keep access until the end of your current billing period and avoid surprise renewals.",
+            title: "How to Cancel Adobe Subscription (and the Early Fee)",
+            description: "Cancel your Adobe plan in Manage Plan, check the early-cancellation fee on annual plans billed monthly, and see when your access ends.",
             canonical: "https://subveris.com/cancel-adobe",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",

@@ -122,7 +122,7 @@ export default function CancelCustomPage() {
           <Link href="/best-subscription-trackers" className="font-medium text-emerald-800 underline underline-offset-4 dark:text-emerald-300">
             Compare subscription trackers and optimizers
           </Link>
-          <Link href="/why-subveris-best-subscription-manager" className="font-medium text-emerald-800 underline underline-offset-4 dark:text-emerald-300">
+          <Link href="/why-subveris" className="font-medium text-emerald-800 underline underline-offset-4 dark:text-emerald-300">
             Read our Subveris product review
           </Link>
         </nav>

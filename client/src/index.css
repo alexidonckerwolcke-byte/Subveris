@@ -530,3 +530,16 @@ html.dark .cancel-guide-page .dark\:text-slate-300 {
 html.dark .cancel-guide-page .dark\:text-emerald-300 {
   color: #047857;
 }
+
+/* Guide pages stay light in dark mode; keep shared link tiles readable there too. */
+html.dark .cancel-guide-page .dark\:bg-slate-900\/60 {
+  background: #f8fafc;
+}
+
+html.dark .cancel-guide-page .dark\:border-slate-800 {
+  border-color: #e2e8f0;
+}
+
+html.dark .cancel-guide-page .dark\:hover\:bg-slate-800:hover {
+  background: #f1f5f9;
+}

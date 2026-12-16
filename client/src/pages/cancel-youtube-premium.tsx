@@ -36,8 +36,8 @@ const afterCancellation = [
 
 export default function CancelYouTubePremiumPage() {
   const meta = {
-            title: "How to cancel YouTube Premium: stop monthly charges | Subveris",
-            description: "Cancel YouTube Premium in minutes, avoid unwanted renewal fees, and confirm your plan ends at the correct billing date.",
+            title: "How to Cancel YouTube Premium in 3 Steps",
+            description: "Cancel YouTube Premium at youtube.com/paid_memberships or in the YouTube app, and keep Premium until the end of the billing period you paid for.",
             canonical: "https://subveris.com/cancel-youtube-premium",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",

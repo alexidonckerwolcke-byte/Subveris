@@ -36,8 +36,8 @@ const afterCancellation = [
 
 export default function CancelICloudPage() {
           const meta = {
-            title: "How to cancel iCloud+ subscription: stop storage charges | Subveris",
-            description: "Learn how to cancel iCloud+ storage, stop recurring charges, and decide whether you still need the upgraded storage plan.",
+            title: "How to Cancel iCloud+ Storage Subscription",
+            description: "Downgrade or cancel your iCloud+ storage plan on iPhone or iPad, and check your backups and photos fit the free storage before the plan ends.",
             canonical: "https://subveris.com/cancel-icloud",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",

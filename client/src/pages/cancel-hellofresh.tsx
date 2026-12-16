@@ -38,8 +38,8 @@ const outcomes = [
 
 export default function CancelHelloFreshPage() {
           const meta = {
-            title: "How to cancel HelloFresh subscription: stop recurring charges | Subveris",
-            description: "Cancel HelloFresh easily, avoid surprise recurring charges, and confirm the meal plan ends before the next delivery or renewal date.",
+            title: "How to Cancel HelloFresh Before the Next Delivery",
+            description: "Cancel your HelloFresh meal plan before the weekly cutoff so the next box isn't charged. Website and app steps, and what to check afterwards.",
             canonical: "https://subveris.com/cancel-hellofresh",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",

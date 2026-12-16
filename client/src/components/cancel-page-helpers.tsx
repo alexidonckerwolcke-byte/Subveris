@@ -19,9 +19,10 @@ export const cancelPages = [
   { href: "/cancel-xbox-game-pass", label: "Xbox Game Pass" },
   { href: "/cancel-audible", label: "Audible" },
   { href: "/cancel-readly", label: "Readly" },
-  { href: "/cancel-duolingo", label: "Duolingo Plus" },
+  { href: "/cancel-duolingo", label: "Super Duolingo" },
   { href: "/cancel-viaplay", label: "Viaplay" },
   { href: "/cancel-adobe", label: "Adobe" },
+  { href: "/cancel-chatgpt-plus", label: "ChatGPT Plus" },
   { href: "/cancel-custom", label: "Other subscriptions" },
 ];
 

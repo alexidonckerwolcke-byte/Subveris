@@ -3,6 +3,8 @@ import path from "path";
 
 const pagesDir = path.resolve("client/src/pages");
 const sitemapPath = path.resolve("client/public/sitemap.xml");
+// Date the public pages were last reviewed; update it when guides are re-checked.
+const LAST_MODIFIED = "2026-12-15";
 
 const commonUrls = [
   "/",
@@ -41,6 +43,7 @@ for (const url of urls) {
 
   lines.push("  <url>");
   lines.push(`    <loc>https://subveris.com${url}</loc>`);
+  lines.push(`    <lastmod>${LAST_MODIFIED}</lastmod>`);
   lines.push("  </url>");
 }
 

@@ -6,6 +6,9 @@ export const CANONICAL_HOST = 'subveris.com';
 // Pages that are tools or app views rather than content: served, but never indexed.
 const NOINDEX_PATHS = new Set(['/cancel-custom']);
 
+// Old addresses that moved permanently.
+const PATH_REDIRECTS = new Map([['/why-subveris-best-subscription-manager', '/why-subveris']]);
+
 function requestHost(headers = {}) {
   const forwarded = String(headers['x-forwarded-host'] || '').split(',')[0].trim();
   return String(forwarded || headers.host || '').toLowerCase().replace(/:\d+$/, '');
@@ -28,8 +31,9 @@ export function canonicalRedirectLocation({ method = 'GET', url = '/', headers =
   const fixCase = pathPart !== lowerPath && /^\/(cancel-|find-all-my-subscriptions|best-subscription-trackers|why-subveris)/i.test(pathPart);
   const isWww = host === `www.${canonicalHost}`;
 
-  if (!isWww && !fixCase) return null;
-  const path = fixCase ? lowerPath : pathPart;
+  const movedTo = PATH_REDIRECTS.get(lowerPath.replace(/\/+$/, ''));
+  if (!isWww && !fixCase && !movedTo) return null;
+  const path = movedTo || (fixCase ? lowerPath : pathPart);
   return `https://${canonicalHost}${path || '/'}${query}`;
 }
 

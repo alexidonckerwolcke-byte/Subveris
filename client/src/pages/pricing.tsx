@@ -30,7 +30,7 @@ interface Plan {
 export default function PricingPage() {
   usePageMeta({
     title: "Subveris Pricing: Free, Premium and Family Plans",
-    description: `Compare Subveris plans. ${PRODUCT_POSITIONING.description}`,
+    description: "Subveris pricing: Free for up to 3 subscriptions, Premium at €7.99/month for automatic usage tracking and savings, Family at €14.99/month.",
     canonical: "https://subveris.com/pricing",
   });
 

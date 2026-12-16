@@ -37,8 +37,8 @@ const afterCancellation = [
 
 export default function CancelDisneyPlusPage() {
           const meta = {
-            title: "How to cancel Disney Plus subscription: stop recurring charges | Subveris",
-            description: "Follow this Disney Plus cancellation guide to stop the recurring fee, avoid surprise renewals, and keep access until the end of your billing cycle.",
+            title: "How to Cancel Disney Plus Subscription (Disney+)",
+            description: "Cancel Disney+ on the website or through the app store or partner that bills you, and keep watching until the end of your billing period.",
             canonical: "https://subveris.com/cancel-disney-plus",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",

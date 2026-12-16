@@ -37,8 +37,8 @@ const reasons = [
 
 export default function CancelNetflixPage() {
           const meta = {
-            title: "How to Cancel Netflix (Web, iPhone, Android) | Subveris",
-            description: "Follow our step-by-step guide to cancel Netflix, avoid surprise renewals, and keep access until your current billing period ends.",
+            title: "How to Cancel Your Netflix Membership: Step by Step",
+            description: "Cancel your Netflix membership in Account settings, see when your access ends, and what to do if your phone or TV provider bills you for Netflix.",
             canonical: "https://subveris.com/cancel-netflix",
             image: "https://subveris.com/assets/logo.png?v=3",
             author: "Subveris",
@@ -55,7 +55,7 @@ export default function CancelNetflixPage() {
         <header className="rounded-[28px] border border-emerald-500/20 bg-white/80 p-8 shadow-[0_25px_80px_-30px_rgba(15,23,42,0.35)] backdrop-blur-xl dark:border-emerald-400/20 dark:bg-slate-900/70">
           <div className="inline-flex items-center rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-sm font-medium text-emerald-700 dark:text-emerald-300">{getProductBadge("Netflix")}</div>
           <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-5xl">
-            How to Cancel Netflix (Web, iPhone, Android)
+            How to cancel your Netflix membership
           </h1>
           <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600 dark:text-slate-300">
             {getProductIntro("Netflix")}
