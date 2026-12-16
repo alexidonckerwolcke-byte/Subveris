@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Bot, CalendarClock, Check, Copy, ExternalLink, Link2, Mail, Play, RotateCw, Search, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, Bot, CalendarClock, Check, Copy, Download, ExternalLink, Film, Link2, Mail, Play, RotateCw, Search, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,6 +34,8 @@ const PLATFORM_LABELS: Record<string, string> = {
   linkedin: "LinkedIn", x: "X", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok", reddit: "Reddit",
   youtube: "YouTube Shorts", blog: "Blog outline", newsletter: "Newsletter", email: "Email",
 };
+/** Where a reel goes: the item's platform, said for a video. */
+const REEL_LABELS: Record<string, string> = { tiktok: "TikTok", instagram: "Instagram Reels", facebook: "Facebook Reels", youtube: "YouTube Shorts" };
 const INTEGRATION_STATUS: Record<string, { label: string; tone: string }> = {
   connected: { label: "Connected", tone: "bg-emerald-100 text-emerald-800 border-emerald-200" },
   ready_to_connect: { label: "Ready to connect", tone: "bg-sky-100 text-sky-800 border-sky-200" },
@@ -142,6 +144,7 @@ export default function MarketingAdminPage() {
 
   const data = overview.data;
   const publishers: string[] = data?.publishers ?? [];
+  const reelPublishers: string[] = data?.reelPublishers ?? [];
   return (
     <Shell>
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -181,7 +184,7 @@ export default function MarketingAdminPage() {
         <TabsContent value="phone"><PhonePanel userId={user.id} say={say} /></TabsContent>
         <TabsContent value="results"><Results userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="leads"><Leads userId={user.id} say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} /></TabsContent>
-        <TabsContent value="approvals"><Approvals userId={user.id} say={say} refreshAll={refreshAll} publishers={publishers} /></TabsContent>
+        <TabsContent value="approvals"><Approvals userId={user.id} say={say} refreshAll={refreshAll} publishers={publishers} reelPublishers={reelPublishers} /></TabsContent>
         <TabsContent value="content"><ContentWriter say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} settings={data?.settings} /></TabsContent>
         <TabsContent value="agents"><Agents userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="email"><EmailPanel userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
@@ -789,7 +792,7 @@ function Field({ label, value, onChange, type = "text", required, inputMode, cla
   );
 }
 
-function Approvals({ userId, say, refreshAll, publishers }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void; publishers: string[] }) {
+function Approvals({ userId, say, refreshAll, publishers, reelPublishers }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void; publishers: string[]; reelPublishers: string[] }) {
   const [filter, setFilter] = useState("pending");
   const [schedules, setSchedules] = useState<Record<string, string>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
@@ -805,7 +808,7 @@ function Approvals({ userId, say, refreshAll, publishers }: { userId: string; sa
   });
   const publish = useMutation({
     mutationFn: async (id: string) => (await apiRequest("POST", "/api/marketing/actions/publish", { id })).json(),
-    onSuccess: () => { say("Published."); refreshAll(); },
+    onSuccess: (result: any) => { say(result?.action?.metadata?.publishNote ?? "Published."); refreshAll(); },
     onError: (error) => { say(errorMessage(error, "Publishing failed."), "error"); refreshAll(); },
   });
   const sendEmail = useMutation({
@@ -845,12 +848,15 @@ function Approvals({ userId, say, refreshAll, publishers }: { userId: string; sa
       ) : actions.data.actions.map((action) => {
         const editable = action.status === "pending" || action.status === "failed";
         const text = edits[action.id] ?? action.body;
+        const reel = action.actionType === "reel";
+        const platformLabel = reel ? REEL_LABELS[action.platform ?? ""] ?? action.platform : PLATFORM_LABELS[action.platform ?? ""] ?? action.platform;
+        const canPublish = Boolean(action.platform) && (reel ? reelPublishers.includes(action.platform!) : publishers.includes(action.platform!));
         return (
           <Card key={action.id}>
             <CardHeader className="pb-2">
               <div className="flex flex-wrap items-center gap-2">
                 <CardTitle className="text-base">{action.title}</CardTitle>
-                <Badge variant="outline" className="font-normal">{PLATFORM_LABELS[action.platform ?? ""] ?? action.platform ?? "No platform"}</Badge>
+                <Badge variant="outline" className="font-normal">{reel && <Film className="mr-1 h-3 w-3" />}{platformLabel ?? "No platform"}</Badge>
                 <Badge variant="outline" className="font-normal">{AGENT_LABELS[action.agent] ?? action.agent}</Badge>
                 {action.aiGenerated && <Badge variant="secondary" className="font-normal">AI draft: check facts</Badge>}
                 <Badge className="font-normal">{STATUS_LABELS[action.status] ?? action.status}</Badge>
@@ -882,6 +888,18 @@ function Approvals({ userId, say, refreshAll, publishers }: { userId: string; sa
                   </div>
                 </div>
               )}
+              {reel && typeof action.metadata?.videoUrl === "string" && (
+                <div className="flex flex-wrap items-end gap-3">
+                  <video src={action.metadata.videoUrl} controls preload="metadata" playsInline className="h-64 w-36 rounded-md border bg-black object-contain" aria-label={`Video: ${action.title}`} />
+                  <div className="space-y-2 text-xs text-muted-foreground">
+                    {action.metadata.durationSec ? <p>{Math.round(Number(action.metadata.durationSec))} seconds, 1080×1920</p> : null}
+                    <a className="inline-flex items-center gap-1 underline" href={action.metadata.videoUrl} download target="_blank" rel="noreferrer noopener"><Download className="h-3 w-3" />Download the video</a>
+                    {action.platform === "tiktok" && <p className="max-w-xs">{action.metadata.tiktokInbox ? "Sent to your TikTok inbox. Open TikTok, paste the caption and tap Post." : "TikTok puts the video in your inbox; you paste the caption and tap Post in the app."}</p>}
+                    {action.metadata.igContainerId && action.status === "approved" && <p className="max-w-xs">Instagram is processing the video. It is published within the hour.</p>}
+                    {action.metadata.publishNote && <p className="max-w-xs text-amber-700">{action.metadata.publishNote}</p>}
+                  </div>
+                </div>
+              )}
               {action.error && <p className="text-sm text-red-700">{action.error}</p>}
               {action.resultUrl && <a className="inline-flex items-center gap-1 text-sm underline" href={action.resultUrl} target="_blank" rel="noreferrer noopener">View the post<ExternalLink className="h-3 w-3" /></a>}
               <div className="flex flex-wrap gap-2">
@@ -893,10 +911,10 @@ function Approvals({ userId, say, refreshAll, publishers }: { userId: string; sa
                     <Check className="mr-2 h-4 w-4" />Approve
                   </Button>
                 )}
-                {action.status === "approved" && action.platform && publishers.includes(action.platform) && (
+                {action.status === "approved" && canPublish && (
                   <>
-                    <Button size="sm" disabled={publish.isPending} onClick={() => { if (window.confirm(`Publish this post to ${PLATFORM_LABELS[action.platform!] ?? action.platform} now?`)) publish.mutate(action.id); }}>
-                      <Send className="mr-2 h-4 w-4" />{publish.isPending ? "Publishing…" : `Publish to ${PLATFORM_LABELS[action.platform] ?? action.platform}`}
+                    <Button size="sm" disabled={publish.isPending} onClick={() => { if (window.confirm(`Publish this ${reel ? "video" : "post"} to ${platformLabel} now?`)) publish.mutate(action.id); }}>
+                      <Send className="mr-2 h-4 w-4" />{publish.isPending ? "Publishing…" : `Publish to ${platformLabel}`}
                     </Button>
                     {action.publishAt ? (
                       <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
@@ -1029,15 +1047,16 @@ function ContentWriter({ say, refreshAll, aiAvailable, settings }: { say: (text:
   );
 }
 
-const CONNECTIONS: { provider: "google" | "linkedin" | "facebook" | "x" | "tiktok"; label: string; covers: string }[] = [
-  { provider: "google", label: "Google", covers: "Search Console, Google Analytics 4 and YouTube search (read only)" },
+const CONNECTIONS: { provider: "google" | "linkedin" | "facebook" | "instagram" | "x" | "tiktok"; label: string; covers: string }[] = [
+  { provider: "google", label: "Google", covers: "Search Console, Google Analytics 4, YouTube search and uploading reels as YouTube Shorts" },
   { provider: "linkedin", label: "LinkedIn", covers: "Publishing approved posts to your own profile" },
-  { provider: "facebook", label: "Facebook", covers: "Publishing approved posts to your Facebook Page" },
+  { provider: "facebook", label: "Facebook", covers: "Publishing approved posts and reels to your Facebook Page" },
+  { provider: "instagram", label: "Instagram", covers: "Publishing reels to your Instagram business or creator account (linked to your Facebook Page)" },
   { provider: "x", label: "X", covers: "Publishing approved posts from your X account (uses your X API credits)" },
-  { provider: "tiktok", label: "TikTok", covers: "Sending photo posts to your TikTok inbox; you add a sound and tap Post in the app" },
+  { provider: "tiktok", label: "TikTok", covers: "Sending photo posts and reels to your TikTok inbox; you add the caption or a sound and tap Post in the app" },
 ];
 
-const PROVIDER_NAMES: Record<string, string> = { google: "Google", linkedin: "LinkedIn", facebook: "Facebook", x: "X", tiktok: "TikTok" };
+const PROVIDER_NAMES: Record<string, string> = { google: "Google", linkedin: "LinkedIn", facebook: "Facebook", instagram: "Instagram", x: "X", tiktok: "TikTok" };
 
 function Integrations({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
   const integrations = useQuery<{ integrations: any[]; connections: Record<string, { setupMissing: string | null; account: string | null; status: string; lastError?: string | null }>; facebookPages?: { selected: string | null; pages: { id: string; name: string }[] }; redirectUri: string }>({
@@ -1067,7 +1086,7 @@ function Integrations({ userId, say, refreshAll }: { userId: string; say: (text:
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Connected accounts</CardTitle>
-          <CardDescription>You sign in on the platform's own page (Google, LinkedIn, Facebook, X or TikTok). Subveris never sees your password; it stores an encrypted access token you can revoke at any time.</CardDescription>
+          <CardDescription>You sign in on the platform's own page (Google, LinkedIn, Facebook, Instagram, X or TikTok). Subveris never sees your password; it stores an encrypted access token you can revoke at any time.</CardDescription>
         </CardHeader>
         <CardContent className="divide-y">
           {CONNECTIONS.map((item) => {
@@ -1711,6 +1730,7 @@ const TASK_LABELS: Record<string, string> = {
   facebook_post: "Facebook post",
   x_post: "X post",
   tiktok_post: "TikTok post",
+  reel: "Reel (short video)",
   newsletter: "Newsletter",
   follow_ups: "Follow-ups to leads",
   first_messages: "First messages to new leads",
@@ -1745,8 +1765,15 @@ type AutopilotConfigView = {
   enabled: boolean; hold: boolean; autoNewsletter: boolean; autoLimits: boolean; digest: boolean;
   postsPerWeek: number; newsletterEveryDays: number; aiCallsPerRun: number; language: string; topics: string[]; channels: string[];
   seoPages: boolean; seoPagesPerWeek: number; pageTopics: string[]; aiVisibility: boolean; visibilityQuestions: string[];
+  reels?: boolean; reelsPerWeek?: number; reelChannels?: string[];
 };
-type AutopilotForm = { postsPerWeek: string; newsletterEveryDays: string; aiCallsPerRun: string; language: string; topics: string; seoPagesPerWeek: string; pageTopics: string; visibilityQuestions: string };
+type AutopilotForm = { postsPerWeek: string; newsletterEveryDays: string; aiCallsPerRun: string; language: string; topics: string; seoPagesPerWeek: string; pageTopics: string; visibilityQuestions: string; reelsPerWeek: string };
+const REEL_CHANNELS = [
+  { id: "tiktok", label: "TikTok", connected: "Connected: the video goes to your TikTok inbox. You paste the caption and tap Post." },
+  { id: "instagram", label: "Instagram Reels", connected: "Connected: published on your Instagram account." },
+  { id: "facebook", label: "Facebook Reels", connected: "Connected: published on your Facebook Page." },
+  { id: "youtube", label: "YouTube Shorts", connected: "Connected: uploaded to your channel. Google keeps API uploads private until it audits the app; make them public in YouTube Studio." },
+] as const;
 
 function autopilotForm(config: AutopilotConfigView): AutopilotForm {
   return {
@@ -1754,6 +1781,7 @@ function autopilotForm(config: AutopilotConfigView): AutopilotForm {
     // An api function deployed before a setting existed leaves it out: fall back to the defaults.
     language: config.language ?? "en", topics: (config.topics ?? []).join("\n"), seoPagesPerWeek: String(config.seoPagesPerWeek ?? 2),
     pageTopics: (config.pageTopics ?? []).join("\n"), visibilityQuestions: (config.visibilityQuestions ?? []).join("\n"),
+    reelsPerWeek: String(config.reelsPerWeek ?? 2),
   };
 }
 const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -1764,8 +1792,9 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
     queryFn: async () => (await apiRequest("GET", "/api/marketing/autopilot")).json(),
   });
   const [form, setForm] = useState<AutopilotForm | null>(null);
-  const [choice, setChoice] = useState<Partial<Record<"enabled" | "autoNewsletter" | "autoLimits" | "digest" | "linkedin" | "seoPages" | "aiVisibility", boolean>>>({});
+  const [choice, setChoice] = useState<Partial<Record<"enabled" | "autoNewsletter" | "autoLimits" | "digest" | "linkedin" | "seoPages" | "aiVisibility" | "reels", boolean>>>({});
   const [channelChoice, setChannelChoice] = useState<string[] | null>(null);
+  const [reelChannelChoice, setReelChannelChoice] = useState<string[] | null>(null);
   const config: AutopilotConfigView | undefined = page.data?.config;
 
   useEffect(() => {
@@ -1781,9 +1810,10 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
       else say("Autopilot settings saved.");
       setChoice({});
       setChannelChoice(null);
+      setReelChannelChoice(null);
       refreshAll();
     },
-    onError: (error) => { setChoice({}); setChannelChoice(null); say(errorMessage(error, "Could not save the Autopilot settings."), "error"); refreshAll(); },
+    onError: (error) => { setChoice({}); setChannelChoice(null); setReelChannelChoice(null); say(errorMessage(error, "Could not save the Autopilot settings."), "error"); refreshAll(); },
   });
   const linkedin = useMutation({
     mutationFn: async (automatic: boolean) => (await apiRequest("POST", "/api/marketing/settings", { agent: "social", mode: automatic ? "automatic" : "approval" })).json(),
@@ -1840,7 +1870,16 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
     saveConfig.mutate({ channels: next });
   };
 
-  const toggle = (key: "autoNewsletter" | "autoLimits" | "digest" | "seoPages" | "aiVisibility", value: boolean) => {
+  const connectedReelChannels: string[] = data.connectedReelChannels ?? [];
+  const reelChannels: string[] = reelChannelChoice ?? config.reelChannels ?? ["tiktok", "youtube"];
+  const reelsOn = (choice.reels ?? config.reels) === true;
+  const toggleReelChannel = (channel: string, on: boolean) => {
+    const next = REEL_CHANNELS.map((item) => item.id).filter((id) => (id === channel ? on : reelChannels.includes(id)));
+    setReelChannelChoice(next);
+    saveConfig.mutate({ reelChannels: next });
+  };
+
+  const toggle = (key: "autoNewsletter" | "autoLimits" | "digest" | "seoPages" | "aiVisibility" | "reels", value: boolean) => {
     setChoice({ ...choice, [key]: value });
     saveConfig.mutate({ [key]: value });
   };
@@ -1951,12 +1990,36 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
               ))}
             </div>
           </fieldset>
+          <fieldset className="space-y-2">
+            <legend className="font-medium">Reels (short videos)</legend>
+            <label className="flex items-start gap-3">
+              <input type="checkbox" className="mt-0.5 h-4 w-4" checked={reelsOn} disabled={saveConfig.isPending} onChange={(event) => toggle("reels", event.target.checked)} />
+              <span>
+                <span className="font-medium">Make reels</span>
+                <span className="block text-muted-foreground">
+                  AI writes a 20 to 40 second script and the voice-over; the reels workflow (GitHub Actions) turns it into a vertical video with real Subveris screens and subtitles. {data.reelsReady === false ? "Needs the GEMINI_API_KEY secret and the reels migration (storage bucket)." : ""}
+                </span>
+              </span>
+            </label>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {REEL_CHANNELS.map((item) => (
+                <label key={item.id} className="flex items-start gap-3 rounded-md border p-3">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4" checked={reelChannels.includes(item.id)} disabled={saveConfig.isPending}
+                    onChange={(event) => toggleReelChannel(item.id, event.target.checked)} />
+                  <span>
+                    <span className="font-medium">{item.label}</span>
+                    <span className="block text-muted-foreground">{connectedReelChannels.includes(item.id) ? item.connected : "Not connected: you download the video and post it yourself. Connect it under Integrations."}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <label className="flex items-start gap-3">
-            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={linkedinAutomatic} disabled={!connectedChannels.length || linkedin.isPending}
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={linkedinAutomatic} disabled={(!connectedChannels.length && !connectedReelChannels.length) || linkedin.isPending}
               onChange={(event) => { setChoice({ ...choice, linkedin: event.target.checked }); linkedin.mutate(event.target.checked); }} />
             <span>
-              <span className="font-medium">Publish posts without asking me</span>
-              <span className="block text-muted-foreground">{connectedChannels.length ? "Sets the Social agent to Automatic, for the connected accounts. Off: posts wait in Approvals. TikTok posts always end in your TikTok inbox." : "Connect an account under Integrations first. Until then you get each post to copy and post yourself."}</span>
+              <span className="font-medium">Publish posts and reels without asking me</span>
+              <span className="block text-muted-foreground">{connectedChannels.length || connectedReelChannels.length ? "Sets the Social agent to Automatic, for the connected accounts. Off: posts and reels wait in Approvals. TikTok always ends in your TikTok inbox." : "Connect an account under Integrations first. Until then you get each post to copy and post yourself."}</span>
             </span>
           </label>
           <label className="flex items-start gap-3">
@@ -2002,7 +2065,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
             saveConfig.mutate({
               postsPerWeek: Number(form.postsPerWeek), newsletterEveryDays: Number(form.newsletterEveryDays), aiCallsPerRun: Number(form.aiCallsPerRun),
               language: form.language, topics: lines(form.topics), seoPagesPerWeek: Number(form.seoPagesPerWeek),
-              pageTopics: lines(form.pageTopics), visibilityQuestions: lines(form.visibilityQuestions),
+              pageTopics: lines(form.pageTopics), visibilityQuestions: lines(form.visibilityQuestions), reelsPerWeek: Number(form.reelsPerWeek),
             });
           }}>
             <div className="space-y-1">
@@ -2033,6 +2096,12 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
                 <option value="1">1</option><option value="2">2</option>
               </select>
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="ap-reels">Reels a week</Label>
+              <select id="ap-reels" className={`${selectClass} w-full`} value={form.reelsPerWeek} onChange={(event) => setForm({ ...form, reelsPerWeek: event.target.value })}>
+                {[1, 2, 3, 4, 5, 6, 7].map((value) => <option key={value} value={String(value)}>{value}</option>)}
+              </select>
+            </div>
             <div className="space-y-1 sm:col-span-2 lg:col-span-4">
               <Label htmlFor="ap-page-topics">Services to write guides for first, one per line</Label>
               <Textarea id="ap-page-topics" rows={3} value={form.pageTopics} placeholder="Empty: services people search for on Google, then a built-in list of popular subscriptions." onChange={(event) => setForm({ ...form, pageTopics: event.target.value })} />
@@ -2049,6 +2118,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
       </Card>
 
       <SeoPagesCard data={data} enabled={enabled && (choice.seoPages ?? config.seoPages)} takeDown={(id) => takeDown.mutate(id)} busy={takeDown.isPending} />
+      <ReelsCard userId={userId} say={say} refreshAll={refreshAll} enabled={reelsOn} />
       <VisibilityCard rows={data.visibility ?? []} enabled={choice.aiVisibility ?? config.aiVisibility} />
 
       <Card>
@@ -2082,6 +2152,91 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+const REEL_STATUS: Record<string, { label: string; tone: string }> = {
+  ready_to_render: { label: "Waits for the video", tone: "bg-sky-100 text-sky-800 border-sky-200" },
+  rendering: { label: "Rendering", tone: "bg-sky-100 text-sky-800 border-sky-200" },
+  rendered: { label: "Video ready", tone: "bg-emerald-100 text-emerald-800 border-emerald-200" },
+  failed: { label: "Failed", tone: "bg-red-100 text-red-800 border-red-200" },
+};
+
+function ReelsCard({ userId, say, refreshAll, enabled }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void; enabled: boolean }) {
+  const [topic, setTopic] = useState("");
+  const reels = useQuery<any>({
+    queryKey: ["/api/marketing/reels", userId],
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/reels")).json(),
+  });
+  const create = useMutation({
+    mutationFn: async (value: string) => (await apiRequest("POST", "/api/marketing/reels/create", { topic: value })).json(),
+    onSuccess: () => { setTopic(""); say("Reel script written. The reels workflow renders the video on its next run (08:23 and 14:23 UTC), or start it now under GitHub > Actions > Marketing reels."); reels.refetch(); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not write the reel."), "error"),
+  });
+  const retry = useMutation({
+    mutationFn: async (id: string) => (await apiRequest("POST", "/api/marketing/reels/retry", { id })).json(),
+    onSuccess: () => { say("The reel is rendered again on the next run."); reels.refetch(); },
+    onError: (error) => say(errorMessage(error, "Could not try the reel again."), "error"),
+  });
+  const list: any[] = reels.data?.reels ?? [];
+  const ready = reels.data?.setup ? reels.data.setup.speech && reels.data.setup.storage : true;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base"><Film className="h-4 w-4" />Reels</CardTitle>
+        <CardDescription>
+          {enabled ? "Autopilot writes the reels a week you chose." : "Reels from Autopilot are off; you can still make one here."} Each video goes to Approvals, or straight to the connected channels when posts go out without asking you.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4 text-sm">
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (topic.trim()) create.mutate(topic.trim()); }}>
+          <div className="min-w-[16rem] flex-1 space-y-1">
+            <Label htmlFor="reel-topic">Make a reel now about</Label>
+            <Input id="reel-topic" value={topic} maxLength={300} placeholder="e.g. Free trials that turn into paid plans" onChange={(event) => setTopic(event.target.value)} />
+          </div>
+          <Button type="submit" size="sm" disabled={!topic.trim() || create.isPending || !ready}><Sparkles className="mr-2 h-4 w-4" />{create.isPending ? "Writing…" : "Write the reel"}</Button>
+        </form>
+        {!ready && <p className="text-amber-700">Reels need the GEMINI_API_KEY secret and the marketing-media storage bucket (run the marketing migration).</p>}
+        {reels.isLoading ? <p className="text-muted-foreground">Loading…</p> : reels.isError ? (
+          <ReportError error={reels.error} fallback="Reels could not load. Run the latest marketing migration." />
+        ) : !list.length ? <p className="text-muted-foreground">No reels yet.</p> : (
+          <ul className="space-y-3">
+            {list.map((reel) => {
+              const state = REEL_STATUS[reel.status] ?? REEL_STATUS.ready_to_render;
+              return (
+                <li key={reel.id} className="flex flex-wrap gap-3 border-b pb-3 last:border-0 last:pb-0">
+                  {reel.videoUrl ? (
+                    <video src={reel.videoUrl} controls preload="metadata" playsInline className="h-40 w-[90px] rounded-md border bg-black object-contain" aria-label={`Video: ${reel.title}`} />
+                  ) : (
+                    <div className="flex h-40 w-[90px] items-center justify-center rounded-md border bg-muted/40 text-muted-foreground"><Film className="h-5 w-5" /></div>
+                  )}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{reel.title}</span>
+                      <Badge variant="outline" className={state.tone}>{state.label}</Badge>
+                    </div>
+                    <p className="text-muted-foreground">
+                      {formatDateTime(reel.createdAt)} · {reel.source === "admin" ? "made by you" : "Autopilot"} · {reel.scenes.length} scenes{reel.durationSec ? ` · ${Math.round(reel.durationSec)} s` : ""} · {(reel.channels ?? []).map((channel: string) => REEL_LABELS[channel] ?? channel).join(", ") || "no channels"}
+                    </p>
+                    <details>
+                      <summary className="cursor-pointer text-muted-foreground">Script</summary>
+                      <ol className="mt-1 list-decimal space-y-1 pl-5">
+                        {reel.scenes.map((scene: any, index: number) => <li key={index}><span className="font-medium">{scene.caption}</span> <span className="text-muted-foreground">“{scene.voice}”</span></li>)}
+                      </ol>
+                    </details>
+                    {reel.error && <p className="text-red-700">{reel.error}</p>}
+                    <div className="flex flex-wrap gap-2">
+                      {reel.videoUrl && <a className="inline-flex items-center gap-1 underline" href={reel.videoUrl} download target="_blank" rel="noreferrer noopener"><Download className="h-3 w-3" />Download</a>}
+                      {reel.status === "failed" && <Button size="sm" variant="outline" disabled={retry.isPending} onClick={() => retry.mutate(reel.id)}><RotateCw className="mr-2 h-4 w-4" />Try again</Button>}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

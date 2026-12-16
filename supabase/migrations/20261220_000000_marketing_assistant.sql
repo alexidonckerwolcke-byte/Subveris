@@ -54,3 +54,41 @@ CREATE INDEX IF NOT EXISTS marketing_decisions_status_idx ON public.marketing_de
 
 ALTER TABLE public.marketing_decisions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.marketing_decisions FROM anon, authenticated;
+
+-- Instagram connects through the same Meta app as Facebook.
+ALTER TABLE public.marketing_oauth_states DROP CONSTRAINT IF EXISTS marketing_oauth_states_provider_check;
+ALTER TABLE public.marketing_oauth_states ADD CONSTRAINT marketing_oauth_states_provider_check
+  CHECK (provider IN ('google', 'linkedin', 'facebook', 'instagram', 'x', 'tiktok'));
+
+-- Reels: Autopilot writes the script, the reels workflow (GitHub Actions)
+-- renders the video and uploads it to the marketing-media bucket.
+CREATE TABLE IF NOT EXISTS public.marketing_reels (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  topic TEXT NOT NULL CHECK (char_length(topic) BETWEEN 1 AND 300),
+  language TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'nl', 'fr')),
+  status TEXT NOT NULL DEFAULT 'ready_to_render' CHECK (status IN ('ready_to_render', 'rendering', 'rendered', 'failed')),
+  source TEXT NOT NULL DEFAULT 'autopilot' CHECK (source IN ('autopilot', 'admin')),
+  script JSONB NOT NULL,
+  channels TEXT[] NOT NULL DEFAULT '{}',
+  video_path TEXT CHECK (video_path IS NULL OR char_length(video_path) <= 200),
+  video_url TEXT CHECK (video_url IS NULL OR char_length(video_url) <= 1000),
+  duration_sec NUMERIC(6, 2),
+  bytes INTEGER,
+  render_attempts INTEGER NOT NULL DEFAULT 0,
+  render_started_at TIMESTAMPTZ,
+  error TEXT CHECK (error IS NULL OR char_length(error) <= 2000),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  rendered_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS marketing_reels_status_idx ON public.marketing_reels (status, created_at);
+
+ALTER TABLE public.marketing_reels ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.marketing_reels FROM anon, authenticated;
+
+-- Rendered reels. Public: Facebook and Instagram fetch the video from its link.
+-- Only the API makes upload links (service role); there are no storage policies,
+-- so nobody else can upload or change files.
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('marketing-media', 'marketing-media', true, 52428800, ARRAY['video/mp4'])
+ON CONFLICT (id) DO UPDATE SET public = true, file_size_limit = 52428800, allowed_mime_types = ARRAY['video/mp4'];

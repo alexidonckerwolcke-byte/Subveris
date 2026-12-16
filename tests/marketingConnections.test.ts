@@ -8,7 +8,7 @@ const ADMIN = "aaaaaaaa-0000-4000-8000-000000000001";
 const OTHER_ADMIN = "aaaaaaaa-0000-4000-8000-000000000009";
 const TOKEN_KEY = Buffer.alloc(32, 3).toString("base64");
 const NOW = new Date("2026-12-16T10:00:00Z");
-const ALL_GOOGLE_SCOPES = `openid https://www.googleapis.com/auth/userinfo.email ${GOOGLE_SCOPES.searchConsole} ${GOOGLE_SCOPES.analytics} ${GOOGLE_SCOPES.youtube}`;
+const ALL_GOOGLE_SCOPES = `openid https://www.googleapis.com/auth/userinfo.email ${GOOGLE_SCOPES.searchConsole} ${GOOGLE_SCOPES.analytics} ${GOOGLE_SCOPES.youtube} ${GOOGLE_SCOPES.youtubeUpload}`;
 
 const json = (body: unknown, init?: ResponseInit) =>
   new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json" } });
@@ -131,7 +131,7 @@ describe("OAuth connect flow", () => {
     expect((await call("POST", "/marketing/oauth/complete", { state, code: "4/abc" })).status).toBe(400);
 
     const integrations = (await call("GET", "/marketing/integrations")).body.integrations;
-    expect(integrations.filter((item: any) => item.connection === "google").map((item: any) => item.status)).toEqual(["connected", "connected", "connected"]);
+    expect(integrations.filter((item: any) => item.connection === "google").map((item: any) => item.status)).toEqual(["connected", "connected", "connected", "connected"]);
     expect(JSON.stringify(integrations)).not.toContain("encrypted");
   });
 
@@ -457,6 +457,9 @@ describe("integration catalog", () => {
     expect(integrationStatus(linkedin, null, ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "MARKETING_TOKEN_KEY"]).status).toBe("ready_to_connect");
     expect(integrationStatus(linkedin, { status: "connected", scopes: ["openid"] }, []).status).toBe("missing_permission");
     const instagram = INTEGRATIONS.find((spec) => spec.provider === "instagram")!;
-    expect(integrationStatus(instagram, { status: "connected" }, ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"]).status).toBe("not_built");
+    expect(integrationStatus(instagram, { status: "connected", scopes: ["instagram_basic"] }, []).status).toBe("missing_permission");
+    expect(integrationStatus(instagram, { status: "connected", scopes: ["instagram_content_publish"] }, []).status).toBe("connected");
+    const make = INTEGRATIONS.find((spec) => spec.provider === "make")!;
+    expect(integrationStatus(make, { status: "connected" }, ["MAKE_WEBHOOK_URL"]).status).toBe("later_phase");
   });
 });

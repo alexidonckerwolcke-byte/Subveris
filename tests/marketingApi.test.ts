@@ -229,7 +229,7 @@ describe("settings and integrations", () => {
     expect(integrations.filter((item: any) => item.status === "connected")).toHaveLength(0);
     expect(integrations.find((item: any) => item.provider === "reddit").status).toBe("manual_only");
     expect(integrations.find((item: any) => item.provider === "linkedin").status).toBe("not_configured");
-    expect(integrations.find((item: any) => item.provider === "instagram").status).toBe("not_built");
+    expect(integrations.find((item: any) => item.provider === "instagram").status).toBe("not_configured");
     expect(integrations.find((item: any) => item.provider === "facebook").status).toBe("not_configured");
 
     const gemini = INTEGRATIONS.find((spec) => spec.provider === "gemini")!;

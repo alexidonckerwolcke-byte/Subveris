@@ -182,7 +182,7 @@ describe("AI visibility (pure)", () => {
       now: NOW, config: readAutopilotConfig({ enabled: true, aiVisibility: true, postsPerWeek: 0 }), modes: { content: "approval", social: "manual", seo: "approval", leads: "approval", influencer: "manual", email: "manual" },
       llm: true, connectedChannels: [], searchConsole: false, youtube: false, influencerQueries: 0, newsletterSetupMissing: [], subscribers: 0, postsToday: {}, recentTopics: [], waitingPosts: {},
       searchQueries: [], lastNewsletterSentAt: null, newsletterEverSent: false, openNewsletter: null, lastSeoRunAt: null, lastInfluencerRunAt: null, followUps: [], newLeads: [], pendingSeoTasks: 0, advice: [],
-      research: true, lastVisibilityAt: null,
+      research: true, lastVisibilityAt: null, speech: true, recentReels: [], unrenderedReels: 0, connectedReelChannels: [],
     };
     const task = planAutopilot(base).tasks.find((item) => item.kind === "ai_visibility");
     expect(task).toMatchObject({ agent: "seo", aiCalls: 5 });

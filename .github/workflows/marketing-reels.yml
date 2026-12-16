@@ -1,0 +1,65 @@
+name: Marketing reels
+
+# Renders the reels Autopilot wrote (script and AI voice-over come from the API):
+# real app screenshots, captions and subtitles, 1080x1920 H.264. The video goes
+# to the marketing-media storage bucket and the API publishes it to the reel
+# channels, or puts it in Approvals. One reel per run.
+# The log is public: it shows counts and outcomes only, never the script, links or names.
+
+on:
+  schedule:
+    - cron: '23 8,14 * * *' # 08:23 UTC (after Autopilot) and 14:23 UTC for retries
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marketing-reels
+  cancel-in-progress: false
+
+jobs:
+  reels:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      ADMIN_API_KEY: ${{ secrets.ADMIN_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: |
+            scripts/render-reel.mjs
+            client/public/fonts/inter
+            client/public/assets/logo.png
+            client/public/images/app
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the renderer (Chromium and ffmpeg)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg > /dev/null
+          mkdir -p "${RUNNER_TEMP}/renderer"
+          cd "${RUNNER_TEMP}/renderer"
+          npm init -y > /dev/null
+          npm install --silent --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium > /dev/null
+
+      - name: Render and publish the next reel
+        env:
+          NODE_PATH: ${{ runner.temp }}/renderer/node_modules
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_ANON_KEY}" ] || [ -z "${ADMIN_API_KEY}" ]; then
+            echo "SUPABASE_URL, SUPABASE_ANON_KEY, and ADMIN_API_KEY must be configured in the production environment."
+            exit 1
+          fi
+          node scripts/render-reel.mjs

@@ -14,10 +14,17 @@ import {
   type FetchLike,
   isOAuthProvider,
   PROVIDER_LABELS,
+  downloadVideo,
+  publishFacebookReel,
+  publishInstagramReel,
+  PublishPending,
   publishToFacebook,
   publishToX,
+  publishYouTubeShort,
+  type PublishedVideo,
   selectFacebookPage,
   sendTikTokPhotos,
+  sendTikTokVideo,
   GOOGLE_SCOPES,
   type OAuthClient,
   type OAuthProvider,
@@ -119,6 +126,19 @@ import {
   type TaskOutcome,
 } from "./marketing-autopilot.ts";
 import {
+  buildReelPrompt,
+  bytesToBase64,
+  isReelChannel,
+  parseReelScript,
+  pcmToWav,
+  REEL_CHANNEL_LABELS,
+  REEL_LIMITS,
+  type ReelChannel,
+  reelPostText,
+  type ReelScript,
+  reelVideoPath,
+} from "./marketing-reels.ts";
+import {
   analyzeVisibility,
   buildGuidePrompt,
   buildVisibilityPrompt,
@@ -158,6 +178,8 @@ export interface LlmProvider {
   generate(prompt: string): Promise<string | { text: string | null; inputTokens?: number | null; outputTokens?: number | null; model?: string | null } | null>;
   /** The same with Google Search grounding: the answer plus the pages Google returned. Optional. */
   research?(prompt: string): Promise<ResearchResult>;
+  /** Speech (the reel voice-over): 16-bit mono PCM. Optional. */
+  speak?(text: string, language: string): Promise<{ pcm: Uint8Array; sampleRate: number; model: string | null; inputTokens?: number | null; outputTokens?: number | null }>;
 }
 
 export interface MarketingContext {
@@ -174,8 +196,10 @@ export interface MarketingContext {
   /** MARKETING_TOKEN_KEY: 32 bytes, base64. Without it nothing can be connected. */
   tokenKey?: string | null;
   oauthClients?: Partial<Record<OAuthProvider, OAuthClient>>;
-  /** FACEBOOK_GRAPH_VERSION, FACEBOOK_LOGIN_CONFIG_ID, FACEBOOK_PAGE_ID. */
-  facebook?: { graphVersion?: string | null; configId?: string | null; pageId?: string | null };
+  /** FACEBOOK_GRAPH_VERSION, FACEBOOK_LOGIN_CONFIG_ID, FACEBOOK_PAGE_ID, FACEBOOK_INSTAGRAM_CONFIG_ID. */
+  facebook?: { graphVersion?: string | null; configId?: string | null; pageId?: string | null; instagramConfigId?: string | null };
+  /** Waits between checks of an Instagram video that is still processing (tests pass 0). */
+  pollDelayMs?: number;
   /** Where the admin page lives; the OAuth redirect URI is {appOrigin}/marketing/oauth/callback. */
   appOrigin?: string;
   /** True for the scheduled job request (x-api-key checked in index.ts). */
@@ -200,6 +224,9 @@ export interface MarketingContext {
   // ---- Phone assistant ----
   /** TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER; relayUrl is the website's wss:// relay. */
   voice?: { accountSid: string; authToken: string; fromNumber: string; relayUrl: string } | null;
+  // ---- Reels ----
+  /** The public marketing-media bucket: signed upload links for the reels workflow, public links to the videos. */
+  storage?: { uploadUrl(path: string): Promise<string>; publicUrl(path: string): string } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -229,12 +256,13 @@ export const INTEGRATIONS: IntegrationSpec[] = [
   { provider: "google_search_console", label: "Google Search Console", canDo: "Reads queries, clicks and positions for subveris.com and lists SEO opportunities.", cannotDo: "Read only: cannot change rankings.", needs: ["Google OAuth client", "Google Search Console API enabled"], secrets: GOOGLE_SECRETS, availability: "built", connection: "google", scope: GOOGLE_SCOPES.searchConsole },
   { provider: "google_analytics", label: "Google Analytics 4", canDo: "Reads visits, users and key events by channel and source.", cannotDo: "Read only.", needs: ["Google OAuth client", "Google Analytics Data API and Admin API enabled"], secrets: GOOGLE_SECRETS, availability: "built", connection: "google", scope: GOOGLE_SCOPES.analytics },
   { provider: "youtube", label: "YouTube", canDo: "Finds channels on a topic through the Data API, to add as creator leads.", cannotDo: "No contact details from the API; no comments or messages.", needs: ["Google OAuth client", "YouTube Data API v3 enabled"], secrets: GOOGLE_SECRETS, availability: "built", connection: "google", scope: GOOGLE_SCOPES.youtube },
+  { provider: "youtube_shorts", label: "YouTube Shorts", canDo: "Uploads approved reels to your YouTube channel as Shorts.", cannotDo: "Google keeps videos uploaded through an API project it has not audited private until you make them public in YouTube Studio (or Google audits the project). About 6 uploads a day on the free quota.", needs: ["Google OAuth client with the youtube.upload permission (connect Google again)", "YouTube Data API v3 enabled"], secrets: GOOGLE_SECRETS, availability: "built", connection: "google", scope: GOOGLE_SCOPES.youtubeUpload },
   { provider: "linkedin", label: "LinkedIn (your profile)", canDo: "Publishes approved posts to your own LinkedIn profile.", cannotDo: "No people search and no messaging. Company Page posts need LinkedIn's Community Management approval.", needs: ["LinkedIn developer app with 'Sign In with LinkedIn using OpenID Connect' and 'Share on LinkedIn'"], secrets: ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "linkedin", scope: "w_member_social" },
   { provider: "bing_webmaster", label: "Bing Webmaster Tools", canDo: "Reads Bing search queries and clicks.", cannotDo: "Read only.", needs: ["Bing Webmaster API key"], secrets: ["BING_WEBMASTER_API_KEY"], availability: "built" },
-  { provider: "facebook", label: "Facebook Page", canDo: "Publishes approved posts to your Facebook Page.", cannotDo: "No user search, no messages and no posts in groups or on personal profiles.", needs: ["Meta app with Facebook Login (you need a role on the app; Development mode is enough for your own Page)", "Permissions pages_show_list, pages_read_engagement, pages_manage_posts"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "facebook", scope: "pages_manage_posts" },
-  { provider: "instagram", label: "Instagram", canDo: "Planned: posts to an Instagram business account.", cannotDo: "No user search and no cold DMs.", needs: ["Meta app review for instagram_content_publish"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "planned" },
+  { provider: "facebook", label: "Facebook Page", canDo: "Publishes approved posts and reels to your Facebook Page.", cannotDo: "No user search, no messages and no posts in groups or on personal profiles. At most 30 reels a day.", needs: ["Meta app with Facebook Login (you need a role on the app; Development mode is enough for your own Page)", "Permissions pages_show_list, pages_read_engagement, pages_manage_posts"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "facebook", scope: "pages_manage_posts" },
+  { provider: "instagram", label: "Instagram", canDo: "Publishes approved reels to your Instagram professional account.", cannotDo: "No photo or text posts from Subveris, no user search and no cold DMs.", needs: ["An Instagram business or creator account linked to your Facebook Page", "The same Meta app as Facebook, with instagram_basic and instagram_content_publish (Development mode is enough for your own account; other accounts need Meta's app review)"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "instagram", scope: "instagram_content_publish" },
   { provider: "x", label: "X", canDo: "Publishes approved posts from your X account.", cannotDo: "No cold DMs, no following or liking. Each post costs X API credits.", needs: ["X developer app with OAuth 2.0 (type: Web App, confidential client)", "API credits on your X developer account"], secrets: ["X_CLIENT_ID", "X_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "x", scope: "tweet.write" },
-  { provider: "tiktok", label: "TikTok", canDo: "Sends photo posts (brand slides and a caption) to your TikTok inbox. You add a sound and tap Post in the app.", cannotDo: "TikTok leaves the final Post tap to you; no videos, no comments, no messages.", needs: ["TikTok developer app with Login Kit and the Content Posting API", "Your site's domain verified in the TikTok developer portal (for the slide images)"], secrets: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "tiktok", scope: "video.upload" },
+  { provider: "tiktok", label: "TikTok", canDo: "Sends photo posts (brand slides and a caption) and reels to your TikTok inbox. You add the caption or a sound and tap Post in the app.", cannotDo: "TikTok leaves the final Post tap to you; no comments, no messages.", needs: ["TikTok developer app with Login Kit and the Content Posting API", "Your site's domain verified in the TikTok developer portal (for the slide images)"], secrets: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "tiktok", scope: "video.upload" },
   { provider: "reddit", label: "Reddit", canDo: "Kept manual: drafts only, you post them yourself.", cannotDo: "Automated promotion breaks subreddit rules; commercial API use needs Reddit's approval.", needs: ["Nothing: by hand only"], secrets: [], availability: "manual" },
   { provider: "resend", label: "Email (Resend)", canDo: "Sends approved one-to-one business emails and the newsletter to users who turned on product news, each with an unsubscribe link.", cannotDo: "No bulk cold email. Nobody gets the newsletter without opting in.", needs: ["RESEND_API_KEY secret (already used by reminders)", "UNSUBSCRIBE_TOKEN_SECRET (already used by reminders)", "MARKETING_SENDER_ADDRESS: the business address in every footer", "MARKETING_REPLY_TO for outreach replies"], secrets: ["RESEND_API_KEY", "UNSUBSCRIBE_TOKEN_SECRET", "MARKETING_SENDER_ADDRESS"], availability: "built" },
   { provider: "make", label: "Make", canDo: "Planned: receives approved items through a webhook.", cannotDo: "Only what your Make scenario does.", needs: ["A Make webhook URL"], secrets: ["MAKE_WEBHOOK_URL"], availability: "later" },
@@ -242,11 +270,30 @@ export const INTEGRATIONS: IntegrationSpec[] = [
 
 /** Platforms the server can publish to, and the connection each needs. */
 export const PUBLISHERS: Record<string, OAuthProvider> = { linkedin: "linkedin", facebook: "facebook", x: "x", tiktok: "tiktok" };
+/** Where a rendered reel can go, and the connection each needs (YouTube goes through the Google connection). */
+export const REEL_PUBLISHERS: Record<ReelChannel, OAuthProvider> = { tiktok: "tiktok", instagram: "instagram", facebook: "facebook", youtube: "google" };
 
-/** TikTok takes photo posts only: a video script drafted by the Content agent is posted by hand. */
+/** The connection that publishes an item, or undefined when it is posted by hand. */
+function publisherFor(actionType: string, platform: string | null): OAuthProvider | undefined {
+  if (!platform) return undefined;
+  if (actionType === "reel") return isReelChannel(platform) ? REEL_PUBLISHERS[platform] : undefined;
+  return actionType === "post" ? PUBLISHERS[platform] : undefined;
+}
+
+/** TikTok takes photo posts only: a video script drafted by the Content agent is posted by hand. A reel needs its rendered video. */
 function publishable(actionType: string, platform: string | null, metadata: any): boolean {
+  if (actionType === "reel") return Boolean(publisherFor(actionType, platform)) && typeof metadata?.videoUrl === "string";
   if (actionType !== "post" || !platform || !PUBLISHERS[platform]) return false;
   return platform !== "tiktok" || metadata?.tiktokPhoto === true;
+}
+
+/** Is the connection behind this item connected, with the permission it needs? */
+function publisherConnected(rows: Map<string, any>, actionType: string, platform: string | null): boolean {
+  const provider = publisherFor(actionType, platform);
+  const row = provider ? rows.get(provider) : null;
+  if (row?.status !== "connected") return false;
+  if (actionType === "reel" && platform === "youtube") return (row.scopes ?? []).includes(GOOGLE_SCOPES.youtubeUpload);
+  return true;
 }
 /** Agents whose drafts can be published by a connected account. */
 const PUBLISHING_AGENTS: ReadonlySet<string> = new Set(["content", "social"]);
@@ -782,6 +829,8 @@ function connectionContext(ctx: MarketingContext): ConnectionContext {
     facebookGraphVersion: ctx.facebook?.graphVersion ?? undefined,
     facebookConfigId: ctx.facebook?.configId ?? null,
     facebookPageId: ctx.facebook?.pageId ?? null,
+    instagramConfigId: ctx.facebook?.instagramConfigId ?? null,
+    pollDelayMs: ctx.pollDelayMs,
   };
 }
 
@@ -802,6 +851,12 @@ function connectedPublishers(rows: Map<string, any>): string[] {
     .map(([platform]) => platform);
 }
 
+/** Posts and reels: every channel that can publish without the admin right now. */
+function automaticPublishers(rows: Map<string, any>): string[] {
+  const reels = (Object.keys(REEL_PUBLISHERS) as ReelChannel[]).filter((channel) => publisherConnected(rows, "reel", channel)).map((channel) => `${channel}_reels`);
+  return [...connectedPublishers(rows), ...reels];
+}
+
 function startOfUtcDay(date: Date): string {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())).toISOString();
 }
@@ -811,9 +866,11 @@ async function publishAction(ctx: MarketingContext, row: any, trigger: "admin" |
   const now = ctx.now ? ctx.now() : new Date();
   if (row.status !== "approved") return { ok: false, action: mapAction(row), error: "Only approved items can be published", status: 409 };
   if (await marketingHeld(ctx.db)) return { ok: false, action: mapAction(row), error: HELD_MESSAGE, status: 423 };
-  const provider = row.platform ? PUBLISHERS[row.platform] : undefined;
+  const provider = publisherFor(row.action_type, row.platform);
   if (!provider || !publishable(row.action_type, row.platform, row.metadata)) {
-    const error = row.platform === "tiktok" ? "This TikTok draft is a video script: film it and post it yourself." : "Subveris cannot publish to this platform. Post it by hand.";
+    const error = row.action_type === "reel"
+      ? "This reel has no rendered video yet."
+      : row.platform === "tiktok" ? "This TikTok draft is a video script: film it and post it yourself." : "Subveris cannot publish to this platform. Post it by hand.";
     return { ok: false, action: mapAction(row), error, status: 409 };
   }
   const settings = await getSettings(ctx.db);
@@ -831,8 +888,22 @@ async function publishAction(ctx: MarketingContext, row: any, trigger: "admin" |
     const tracked = trackedText(ctx, row, row.body);
     const connection = connectionContext(ctx);
     let extra: Record<string, unknown> = {};
-    let result: { url: string | null; id: string | null };
-    if (provider === "facebook") result = await publishToFacebook(connection, tracked.text);
+    let result: PublishedVideo;
+    if (row.action_type === "reel") {
+      const videoUrl = String(row.metadata.videoUrl);
+      const title = String(row.title ?? "");
+      if (row.platform === "tiktok") {
+        result = await sendTikTokVideo(connection, await downloadVideo(connection, videoUrl));
+        extra = { tiktokPublishId: result.id, tiktokInbox: true };
+      } else if (row.platform === "facebook") {
+        result = await publishFacebookReel(connection, { description: tracked.text, videoUrl });
+      } else if (row.platform === "instagram") {
+        result = await publishInstagramReel(connection, { caption: tracked.text, videoUrl, containerId: typeof row.metadata?.igContainerId === "string" ? row.metadata.igContainerId : null });
+      } else {
+        result = await publishYouTubeShort(connection, { title, description: tracked.text, video: await downloadVideo(connection, videoUrl) });
+      }
+      if (result.note) extra.publishNote = result.note;
+    } else if (provider === "facebook") result = await publishToFacebook(connection, tracked.text);
     else if (provider === "x") result = await publishToX(connection, tracked.text);
     else if (provider === "tiktok") {
       const images = Array.isArray(row.metadata?.images) && row.metadata.images.length
@@ -844,6 +915,14 @@ async function publishAction(ctx: MarketingContext, row: any, trigger: "admin" |
     update = { status: "executed", execution: "connected", executed_at: now.toISOString(), result_url: result.url, error: null, publish_at: null, updated_at: now.toISOString() };
     if (tracked.campaign || Object.keys(extra).length) update.metadata = { ...(row.metadata ?? {}), ...(tracked.campaign ? { campaign: tracked.campaign } : {}), ...extra };
   } catch (error) {
+    if (error instanceof PublishPending) {
+      // Instagram is still processing the video: the hourly publish job finishes it.
+      const retryAt = new Date(now.getTime() + 15 * 60_000).toISOString();
+      const { data } = await ctx.db.from("marketing_actions")
+        .update({ publish_at: retryAt, metadata: { ...(row.metadata ?? {}), ...error.metadata }, error: null, updated_at: now.toISOString() })
+        .eq("id", row.id).eq("status", "approved").select("*").maybeSingle();
+      return { ok: false, action: mapAction(data ?? row), error: error.message, status: 202 };
+    }
     if (!(error instanceof ConnectionError)) throw error;
     failure = error;
     update = { status: "failed", error: error.message.slice(0, 2000), updated_at: now.toISOString() };
@@ -1487,6 +1566,13 @@ async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): P
   ]);
   for (const result of [actions, outreachActions, newsletterSent, runs, leads, outreachSends, subscribers, visibility]) if (result.error) throw result.error;
   const actionRows: any[] = actions.data ?? [];
+  // Only read when reels are on, so Autopilot keeps working before the reels migration ran.
+  let reelRows: any[] = [];
+  if (config.reels) {
+    const { data: reels, error: reelError } = await db.from("marketing_reels").select("status, created_at").gte("created_at", new Date(now.getTime() - 14 * DAY_MS).toISOString()).order("created_at", { ascending: false }).limit(50);
+    if (reelError) throw reelError;
+    reelRows = reels ?? [];
+  }
 
   const autopilotPosts = actionRows.filter((row) => isAutopilotItem(row) && row.action_type === "post" && row.platform !== "newsletter");
   const recentTopics = actionRows.filter((row) => isAutopilotItem(row) && typeof row.metadata?.topic === "string").map((row) => String(row.metadata.topic));
@@ -1559,6 +1645,10 @@ async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): P
     advice: limitAdvice(resultData, settings, now),
     research: Boolean(ctx.llm?.research),
     lastVisibilityAt: visibility.data?.[0]?.created_at ?? null,
+    speech: Boolean(ctx.llm?.speak) && Boolean(ctx.storage),
+    recentReels: reelRows.map((row) => String(row.created_at)),
+    unrenderedReels: reelRows.filter((row) => row.status === "ready_to_render" || row.status === "rendering").length,
+    connectedReelChannels: config.reelChannels.filter((channel) => publisherConnected(rows, "reel", channel)),
   };
 }
 
@@ -1646,6 +1736,18 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
     if (published.ok) return { ...base, status: "done", note: `Published a post on ${label} (topic: ${topic}).`, actionIds: [action.id], url: published.action?.resultUrl ?? null };
     if (published.status === 429 || published.status === 423) return { ...base, status: "waiting", note: `The ${label} post (topic: ${topic}) is approved but not published: ${published.error}`, actionIds: [action.id] };
     return { ...base, status: "failed", note: `Publishing the ${label} post (topic: ${topic}) failed: ${published.error}`, actionIds: [action.id] };
+  }
+
+  if (task.kind === "reel") {
+    const topic = task.topic ?? "Subscriptions";
+    const draft = await generateDraft(ctx, buildReelPrompt({ topic, language: config.language, instructions: config.instructions }), { purpose: "reel_script", agent: "social" });
+    if (!draft.ok) return { ...base, status: "failed", note: draft.error };
+    const parsed = parseReelScript(draft.text);
+    if (!parsed.ok) return { ...base, status: "failed", note: `${parsed.error} It is tried again on the next run.` };
+    const { data: reel, error } = await db.from("marketing_reels").insert({ topic: topic.slice(0, 300), language: config.language, status: "ready_to_render", source: "autopilot", script: parsed.script, channels: config.reelChannels }).select("id").single();
+    if (error) throw error;
+    await audit(ctx, "reel.scripted", "reel", reel?.id ?? null, { topic, scenes: parsed.script.scenes.length, autopilot: true });
+    return { ...base, status: "waiting", note: `Reel script written (topic: ${topic}). The reels workflow renders the video; then it ${task.publish ? "is published to the connected channels" : "waits in Approvals"}.` };
   }
 
   if (task.kind === "newsletter") {
@@ -1808,6 +1910,215 @@ function mapSeoPage(row: any) {
     removedAt: row.removed_at ?? null,
     createdAt: row.created_at,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Reels: the reels workflow (GitHub Actions) asks for the next script with its
+// voice-over, renders the video, uploads it to storage and reports back. The
+// video then goes to the reel channels like any other item.
+// ---------------------------------------------------------------------------
+
+function mapReel(row: any) {
+  const script: Partial<ReelScript> = row.script && typeof row.script === "object" ? row.script : {};
+  return {
+    id: row.id,
+    topic: row.topic,
+    language: row.language,
+    status: row.status,
+    source: row.source ?? "autopilot",
+    title: typeof script.title === "string" ? script.title : row.topic,
+    scenes: Array.isArray(script.scenes) ? script.scenes.map((scene: any) => ({ caption: String(scene?.caption ?? ""), voice: String(scene?.voice ?? ""), shot: String(scene?.shot ?? "") })) : [],
+    channels: Array.isArray(row.channels) ? row.channels.filter(isReelChannel) : [],
+    videoUrl: row.video_url ?? null,
+    durationSec: row.duration_sec === null || row.duration_sec === undefined ? null : Number(row.duration_sec),
+    bytes: row.bytes ?? null,
+    renderAttempts: row.render_attempts ?? 0,
+    error: row.error ?? null,
+    createdAt: row.created_at,
+    renderedAt: row.rendered_at ?? null,
+  };
+}
+
+/** One voice-over per scene, as WAV files (base64). Counts as one AI call for the daily limit. */
+async function speakReel(ctx: MarketingContext, script: ReelScript, language: string): Promise<{ ok: true; audio: string[] } | { ok: false; status: number; error: string }> {
+  if (!ctx.llm?.speak) return { ok: false, status: 503, error: "AI speech is off: set the GEMINI_API_KEY secret in Supabase." };
+  if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI calls is reached. The reel is made tomorrow.` };
+  const prompt = script.scenes.map((scene) => scene.voice).join("\n");
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let counted = true;
+  let model: string | null = null;
+  try {
+    const audio: string[] = [];
+    for (const scene of script.scenes) {
+      const result = await ctx.llm.speak(scene.voice, language);
+      if (!(result?.pcm instanceof Uint8Array) || result.pcm.length < 4800) throw new Error("The AI returned no speech.");
+      model = result.model ?? model;
+      if (typeof result.inputTokens === "number" && typeof result.outputTokens === "number") {
+        inputTokens += result.inputTokens;
+        outputTokens += result.outputTokens;
+      } else counted = false;
+      audio.push(bytesToBase64(pcmToWav(result.pcm, result.sampleRate || 24_000)));
+    }
+    await recordAiCall(ctx, { purpose: "reel_voice", agent: "social", status: "ok", prompt, output: null, inputTokens: counted ? inputTokens : null, outputTokens: counted ? outputTokens : null, model });
+    return { ok: true, audio };
+  } catch (error: any) {
+    console.error("[Marketing] Reel voice failed:", error?.message || error);
+    await recordAiCall(ctx, { purpose: "reel_voice", agent: "social", status: "failed", prompt, output: null, inputTokens: null, outputTokens: 0, model });
+    return { ok: false, status: 502, error: "The AI voice-over failed. It is tried again on the next run." };
+  }
+}
+
+/** A render that failed: tried again on the next run, or given up (and the admin told) after three tries. */
+async function reelRenderFailed(ctx: MarketingContext, reel: any, message: string): Promise<boolean> {
+  const now = nowOf(ctx).toISOString();
+  const giveUp = Number(reel.render_attempts ?? 0) >= REEL_LIMITS.renderAttempts;
+  const { error } = await ctx.db.from("marketing_reels")
+    .update({ status: giveUp ? "failed" : "ready_to_render", error: message.slice(0, 2000), updated_at: now })
+    .eq("id", reel.id).eq("status", "rendering");
+  if (error) throw error;
+  await audit(ctx, giveUp ? "reel.failed" : "reel.render_retry", "reel", reel.id, { error: message.slice(0, 300) });
+  if (giveUp) await escalate(ctx, { kind: "failure", key: `reel-${reel.id}`, title: `A reel could not be made after ${REEL_LIMITS.renderAttempts} tries: ${message}`.slice(0, 300) });
+  return !giveUp;
+}
+
+/** Called by the reels workflow: the next reel to render, with its voice-over and an upload link. */
+async function reelsNext(ctx: MarketingContext): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { db } = ctx;
+  const now = nowOf(ctx);
+  const config = readAutopilotConfig(await readConfig(db, "autopilot"));
+  if (config.hold) return { status: 200, body: { status: "skipped", reason: HELD_MESSAGE } };
+  if (!ctx.storage) return { status: 200, body: { status: "skipped", reason: "Storage is not available on the server." } };
+  if (!ctx.llm?.speak) return { status: 200, body: { status: "skipped", reason: "AI speech is off: set the GEMINI_API_KEY secret in Supabase." } };
+
+  // Renders that never reported back.
+  const staleBefore = new Date(now.getTime() - REEL_LIMITS.renderTimeoutMs).toISOString();
+  const { data: stale, error: staleError } = await db.from("marketing_reels").select("*").eq("status", "rendering").lt("render_started_at", staleBefore).limit(20);
+  if (staleError) throw staleError;
+  for (const reel of stale ?? []) await reelRenderFailed(ctx, reel, "The render did not report back.");
+
+  const { data: next, error } = await db.from("marketing_reels").select("*").eq("status", "ready_to_render").order("created_at", { ascending: true }).limit(1);
+  if (error) throw error;
+  const candidate = next?.[0];
+  if (!candidate) return { status: 200, body: { status: "idle" } };
+  const parsed = parseReelScript(JSON.stringify(candidate.script ?? {}));
+  if (!parsed.ok) {
+    await db.from("marketing_reels").update({ status: "failed", error: parsed.error, updated_at: now.toISOString() }).eq("id", candidate.id);
+    return { status: 200, body: { status: "skipped", reason: "A reel had an invalid script." } };
+  }
+  const { data: reel, error: claimError } = await db.from("marketing_reels")
+    .update({ status: "rendering", render_attempts: Number(candidate.render_attempts ?? 0) + 1, render_started_at: now.toISOString(), error: null, updated_at: now.toISOString() })
+    .eq("id", candidate.id).eq("status", "ready_to_render").select("*").maybeSingle();
+  if (claimError) throw claimError;
+  if (!reel) return { status: 200, body: { status: "idle" } };
+
+  const voice = await speakReel(ctx, parsed.script, reel.language);
+  if (!voice.ok) {
+    if (voice.status === 429 || voice.status === 503) {
+      // Not the render's fault: put it back without using a try.
+      await db.from("marketing_reels").update({ status: "ready_to_render", render_attempts: Number(candidate.render_attempts ?? 0), error: voice.error, updated_at: now.toISOString() }).eq("id", reel.id).eq("status", "rendering");
+      return { status: 200, body: { status: "skipped", reason: voice.error } };
+    }
+    await reelRenderFailed(ctx, reel, voice.error);
+    return { status: 200, body: { status: "skipped", reason: voice.error } };
+  }
+  let uploadUrl: string;
+  try {
+    uploadUrl = await ctx.storage.uploadUrl(reelVideoPath(reel.id));
+  } catch (storageError: any) {
+    console.error("[Marketing] Reel upload link failed:", storageError?.message || storageError);
+    await reelRenderFailed(ctx, reel, "No upload link: is the marketing-media bucket there? Run the marketing migration.");
+    return { status: 200, body: { status: "skipped", reason: "No upload link for the video." } };
+  }
+  await audit(ctx, "reel.render_started", "reel", reel.id, { attempt: reel.render_attempts });
+  return {
+    status: 200,
+    body: {
+      status: "render",
+      uploadUrl,
+      reel: {
+        id: reel.id,
+        language: reel.language,
+        title: parsed.script.title,
+        scenes: parsed.script.scenes.map((scene, index) => ({ caption: scene.caption, voice: scene.voice, shot: scene.shot, audio: voice.audio[index] })),
+      },
+    },
+  };
+}
+
+/** Called by the reels workflow when the video is uploaded (or the render failed). */
+async function reelsReport(ctx: MarketingContext, body: any): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { db } = ctx;
+  const now = nowOf(ctx);
+  if (!isUuid(body?.id)) return { status: 400, body: { error: "Invalid reel id" } };
+  const { data: reel, error } = await db.from("marketing_reels").select("*").eq("id", body.id).maybeSingle();
+  if (error) throw error;
+  if (!reel) return { status: 404, body: { error: "Reel not found" } };
+  if (reel.status !== "rendering") return { status: 409, body: { error: "This reel is not being rendered." } };
+  if (body.ok !== true) {
+    const retry = await reelRenderFailed(ctx, reel, cleanText(body.error, 500) ?? "The render failed.");
+    return { status: 200, body: { status: "recorded", retry } };
+  }
+  const durationSec = Number(body.durationSec);
+  const bytes = Number(body.bytes);
+  if (!Number.isFinite(durationSec) || durationSec < 3 || durationSec > 180 || !Number.isInteger(bytes) || bytes < 1 || bytes > 50 * 1024 * 1024) {
+    return { status: 400, body: { error: "Send durationSec (3 to 180) and bytes (up to 50 MB)" } };
+  }
+  if (!ctx.storage) return { status: 503, body: { error: "Storage is not available" } };
+  const path = reelVideoPath(reel.id);
+  const videoUrl = ctx.storage.publicUrl(path);
+  // Only a video that is really in storage counts.
+  try {
+    const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
+    const head = await fetchImpl(videoUrl, { method: "HEAD" });
+    const length = Number(head.headers.get("content-length"));
+    if (!head.ok || (Number.isFinite(length) && length > 0 && length !== bytes)) throw new Error(`HTTP ${head.status}`);
+  } catch {
+    const retry = await reelRenderFailed(ctx, reel, "The uploaded video was not found in storage.");
+    return { status: 200, body: { status: "recorded", retry } };
+  }
+  const { data: rendered, error: updateError } = await db.from("marketing_reels")
+    .update({ status: "rendered", video_path: path, video_url: videoUrl, duration_sec: Math.round(durationSec * 100) / 100, bytes, error: null, rendered_at: now.toISOString(), updated_at: now.toISOString() })
+    .eq("id", reel.id).eq("status", "rendering").select("*").maybeSingle();
+  if (updateError) throw updateError;
+  if (!rendered) return { status: 409, body: { error: "This reel changed meanwhile." } };
+  await audit(ctx, "reel.rendered", "reel", reel.id, { durationSec, bytes });
+
+  const script = reel.script as ReelScript;
+  const channels: ReelChannel[] = (Array.isArray(reel.channels) ? reel.channels : []).filter(isReelChannel);
+  const settings = await getSettings(db);
+  const rows = await integrationRows(db);
+  const held = await marketingHeld(db);
+  const counts = { published: 0, waiting: 0, failed: 0 };
+  for (const channel of channels) {
+    const text = reelPostText(script, channel);
+    const action = await queueAction(ctx, {
+      agent: "social",
+      actionType: "reel",
+      platform: channel,
+      title: text.title,
+      body: text.text,
+      aiGenerated: true,
+      metadata: { reelId: reel.id, videoUrl, videoPath: path, topic: reel.topic, language: reel.language, durationSec, ...(reel.source === "admin" ? {} : { autopilot: true }) },
+    });
+    if (held || settings.social.mode !== "automatic" || !publisherConnected(rows, "reel", channel)) {
+      counts.waiting++;
+      continue;
+    }
+    const approved = await autopilotApprove(ctx, action.id);
+    if (!approved) {
+      counts.waiting++;
+      continue;
+    }
+    const published = await publishAction(ctx, approved, "automatic");
+    if (published.ok) counts.published++;
+    else if (published.status === 202 || published.status === 429 || published.status === 423) counts.waiting++;
+    else {
+      counts.failed++;
+      await escalate(ctx, { kind: "failure", key: `publish-${action.id}`, title: `A reel could not be published on ${REEL_CHANNEL_LABELS[channel]}: ${published.error ?? "unknown error"}`.slice(0, 300) });
+    }
+  }
+  return { status: 200, body: { status: "rendered", channels: channels.length, ...counts } };
 }
 
 /** Called by the workflow: pages to take down, and a new page when one is due. */
@@ -2005,13 +2316,14 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
 async function autopilotPayload(ctx: MarketingContext) {
   const { db } = ctx;
   const config = readAutopilotConfig(await readConfig(db, "autopilot"));
-  const [state, needs, runs, settings, pages, visibility] = await Promise.all([
+  const [state, needs, runs, settings, pages, visibility, rows] = await Promise.all([
     autopilotState(ctx, config),
     needsYou(ctx),
     db.from("marketing_autopilot_runs").select("*").order("created_at", { ascending: false }).limit(14),
     getSettings(db),
     db.from("marketing_seo_pages").select("*").order("created_at", { ascending: false }).limit(30),
     db.from("marketing_ai_visibility").select("*").order("created_at", { ascending: false }).limit(40),
+    integrationRows(db),
   ]);
   for (const result of [runs, pages, visibility]) if (result.error) throw result.error;
   const pageRows: any[] = pages.data ?? [];
@@ -2024,6 +2336,8 @@ async function autopilotPayload(ctx: MarketingContext) {
     socialMode: settings.social.mode,
     linkedinConnected: state.connectedChannels.includes("linkedin"),
     connectedChannels: state.connectedChannels,
+    connectedReelChannels: (Object.keys(REEL_PUBLISHERS) as ReelChannel[]).filter((channel) => publisherConnected(rows, "reel", channel)),
+    reelsReady: Boolean(ctx.llm?.speak) && Boolean(ctx.storage),
     newsletterEverSent: state.newsletterEverSent,
     subscribers: state.subscribers,
     emailReady: Boolean(ctx.email?.apiKey),
@@ -2183,6 +2497,19 @@ async function handlePublicMarketingRoute(req: Request, pathname: string, url: U
       return json(result);
     } catch (error: any) {
       console.error("[Marketing] Autopilot failed:", error?.message || error);
+      return databaseSetupError(json, error) ?? json({ status: "failed", reason: "Unexpected error; see the function logs." }, { status: 500 });
+    }
+  }
+
+  if (pathname === "/marketing/jobs/reels/next" || pathname === "/marketing/jobs/reels/report") {
+    if (!ctx.isJob) return json({ error: "Forbidden" }, { status: 403 });
+    if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+    if (!db) return json({ error: "Database unavailable" }, { status: 503 });
+    try {
+      const result = pathname.endsWith("/next") ? await reelsNext(ctx) : await reelsReport(ctx, await readBody(req));
+      return json(result.body, { status: result.status });
+    } catch (error: any) {
+      console.error("[Marketing] Reels job failed:", error?.message || error);
       return databaseSetupError(json, error) ?? json({ status: "failed", reason: "Unexpected error; see the function logs." }, { status: 500 });
     }
   }
@@ -2498,10 +2825,11 @@ async function runVoiceTool(ctx: MarketingContext, call: any, tool: VoiceReply["
       if (!row) return { result: "That item changed meanwhile; it is no longer waiting." };
       await audit(ctx, "action.updated", "action", id, { from: "pending", to: next, via: "phone" });
       if (next === "rejected") return { result: `Item ${number} rejected.` };
-      if (row.platform && PUBLISHERS[row.platform] && publishable(row.action_type, row.platform, row.metadata)) {
+      if (publishable(row.action_type, row.platform, row.metadata)) {
         const rows = await integrationRows(db);
-        if (rows.get(PUBLISHERS[row.platform])?.status === "connected") {
+        if (publisherConnected(rows, row.action_type, row.platform)) {
           const published = await publishAction(ctx, row, "admin");
+          if (published.status === 202) return { result: `Item ${number} approved. Instagram is still processing the video; it goes out within the hour.` };
           return { result: published.ok ? `Item ${number} approved and published${row.platform === "tiktok" ? " to the TikTok inbox" : ""}.` : `Item ${number} approved, but publishing failed: ${published.error}` };
         }
       }
@@ -2537,7 +2865,7 @@ async function runVoiceTool(ctx: MarketingContext, call: any, tool: VoiceReply["
     }
     case "set_auto_publish": {
       if (typeof args.on !== "boolean") return { result: "Say whether posts should go out without approval." };
-      if (args.on && !connectedPublishers(await integrationRows(db)).length) return { result: "No posting account is connected, so posts cannot go out automatically yet." };
+      if (args.on && !automaticPublishers(await integrationRows(db)).length) return { result: "No posting account is connected, so posts cannot go out automatically yet." };
       await setAgentMode(ctx, "social", args.on ? "automatic" : "approval");
       await audit(ctx, "settings.updated", "settings", "social", { mode: args.on ? "automatic" : "approval", via: "phone" });
       return { result: args.on ? "Posts now go out without approval." : "Posts now wait for approval." };
@@ -2834,11 +3162,13 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       for (const row of data ?? []) {
         if (!row.publish_at) continue;
         const result = await publishAction(ctx, row, "schedule");
-        // 429 = daily limit reached, 423 = marketing is stopped: it stays approved and goes out on a later run.
-        const skipped = result.status === 429 || result.status === 423;
+        // 429 = daily limit reached, 423 = marketing is stopped, 202 = Instagram still processing:
+        // it stays approved and goes out on a later run.
+        const skipped = result.status === 429 || result.status === 423 || result.status === 202;
         results.push({ id: row.id, ok: result.ok, skipped, error: result.error ?? null });
         if (!result.ok && !skipped) {
-          await escalate(ctx, { kind: "failure", key: `publish-${row.id}`, title: `A scheduled ${PROVIDER_LABELS[PUBLISHERS[row.platform] as OAuthProvider] ?? row.platform ?? ""} post failed: ${result.error ?? "unknown error"}` });
+          const provider = publisherFor(row.action_type, row.platform);
+          await escalate(ctx, { kind: "failure", key: `publish-${row.id}`, title: `A scheduled ${provider ? PROVIDER_LABELS[provider] : row.platform ?? ""} ${row.action_type === "reel" ? "reel" : "post"} failed: ${result.error ?? "unknown error"}` });
         }
       }
       // Alerts that waited for the end of quiet hours go out now.
@@ -2893,6 +3223,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
         ai: { available: Boolean(ctx.llm), provider: ctx.llm?.name ?? null, dailyLimit: AI_DAILY_CALL_LIMIT },
         integrations: { connected: integrations.filter((item) => item.status === "connected").length, total: integrations.length },
         publishers: connectedPublishers(rows),
+        reelPublishers: (Object.keys(REEL_PUBLISHERS) as ReelChannel[]).filter((channel) => publisherConnected(rows, "reel", channel)),
       });
     }
 
@@ -3072,7 +3403,9 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       if (!isOAuthProvider(provider)) return json({ error: "Unknown platform" }, { status: 400 });
       const result = await disconnect(connectionContext(ctx), provider);
       // Automatic mode depends on a connected publisher; fall back to approval when none is left.
-      if (provider !== "google" && connectedPublishers(await integrationRows(db)).length === 0) {
+      const remaining = await integrationRows(db);
+      const publishersLeft = new Set<OAuthProvider>([...Object.values(PUBLISHERS), ...Object.values(REEL_PUBLISHERS)].filter((item) => item !== "google"));
+      if (provider !== "google" && ![...publishersLeft].some((item) => remaining.get(item)?.status === "connected")) {
         await db.from("marketing_settings").update({ mode: "approval", updated_by: ctx.userId, updated_at: now.toISOString() }).eq("mode", "automatic");
       }
       await audit(ctx, "connection.disconnected", "integration", provider, { revokedAtPlatform: result.revoked });
@@ -3128,6 +3461,45 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       if (!row) return json({ error: "Action not found" }, { status: 404 });
       const result = await publishAction(ctx, row, "admin");
       return result.ok ? json({ published: true, action: result.action }) : json({ error: result.error, action: result.action }, { status: result.status ?? 502 });
+    }
+
+    // ---- Reels ------------------------------------------------------------
+    if (pathname === "/marketing/reels" && method === "GET") {
+      const { data, error } = await db.from("marketing_reels").select("*").order("created_at", { ascending: false }).limit(20);
+      if (error) throw error;
+      return json({
+        reels: (data ?? []).map(mapReel),
+        setup: { speech: Boolean(ctx.llm?.speak), storage: Boolean(ctx.storage) },
+      });
+    }
+
+    if (pathname === "/marketing/reels/create" && method === "POST") {
+      const body = await readBody(req);
+      const config = readAutopilotConfig(await readConfig(db, "autopilot"));
+      const topic = cleanText(body?.topic, 300);
+      if (!topic) return json({ error: "Write a topic" }, { status: 400 });
+      if (!config.reelChannels.length) return json({ error: "Pick at least one reel channel first (Autopilot settings)." }, { status: 400 });
+      if (!ctx.llm?.speak || !ctx.storage) return json({ error: "Reels need AI (GEMINI_API_KEY) and storage on the server." }, { status: 503 });
+      const draft = await generateDraft(ctx, buildReelPrompt({ topic, language: config.language, instructions: config.instructions }), { purpose: "reel_script", agent: "social" });
+      if (!draft.ok) return json({ error: draft.error }, { status: draft.status });
+      const parsed = parseReelScript(draft.text);
+      if (!parsed.ok) return json({ error: `${parsed.error} Try again.` }, { status: 502 });
+      const { data, error } = await db.from("marketing_reels").insert({ topic, language: config.language, status: "ready_to_render", source: "admin", script: parsed.script, channels: config.reelChannels }).select("*").single();
+      if (error) throw error;
+      await audit(ctx, "reel.scripted", "reel", data.id, { topic, scenes: parsed.script.scenes.length, autopilot: false });
+      return json({ reel: mapReel(data) }, { status: 201 });
+    }
+
+    if (pathname === "/marketing/reels/retry" && method === "POST") {
+      const body = await readBody(req);
+      if (!isUuid(body?.id)) return json({ error: "Invalid reel id" }, { status: 400 });
+      const { data, error } = await db.from("marketing_reels")
+        .update({ status: "ready_to_render", render_attempts: 0, error: null, updated_at: now.toISOString() })
+        .eq("id", body.id).eq("status", "failed").select("*").maybeSingle();
+      if (error) throw error;
+      if (!data) return json({ error: "Only a failed reel can be tried again." }, { status: 409 });
+      await audit(ctx, "reel.retry", "reel", data.id, {});
+      return json({ reel: mapReel(data) });
     }
 
     // ---- Agents (Phase 3) -----------------------------------------------
@@ -3368,7 +3740,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       return json({
         integrations: integrationList(ctx, rows),
         connections: {
-          ...Object.fromEntries((["google", "linkedin", "facebook", "x", "tiktok"] as const).map((provider) => [provider, {
+          ...Object.fromEntries((["google", "linkedin", "facebook", "instagram", "x", "tiktok"] as const).map((provider) => [provider, {
             setupMissing: missingSetup(ctx, provider),
             account: rows.get(provider)?.account_label ?? null,
             status: rows.get(provider)?.status ?? "not_connected",
@@ -3523,7 +3895,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       const update: Record<string, unknown> = { agent, updated_by: ctx.userId, updated_at: now.toISOString() };
       if ("mode" in body!) {
         if (typeof body!.mode !== "string" || !(MODES as readonly string[]).includes(body!.mode)) return json({ error: "Unknown mode" }, { status: 400 });
-        const allowed = modeAllowed(agent as Agent, body!.mode as ExecutionMode, connectedPublishers(await integrationRows(db)));
+        const allowed = modeAllowed(agent as Agent, body!.mode as ExecutionMode, automaticPublishers(await integrationRows(db)));
         if (!allowed.ok) return json({ error: allowed.error }, { status: 409 });
         update.mode = body!.mode;
       }

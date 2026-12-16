@@ -55,6 +55,10 @@ function state(overrides: Partial<AutopilotState> = {}): AutopilotState {
     advice: [],
     research: true,
     lastVisibilityAt: null,
+    speech: true,
+    recentReels: [],
+    unrenderedReels: 0,
+    connectedReelChannels: [],
     ...overrides,
   };
 }
@@ -68,6 +72,7 @@ describe("Autopilot settings", () => {
       enabled: false, hold: false, autoNewsletter: true, autoLimits: true, digest: true,
       postsPerWeek: 3, newsletterEveryDays: 28, aiCallsPerRun: 8, language: "en", topics: [], channels: ["linkedin"],
       seoPages: false, seoPagesPerWeek: 2, pageTopics: [], aiVisibility: false, visibilityQuestions: [], instructions: [],
+      reels: false, reelsPerWeek: 2, reelChannels: ["tiktok", "youtube"],
     });
     // Out-of-range stored values fall back to the defaults.
     expect(readAutopilotConfig({ postsPerWeek: 50, newsletterEveryDays: 2, language: "de" })).toMatchObject({ postsPerWeek: 3, newsletterEveryDays: 28, language: "en" });

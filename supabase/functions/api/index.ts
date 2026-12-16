@@ -55,6 +55,9 @@ const GEMINI_API_KEY = runtimeDeno?.env?.get("GEMINI_API_KEY")?.trim() ?? "";
 const GEMINI_MODEL = runtimeDeno?.env?.get("GEMINI_MODEL")?.trim() || GEMINI_RECOMMENDATION_MODEL;
 // Optional: the model for answers with Google Search (new SEO pages, AI visibility check).
 const GEMINI_SEARCH_MODEL = runtimeDeno?.env?.get("GEMINI_SEARCH_MODEL")?.trim() || GEMINI_MODEL;
+// Optional: the speech model and voice for reel voice-overs.
+const GEMINI_TTS_MODEL = runtimeDeno?.env?.get("GEMINI_TTS_MODEL")?.trim() || "gemini-3.1-flash-tts-preview";
+const GEMINI_TTS_VOICE = runtimeDeno?.env?.get("GEMINI_TTS_VOICE")?.trim() || "Kore";
 
 // Google OAuth credentials
 const GOOGLE_CLIENT_ID = (runtimeDeno?.env?.get("GOOGLE_CLIENT_ID") || runtimeDeno?.env?.get("GOOGLE_OAUTH_CLIENT_ID") || "").trim();
@@ -2197,6 +2200,8 @@ runtimeDeno?.serve?.(async (req: Request) => {
           ? { clientId: runtimeDeno.env.get("LINKEDIN_CLIENT_ID").trim(), clientSecret: runtimeDeno.env.get("LINKEDIN_CLIENT_SECRET").trim() }
           : undefined,
         facebook: marketingClient("FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET"),
+        // Instagram (API with Facebook Login) uses the same Meta app.
+        instagram: marketingClient("FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET"),
         x: marketingClient("X_CLIENT_ID", "X_CLIENT_SECRET"),
         tiktok: marketingClient("TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"),
       },
@@ -2204,7 +2209,19 @@ runtimeDeno?.serve?.(async (req: Request) => {
         graphVersion: runtimeDeno?.env?.get("FACEBOOK_GRAPH_VERSION")?.trim() || null,
         configId: runtimeDeno?.env?.get("FACEBOOK_LOGIN_CONFIG_ID")?.trim() || null,
         pageId: runtimeDeno?.env?.get("FACEBOOK_PAGE_ID")?.trim() || null,
+        instagramConfigId: runtimeDeno?.env?.get("FACEBOOK_INSTAGRAM_CONFIG_ID")?.trim() || null,
       },
+      // Rendered reels (public bucket marketing-media, created by the marketing migration).
+      storage: supabase
+        ? {
+            uploadUrl: async (path: string) => {
+              const { data, error } = await supabase.storage.from("marketing-media").createSignedUploadUrl(path, { upsert: true });
+              if (error || !data?.signedUrl) throw error ?? new Error("No upload link");
+              return data.signedUrl;
+            },
+            publicUrl: (path: string) => supabase.storage.from("marketing-media").getPublicUrl(path).data.publicUrl,
+          }
+        : null,
       appOrigin: runtimeDeno?.env?.get("MARKETING_APP_ORIGIN")?.trim() || "https://subveris.com",
       isJob: isAdminRequest(req, getAdminApiKey()),
       bing: runtimeDeno?.env?.get("BING_WEBMASTER_API_KEY")?.trim()
@@ -2254,6 +2271,36 @@ runtimeDeno?.serve?.(async (req: Request) => {
                 ...geminiUsage(interaction),
                 model: GEMINI_MODEL,
               };
+            },
+            // Reel voice-over: Gemini speech returns 16-bit mono PCM (24 kHz).
+            speak: async (text: string) => {
+              const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+              const models = Array.from(new Set([GEMINI_TTS_MODEL, "gemini-2.5-flash-preview-tts"]));
+              let lastError: unknown = null;
+              for (const model of models) {
+                try {
+                  const response: any = await client.models.generateContent({
+                    model,
+                    contents: [{ parts: [{ text }] }],
+                    config: {
+                      responseModalities: ["AUDIO"],
+                      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_TTS_VOICE } } },
+                    },
+                  });
+                  const part = response?.candidates?.[0]?.content?.parts?.find((item: any) => item?.inlineData?.data);
+                  if (!part) throw new Error("No audio in the response");
+                  const rate = Number(/rate=(\d+)/.exec(String(part.inlineData.mimeType ?? ""))?.[1]) || 24000;
+                  const binary = atob(part.inlineData.data);
+                  const pcm = new Uint8Array(binary.length);
+                  for (let i = 0; i < binary.length; i++) pcm[i] = binary.charCodeAt(i);
+                  return { pcm, sampleRate: rate, model, ...geminiUsage(response) };
+                } catch (error) {
+                  lastError = error;
+                  // Only an unknown model moves on to the next one.
+                  if (!/not found|404|not supported|unknown model/i.test(String((error as any)?.message ?? error))) break;
+                }
+              }
+              throw lastError ?? new Error("Speech failed");
             },
             // Google Search grounding: the answer plus the pages Google returned.
             research: async (prompt: string) => {

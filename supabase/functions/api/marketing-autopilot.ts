@@ -22,6 +22,7 @@ import type { LimitAdvice } from "./marketing-reports.ts";
 import { CHANNEL_LABELS, cleanChannels, SOCIAL_CHANNELS, type SocialChannel } from "./marketing-social.ts";
 import { cleanPageTopics, cleanQuestions, DEFAULT_VISIBILITY_QUESTIONS, SEO_PAGE_LIMITS, VISIBILITY_LIMITS } from "./marketing-seo-pages.ts";
 import { cleanInstructions, VOICE_LIMITS } from "./marketing-voice.ts";
+import { cleanReelChannels, REEL_CHANNEL_LABELS, REEL_CHANNELS, type ReelChannel } from "./marketing-reels.ts";
 
 export const AUTOPILOT_DEFAULT_TOPICS = [
   "How to find subscriptions you forgot about",
@@ -43,7 +44,10 @@ export const AUTOPILOT_LIMITS = {
   topics: { max: 20, maxLength: 120 },
   /** Daily limits the manager may set by itself. */
   autoLimit: { min: 1, max: 20 },
+  reelsPerWeek: { min: 1, max: 7, default: 2 },
 };
+/** Reels written but not rendered yet; no new script while this many wait. */
+export const MAX_UNRENDERED_REELS = 2;
 /** Messages to leads drafted per run, so the queue stays reviewable. */
 export const FOLLOW_UPS_PER_RUN = 3;
 export const FIRST_MESSAGES_PER_RUN = 2;
@@ -80,6 +84,10 @@ export interface AutopilotConfig {
   visibilityQuestions: string[];
   /** Standing instructions from the founder (Marketing page or phone), used when Autopilot writes. */
   instructions: string[];
+  /** Short videos: script and voice by AI, rendered by the reels workflow, posted to the reel channels. */
+  reels: boolean;
+  reelsPerWeek: number;
+  reelChannels: ReelChannel[];
 }
 
 function intIn(value: unknown, range: { min: number; max: number; default: number }): number {
@@ -123,6 +131,9 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
     aiVisibility: raw.aiVisibility === true,
     visibilityQuestions: cleanQuestions(raw.visibilityQuestions),
     instructions: cleanInstructions(raw.instructions),
+    reels: raw.reels === true,
+    reelsPerWeek: intIn(raw.reelsPerWeek, AUTOPILOT_LIMITS.reelsPerWeek),
+    reelChannels: cleanReelChannels(raw.reelChannels),
   };
 }
 
@@ -130,14 +141,14 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
 export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): { ok: true; value: AutopilotConfig } | { ok: false; error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "Send the settings to change" };
   const input = body as Record<string, unknown>;
-  const next: AutopilotConfig = { ...current, topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions], instructions: [...current.instructions] };
-  for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility"] as const) {
+  const next: AutopilotConfig = { ...current, topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions], instructions: [...current.instructions], reelChannels: [...current.reelChannels] };
+  for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility", "reels"] as const) {
     if (key in input) {
       if (typeof input[key] !== "boolean") return { ok: false, error: `${key} must be true or false` };
       next[key] = input[key] as boolean;
     }
   }
-  for (const key of ["postsPerWeek", "newsletterEveryDays", "aiCallsPerRun", "seoPagesPerWeek"] as const) {
+  for (const key of ["postsPerWeek", "newsletterEveryDays", "aiCallsPerRun", "seoPagesPerWeek", "reelsPerWeek"] as const) {
     if (key in input) {
       const range = key === "seoPagesPerWeek" ? SEO_PAGE_LIMITS.perWeek : AUTOPILOT_LIMITS[key];
       const value = input[key];
@@ -171,6 +182,12 @@ export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): {
     if (!Array.isArray(input.visibilityQuestions) || input.visibilityQuestions.some((item) => typeof item !== "string")) return { ok: false, error: "visibilityQuestions must be a list of text" };
     if (input.visibilityQuestions.length > VISIBILITY_LIMITS.questions.max) return { ok: false, error: `At most ${VISIBILITY_LIMITS.questions.max} questions` };
     next.visibilityQuestions = cleanQuestions(input.visibilityQuestions);
+  }
+  if ("reelChannels" in input) {
+    if (!Array.isArray(input.reelChannels) || input.reelChannels.some((item) => !(REEL_CHANNELS as readonly unknown[]).includes(item))) {
+      return { ok: false, error: `reelChannels must be a list of: ${REEL_CHANNELS.join(", ")}` };
+    }
+    next.reelChannels = cleanReelChannels(input.reelChannels);
   }
   if ("instructions" in input) {
     if (!Array.isArray(input.instructions) || input.instructions.some((item) => typeof item !== "string")) return { ok: false, error: "instructions must be a list of text" };
@@ -259,6 +276,14 @@ export interface AutopilotState {
   /** Gemini with Google Search is available (needed for the AI visibility check). */
   research: boolean;
   lastVisibilityAt: string | null;
+  /** Gemini speech is available (the reel voice-over). */
+  speech: boolean;
+  /** Reels made in the last 7 days, newest first (created_at). */
+  recentReels: string[];
+  /** Reels whose video is not rendered yet. */
+  unrenderedReels: number;
+  /** Reel channels whose account is connected. */
+  connectedReelChannels: ReelChannel[];
 }
 
 export type AutopilotTaskKind =
@@ -267,6 +292,7 @@ export type AutopilotTaskKind =
   | "facebook_post"
   | "x_post"
   | "tiktok_post"
+  | "reel"
   | "newsletter"
   | "follow_ups"
   | "first_messages"
@@ -305,6 +331,7 @@ export const TASK_LABELS: Record<AutopilotTaskKind, string> = {
   facebook_post: "Facebook post",
   x_post: "X post",
   tiktok_post: "TikTok post",
+  reel: "Reel (short video)",
   newsletter: "Newsletter",
   follow_ups: "Follow-ups to leads",
   first_messages: "First messages to new leads",
@@ -371,6 +398,35 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
         aiCalls: 1,
       });
     }
+  }
+
+  // 2b. Reels: the script now, the video from the reels workflow, publishing when it is rendered.
+  const reelGap = Math.floor(7 / Math.max(1, config.reelsPerWeek));
+  const lastReel = state.recentReels[0] ?? null;
+  const sinceReel = daysSince(lastReel, now);
+  const reelsThisWeek = state.recentReels.filter((value) => (daysSince(value, now) ?? 99) < 7).length;
+  if (!config.reels) skip("reel", "Reels are off (Autopilot settings).");
+  else if (!config.reelChannels.length) skip("reel", "No channels are picked for reels.", true);
+  else if (modes.social === "manual") skip("reel", "The Social agent is on Manual, so Autopilot makes no reels.");
+  else if (!state.llm || !state.speech) skip("reel", noAi, true);
+  else if (state.unrenderedReels >= MAX_UNRENDERED_REELS) skip("reel", `${state.unrenderedReels} reels still wait for their video. Check that the "Marketing reels" workflow runs (GitHub > Actions).`, true);
+  else if (reelsThisWeek >= config.reelsPerWeek) skip("reel", `This week's ${config.reelsPerWeek === 1 ? "reel is" : `${config.reelsPerWeek} reels are`} done.`);
+  else if (sinceReel !== null && sinceReel < reelGap - 0.25) skip("reel", `The last reel was made ${Math.floor(sinceReel)} ${Math.floor(sinceReel) === 1 ? "day" : "days"} ago; reels are spread over the week.`);
+  else {
+    topic ??= pickTopic(config.topics, state.searchQueries, state.recentTopics);
+    const connected = config.reelChannels.filter((channel) => state.connectedReelChannels.includes(channel));
+    const publish = connected.length > 0 && modes.social === "automatic";
+    const where = config.reelChannels.map((channel) => REEL_CHANNEL_LABELS[channel]).join(", ");
+    wanted.push({
+      kind: "reel",
+      agent: "social",
+      topic,
+      publish,
+      reason: publish
+        ? `${config.reelsPerWeek} ${config.reelsPerWeek === 1 ? "reel" : "reels"} a week. Once the video is rendered it goes to ${connected.map((channel) => REEL_CHANNEL_LABELS[channel]).join(", ")} by itself${connected.length < config.reelChannels.length ? "; the other channels are not connected, so you post it there by hand" : ""}.`
+        : `${config.reelsPerWeek} ${config.reelsPerWeek === 1 ? "reel" : "reels"} a week for ${where}. ${connected.length ? "The Social agent is on Approval, so the video waits for you." : "No reel channel is connected, so you download the video and post it yourself."}`,
+      aiCalls: 1,
+    });
   }
 
   // 3. Newsletter.

@@ -1,14 +1,15 @@
 // Marketing platform, Phase 2: OAuth connections and the platform API calls.
 // Only official APIs: Google (Search Console, GA4, YouTube Data), LinkedIn
-// (Share on LinkedIn), Facebook Pages (Graph API), X (API v2), TikTok
-// (Content Posting API, photo posts sent to the inbox) and Bing Webmaster. Tokens are stored encrypted
+// (Share on LinkedIn), Facebook Pages (Graph API, posts and Reels), Instagram
+// (Graph API content publishing, Reels), X (API v2), TikTok (Content Posting
+// API, photo posts and videos sent to the inbox), YouTube uploads and Bing Webmaster. Tokens are stored encrypted
 // (AES-GCM, MARKETING_TOKEN_KEY) and never leave the server.
 // Kept free of Deno-only APIs so it can be unit tested with vitest.
 
 import { decryptToken, encryptToken } from "./marketing-crypto.ts";
 
-export type OAuthProvider = "google" | "linkedin" | "facebook" | "x" | "tiktok";
-export const OAUTH_PROVIDER_IDS: readonly OAuthProvider[] = ["google", "linkedin", "facebook", "x", "tiktok"];
+export type OAuthProvider = "google" | "linkedin" | "facebook" | "instagram" | "x" | "tiktok";
+export const OAUTH_PROVIDER_IDS: readonly OAuthProvider[] = ["google", "linkedin", "facebook", "instagram", "x", "tiktok"];
 export function isOAuthProvider(value: unknown): value is OAuthProvider {
   return typeof value === "string" && (OAUTH_PROVIDER_IDS as readonly string[]).includes(value);
 }
@@ -33,11 +34,28 @@ export interface ConnectionContext {
   facebookConfigId?: string | null;
   /** Page to post to when the account manages several (FACEBOOK_PAGE_ID). */
   facebookPageId?: string | null;
+  /** Facebook Login for Business configuration with the Instagram permissions (FACEBOOK_INSTAGRAM_CONFIG_ID). */
+  instagramConfigId?: string | null;
+  /** Waits between checks of an Instagram video that is still processing (tests pass 0). */
+  pollDelayMs?: number;
 }
 
-export const PROVIDER_LABELS: Record<OAuthProvider, string> = { google: "Google", linkedin: "LinkedIn", facebook: "Facebook", x: "X", tiktok: "TikTok" };
+/** Instagram is still processing an uploaded video: publishing finishes on a later run. */
+export class PublishPending extends Error {
+  constructor(message: string, public metadata: Record<string, unknown>) {
+    super(message);
+  }
+}
+
+export const PROVIDER_LABELS: Record<OAuthProvider, string> = { google: "Google", linkedin: "LinkedIn", facebook: "Facebook", instagram: "Instagram", x: "X", tiktok: "TikTok" };
 export const FACEBOOK_GRAPH_VERSION = "v26.0";
 export const FACEBOOK_SCOPES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts"];
+/** Instagram API with Facebook Login: the Instagram professional account linked to a Facebook Page. */
+export const INSTAGRAM_SCOPES = ["instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement"];
+/** Permissions only one of the two Meta connections uses: disconnecting one keeps the other working. */
+const META_OWN_PERMISSIONS: Record<"facebook" | "instagram", string[]> = { facebook: ["pages_manage_posts"], instagram: ["instagram_content_publish", "instagram_basic"] };
+/** Videos the server downloads to upload them (TikTok, YouTube). Reels are far smaller. */
+export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 export const X_SCOPES = ["tweet.read", "tweet.write", "users.read", "offline.access"];
 export const TIKTOK_SCOPES = ["user.info.basic", "video.upload"];
 export const X_MAX_POST_LENGTH = 280;
@@ -59,6 +77,7 @@ export const GOOGLE_SCOPES = {
   searchConsole: "https://www.googleapis.com/auth/webmasters.readonly",
   analytics: "https://www.googleapis.com/auth/analytics.readonly",
   youtube: "https://www.googleapis.com/auth/youtube.readonly",
+  youtubeUpload: "https://www.googleapis.com/auth/youtube.upload",
 } as const;
 
 export const OAUTH_PROVIDERS: Record<OAuthProvider, {
@@ -78,7 +97,7 @@ export const OAUTH_PROVIDERS: Record<OAuthProvider, {
     authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
     tokenUrl: "https://oauth2.googleapis.com/token",
     revokeUrl: "https://oauth2.googleapis.com/revoke",
-    scopes: ["openid", "email", GOOGLE_SCOPES.searchConsole, GOOGLE_SCOPES.analytics, GOOGLE_SCOPES.youtube],
+    scopes: ["openid", "email", GOOGLE_SCOPES.searchConsole, GOOGLE_SCOPES.analytics, GOOGLE_SCOPES.youtube, GOOGLE_SCOPES.youtubeUpload],
     pkce: true,
     // offline + consent: Google only returns a refresh token this way.
     extraParams: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
@@ -98,6 +117,16 @@ export const OAUTH_PROVIDERS: Record<OAuthProvider, {
     tokenUrl: `https://graph.facebook.com/${FACEBOOK_GRAPH_VERSION}/oauth/access_token`,
     revokeUrl: `https://graph.facebook.com/${FACEBOOK_GRAPH_VERSION}/me/permissions`,
     scopes: FACEBOOK_SCOPES,
+    pkce: false,
+    extraParams: {},
+    scopeSeparator: ",",
+  },
+  instagram: {
+    // Same Meta app and sign-in dialog as Facebook, with the Instagram permissions.
+    authorizeUrl: `https://www.facebook.com/${FACEBOOK_GRAPH_VERSION}/dialog/oauth`,
+    tokenUrl: `https://graph.facebook.com/${FACEBOOK_GRAPH_VERSION}/oauth/access_token`,
+    revokeUrl: `https://graph.facebook.com/${FACEBOOK_GRAPH_VERSION}/me/permissions`,
+    scopes: INSTAGRAM_SCOPES,
     pkce: false,
     extraParams: {},
     scopeSeparator: ",",
@@ -129,6 +158,7 @@ const SETUP_SECRETS: Record<OAuthProvider, string> = {
   google: "GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET (or GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, as for the Gmail import)",
   linkedin: "LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET",
   facebook: "FACEBOOK_APP_ID and FACEBOOK_APP_SECRET",
+  instagram: "FACEBOOK_APP_ID and FACEBOOK_APP_SECRET (Instagram uses the Facebook app)",
   x: "X_CLIENT_ID and X_CLIENT_SECRET",
   tiktok: "TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET",
 };
@@ -212,12 +242,13 @@ export async function startOAuth(ctx: ConnectionContext, provider: OAuthProvider
     state,
     ...config.extraParams,
   });
-  if (provider === "facebook" && ctx.facebookConfigId) {
+  const metaConfigId = provider === "facebook" ? ctx.facebookConfigId : provider === "instagram" ? ctx.instagramConfigId : null;
+  if (metaConfigId) {
     // Facebook Login for Business: the configuration holds the permissions.
     params.delete("scope");
-    params.set("config_id", ctx.facebookConfigId);
+    params.set("config_id", metaConfigId);
   }
-  if (provider === "facebook") return `https://www.facebook.com/${graphVersion(ctx)}/dialog/oauth?${params}`;
+  if (provider === "facebook" || provider === "instagram") return `https://www.facebook.com/${graphVersion(ctx)}/dialog/oauth?${params}`;
   if (verifier) {
     params.set("code_challenge", await pkceChallenge(verifier));
     params.set("code_challenge_method", "S256");
@@ -259,7 +290,7 @@ async function postForm(ctx: ConnectionContext, url: string, form: Record<string
 /** Exchanges the code for tokens at the platform's token endpoint. */
 async function exchangeCode(ctx: ConnectionContext, provider: OAuthProvider, client: OAuthClient, code: string, verifier: string | null): Promise<{ response: Response; body: any }> {
   const redirectUri = oauthRedirectUri(ctx.appOrigin);
-  if (provider === "facebook") {
+  if (provider === "facebook" || provider === "instagram") {
     const query = new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, redirect_uri: redirectUri, code });
     const response = await ctx.fetch(`${graphUrl(ctx, "oauth/access_token")}?${query}`, { headers: { Accept: "application/json" } });
     return { response, body: await readJson(response) };
@@ -284,16 +315,20 @@ function scopeList(value: unknown, fallback: string[]): string[] {
 }
 
 /** Facebook: long-lived user token, the granted permissions and the Pages the account can post to. */
-async function facebookAccount(ctx: ConnectionContext, client: OAuthClient, shortToken: string, previous: any): Promise<ConnectedAccount> {
+async function metaUserToken(ctx: ConnectionContext, client: OAuthClient, shortToken: string): Promise<{ userToken: string; scopes: string[] }> {
   const exchange = new URLSearchParams({ grant_type: "fb_exchange_token", client_id: client.clientId, client_secret: client.clientSecret, fb_exchange_token: shortToken });
   const longResponse = await ctx.fetch(`${graphUrl(ctx, "oauth/access_token")}?${exchange}`, { headers: { Accept: "application/json" } });
   const longBody = await readJson(longResponse);
   if (!longResponse.ok || typeof longBody.access_token !== "string") throw new ConnectionError(`Facebook did not give a long-lived token: ${platformError(longBody, `HTTP ${longResponse.status}`)}`, 502);
   const userToken = longBody.access_token as string;
-
   const permissionsResponse = await ctx.fetch(`${graphUrl(ctx, "me/permissions")}?${new URLSearchParams({ access_token: userToken })}`, { headers: { Accept: "application/json" } });
   const permissions = await readJson(permissionsResponse);
   const scopes = Array.isArray(permissions?.data) ? permissions.data.filter((item: any) => item?.status === "granted").map((item: any) => String(item.permission)) : [];
+  return { userToken, scopes };
+}
+
+async function facebookAccount(ctx: ConnectionContext, client: OAuthClient, shortToken: string, previous: any): Promise<ConnectedAccount> {
+  const { userToken, scopes } = await metaUserToken(ctx, client, shortToken);
   if (!scopes.includes("pages_manage_posts")) {
     throw new ConnectionError("Facebook did not grant permission to post to your Pages (pages_manage_posts). Connect again and allow it for your Page.", 400);
   }
@@ -317,6 +352,35 @@ async function facebookAccount(ctx: ConnectionContext, client: OAuthClient, shor
     refreshToken: userToken,
     expiresIn: null,
     metadata: { ...(previous?.metadata ?? {}), pageId: page.id, pages: pages.map((item: any) => ({ id: item.id, name: typeof item.name === "string" ? item.name.slice(0, 200) : item.id })).slice(0, 50) },
+  };
+}
+
+/** Instagram: the professional account linked to one of the Facebook Pages the person manages. */
+async function instagramAccount(ctx: ConnectionContext, client: OAuthClient, shortToken: string, previous: any): Promise<ConnectedAccount> {
+  const { userToken, scopes } = await metaUserToken(ctx, client, shortToken);
+  if (!scopes.includes("instagram_content_publish")) {
+    throw new ConnectionError("Instagram did not grant permission to publish (instagram_content_publish). Connect again and allow it.", 400);
+  }
+  const pagesResponse = await ctx.fetch(`${graphUrl(ctx, "me/accounts")}?${new URLSearchParams({ fields: "id,name,access_token,instagram_business_account{id,username}", limit: "100", access_token: userToken })}`, { headers: { Accept: "application/json" } });
+  const pagesBody = await readJson(pagesResponse);
+  if (!pagesResponse.ok) throw new ConnectionError(`Facebook did not list your Pages: ${platformError(pagesBody, `HTTP ${pagesResponse.status}`)}`, 502);
+  const pages = (Array.isArray(pagesBody?.data) ? pagesBody.data : [])
+    .filter((page: any) => typeof page?.id === "string" && typeof page?.access_token === "string" && typeof page?.instagram_business_account?.id === "string");
+  if (!pages.length) {
+    throw new ConnectionError("No Instagram professional account was found. In the Instagram app, switch to a business or creator account and link it to your Facebook Page, then connect again and pick that Page.", 400);
+  }
+  const wanted = [ctx.facebookPageId, previous?.metadata?.pageId].find((id) => id && pages.some((page: any) => page.id === id));
+  const page = pages.find((item: any) => item.id === wanted) ?? pages[0];
+  const username = typeof page.instagram_business_account.username === "string" ? page.instagram_business_account.username.slice(0, 100) : null;
+  return {
+    accountId: page.instagram_business_account.id,
+    accountLabel: username ? `@${username}` : typeof page.name === "string" ? page.name.slice(0, 200) : null,
+    scopes,
+    // The Page token reaches the linked Instagram account and does not expire.
+    accessToken: page.access_token,
+    refreshToken: userToken,
+    expiresIn: null,
+    metadata: { pageId: page.id, username },
   };
 }
 
@@ -400,6 +464,8 @@ export async function completeOAuth(ctx: ConnectionContext, input: { state: stri
     };
   } else if (provider === "facebook") {
     account = await facebookAccount(ctx, client, tokens.access_token, existing);
+  } else if (provider === "instagram") {
+    account = await instagramAccount(ctx, client, tokens.access_token, existing);
   } else if (provider === "x") {
     account = await xAccount(ctx, tokens);
   } else {
@@ -485,9 +551,22 @@ async function revokeAtPlatform(ctx: ConnectionContext, provider: OAuthProvider,
   const client = ctx.oauthClients[provider];
   const access = await decryptToken(row.access_token_encrypted, tokenKey);
   const refresh = row.refresh_token_encrypted ? await decryptToken(row.refresh_token_encrypted, tokenKey) : null;
-  if (provider === "facebook") {
-    // The stored refresh token is the long-lived user token; deleting its permissions removes the app.
-    const response = await ctx.fetch(`${graphUrl(ctx, "me/permissions")}?${new URLSearchParams({ access_token: refresh ?? access })}`, { method: "DELETE" });
+  if (provider === "facebook" || provider === "instagram") {
+    // The stored refresh token is the long-lived user token. Facebook and Instagram share the
+    // Meta app: while the other one stays connected, only this connection's own permissions go.
+    const other = provider === "facebook" ? "instagram" : "facebook";
+    const { data: otherRow } = await ctx.db.from("marketing_integrations").select("status").eq("provider", other).maybeSingle();
+    const token = new URLSearchParams({ access_token: refresh ?? access });
+    if (otherRow?.status === "connected") {
+      let ok = true;
+      for (const permission of META_OWN_PERMISSIONS[provider]) {
+        const response = await ctx.fetch(`${graphUrl(ctx, `me/permissions/${permission}`)}?${token}`, { method: "DELETE" });
+        ok = ok && response.ok;
+      }
+      return ok;
+    }
+    // Deleting all the permissions removes the app from the account.
+    const response = await ctx.fetch(`${graphUrl(ctx, "me/permissions")}?${token}`, { method: "DELETE" });
     return response.ok;
   }
   if (provider === "tiktok") {
@@ -854,6 +933,196 @@ export async function sendTikTokPhotos(ctx: ConnectionContext, input: { title: s
     throw new ConnectionError(`TikTok did not take the post: ${platformError(body, code ?? `HTTP ${response.status}`)}.${hint}`, expired ? 409 : 502, expired);
   }
   return { id: publishId, url: null };
+}
+
+// ---------------------------------------------------------------------------
+// Reels: short vertical videos (TikTok inbox, Facebook Reels, Instagram Reels, YouTube Shorts)
+// ---------------------------------------------------------------------------
+
+export interface PublishedVideo {
+  url: string | null;
+  id: string | null;
+  /** Something the admin should know, e.g. YouTube kept the video private. */
+  note?: string | null;
+}
+
+function wait(ms: number): Promise<void> {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+/** Downloads a rendered reel from storage, to upload it where the platform takes no link. */
+export async function downloadVideo(ctx: ConnectionContext, videoUrl: string): Promise<Uint8Array> {
+  if (!/^https:\/\//.test(videoUrl)) throw new ConnectionError("The video has no download link.", 409);
+  const response = await ctx.fetch(videoUrl, { headers: { Accept: "video/mp4" } });
+  if (!response.ok) throw new ConnectionError(`The rendered video could not be downloaded (HTTP ${response.status}).`, 502);
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_VIDEO_BYTES) throw new ConnectionError("The video is larger than 50 MB.", 413);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (!bytes.length) throw new ConnectionError("The rendered video is empty.", 502);
+  if (bytes.length > MAX_VIDEO_BYTES) throw new ConnectionError("The video is larger than 50 MB.", 413);
+  return bytes;
+}
+
+async function graphFailure(ctx: ConnectionContext, provider: "facebook" | "instagram", body: any, status: number, what: string): Promise<ConnectionError> {
+  const expired = body?.error?.code === 190;
+  if (expired) await markConnectionProblem(ctx, provider, "expired", `${PROVIDER_LABELS[provider]} rejected the token. Connect again.`);
+  return new ConnectionError(`${what}: ${platformError(body, `HTTP ${status}`)}`, expired ? 409 : 502, expired);
+}
+
+/**
+ * TikTok video sent to the account's inbox (FILE_UPLOAD, one chunk). TikTok leaves the caption,
+ * the sound and the final Post tap to the account owner in the app.
+ */
+export async function sendTikTokVideo(ctx: ConnectionContext, video: Uint8Array): Promise<PublishedVideo> {
+  if (!video.length) throw new ConnectionError("The video is empty.", 400);
+  if (video.length > MAX_VIDEO_BYTES) throw new ConnectionError("The video is larger than 50 MB.", 413);
+  const { token, row } = await getAccessToken(ctx, "tiktok");
+  if (!Array.isArray(row.scopes) || !row.scopes.includes("video.upload")) throw new ConnectionError("The TikTok connection cannot upload (video.upload missing). Connect again.", 409);
+  const init = await ctx.fetch("https://open.tiktokapis.com/v2/post/publish/inbox/video/init/", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", Accept: "application/json" },
+    // Up to 64 MB may go in one chunk.
+    body: JSON.stringify({ source_info: { source: "FILE_UPLOAD", video_size: video.length, chunk_size: video.length, total_chunk_count: 1 } }),
+  });
+  const body = await readJson(init);
+  const code = typeof body?.error?.code === "string" ? body.error.code : null;
+  const publishId = typeof body?.data?.publish_id === "string" ? body.data.publish_id : null;
+  const uploadUrl = typeof body?.data?.upload_url === "string" ? body.data.upload_url : null;
+  if (!init.ok || (code && code !== "ok") || !publishId || !uploadUrl) {
+    const expired = code === "access_token_invalid" || init.status === 401;
+    if (expired) await markConnectionProblem(ctx, "tiktok", "expired", "TikTok rejected the token. Connect again.");
+    const hint = code === "spam_risk_too_many_pending_share" ? " Too many videos wait in your TikTok inbox: post or delete them in the app first." : "";
+    throw new ConnectionError(`TikTok did not take the video: ${platformError(body, code ?? `HTTP ${init.status}`)}.${hint}`, expired ? 409 : 502, expired);
+  }
+  if (!/^https:\/\//.test(uploadUrl)) throw new ConnectionError("TikTok returned an invalid upload address.", 502);
+  const upload = await ctx.fetch(uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "video/mp4", "Content-Length": String(video.length), "Content-Range": `bytes 0-${video.length - 1}/${video.length}` },
+    body: new Uint8Array(video),
+  });
+  if (upload.status !== 201 && upload.status !== 200) {
+    throw new ConnectionError(`TikTok did not accept the upload: ${platformError(await readJson(upload), `HTTP ${upload.status}`)}`, 502);
+  }
+  return { id: publishId, url: null };
+}
+
+/** Facebook Reel on the connected Page: start, let Facebook fetch the file, then publish. */
+export async function publishFacebookReel(ctx: ConnectionContext, input: { description: string; videoUrl: string }): Promise<PublishedVideo> {
+  if (!/^https:\/\//.test(input.videoUrl)) throw new ConnectionError("The video has no public link.", 409);
+  const { token, row } = await getAccessToken(ctx, "facebook");
+  if (!row.account_id) throw new ConnectionError("The Facebook connection has no Page. Connect Facebook again.", 409);
+  const reels = graphUrl(ctx, `${encodeURIComponent(row.account_id)}/video_reels`);
+  const form = (fields: Record<string, string>) => ({
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: new URLSearchParams({ ...fields, access_token: token }).toString(),
+  });
+  const start = await ctx.fetch(reels, form({ upload_phase: "start" }));
+  const started = await readJson(start);
+  const videoId = typeof started?.video_id === "string" ? started.video_id : null;
+  const uploadUrl = typeof started?.upload_url === "string" ? started.upload_url : null;
+  if (!start.ok || !videoId || !uploadUrl) throw await graphFailure(ctx, "facebook", started, start.status, "Facebook did not start the Reel");
+  if (!/^https:\/\/rupload\.facebook\.com\//.test(uploadUrl)) throw new ConnectionError("Facebook returned an unexpected upload address.", 502);
+  const upload = await ctx.fetch(uploadUrl, { method: "POST", headers: { Authorization: `OAuth ${token}`, file_url: input.videoUrl } });
+  const uploaded = await readJson(upload);
+  if (!upload.ok || uploaded?.success === false) throw await graphFailure(ctx, "facebook", uploaded, upload.status, "Facebook did not take the video");
+  const finish = await ctx.fetch(reels, form({ upload_phase: "finish", video_id: videoId, video_state: "PUBLISHED", description: input.description.slice(0, 2200) }));
+  const finished = await readJson(finish);
+  if (!finish.ok || finished?.success === false) throw await graphFailure(ctx, "facebook", finished, finish.status, "Facebook did not publish the Reel");
+  return { id: videoId, url: `https://www.facebook.com/reel/${videoId}` };
+}
+
+/**
+ * Instagram Reel: Instagram fetches the video, processes it, then it is published. When the
+ * processing takes longer than this request, PublishPending carries the container id and the
+ * hourly publish job finishes it.
+ */
+export async function publishInstagramReel(ctx: ConnectionContext, input: { caption: string; videoUrl: string; containerId?: string | null }): Promise<PublishedVideo> {
+  const { token, row } = await getAccessToken(ctx, "instagram");
+  if (!row.account_id) throw new ConnectionError("The Instagram connection has no account. Connect Instagram again.", 409);
+  if (!Array.isArray(row.scopes) || !row.scopes.includes("instagram_content_publish")) throw new ConnectionError("The Instagram connection cannot publish (instagram_content_publish missing). Connect again.", 409);
+  const post = (path: string, fields: Record<string, string>) => ctx.fetch(graphUrl(ctx, path), {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: new URLSearchParams({ ...fields, access_token: token }).toString(),
+  });
+  let containerId = input.containerId && /^\d{1,40}$/.test(input.containerId) ? input.containerId : null;
+  if (!containerId) {
+    if (!/^https:\/\//.test(input.videoUrl)) throw new ConnectionError("The video has no public link.", 409);
+    const create = await post(`${encodeURIComponent(row.account_id)}/media`, { media_type: "REELS", video_url: input.videoUrl, caption: input.caption.slice(0, 2200), share_to_feed: "true" });
+    const created = await readJson(create);
+    if (!create.ok || typeof created?.id !== "string") throw await graphFailure(ctx, "instagram", created, create.status, "Instagram did not take the video");
+    containerId = created.id as string;
+  }
+  const delay = ctx.pollDelayMs ?? 5000;
+  let status = "IN_PROGRESS";
+  for (let attempt = 0; attempt < 6; attempt++) {
+    if (attempt > 0 || input.containerId) await wait(delay);
+    const check = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(containerId))}?${new URLSearchParams({ fields: "status_code,status", access_token: token })}`, { headers: { Accept: "application/json" } });
+    const checked = await readJson(check);
+    if (!check.ok) throw await graphFailure(ctx, "instagram", checked, check.status, "Instagram did not report on the video");
+    status = String(checked?.status_code ?? "IN_PROGRESS");
+    if (status === "FINISHED") break;
+    if (status === "ERROR" || status === "EXPIRED") {
+      throw new ConnectionError(`Instagram could not process the video (${status.toLowerCase()}${checked?.status ? `: ${String(checked.status).slice(0, 200)}` : ""}).`, 502);
+    }
+    if (status === "PUBLISHED") return { id: containerId, url: null };
+  }
+  if (status !== "FINISHED") throw new PublishPending("Instagram is still processing the video. The hourly publish job finishes it.", { igContainerId: containerId });
+  const publish = await post(`${encodeURIComponent(row.account_id)}/media_publish`, { creation_id: containerId });
+  const published = await readJson(publish);
+  if (!publish.ok || typeof published?.id !== "string") throw await graphFailure(ctx, "instagram", published, publish.status, "Instagram did not publish the Reel");
+  let url: string | null = null;
+  try {
+    const link = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(published.id))}?${new URLSearchParams({ fields: "permalink", access_token: token })}`, { headers: { Accept: "application/json" } });
+    const linked = await readJson(link);
+    url = link.ok && typeof linked?.permalink === "string" && /^https:\/\/(www\.)?instagram\.com\//.test(linked.permalink) ? linked.permalink : null;
+  } catch {
+    url = null;
+  }
+  return { id: published.id, url };
+}
+
+/** YouTube Short: a resumable upload of the vertical video. */
+export async function publishYouTubeShort(ctx: ConnectionContext, input: { title: string; description: string; video: Uint8Array }): Promise<PublishedVideo> {
+  if (!input.video.length) throw new ConnectionError("The video is empty.", 400);
+  const { token, row } = await getAccessToken(ctx, "google");
+  if (!Array.isArray(row.scopes) || !row.scopes.includes(GOOGLE_SCOPES.youtubeUpload)) {
+    throw new ConnectionError("The Google connection cannot upload to YouTube (youtube.upload missing). Connect Google again and allow YouTube uploads.", 409);
+  }
+  // YouTube titles cannot contain < or >.
+  const title = input.title.replace(/[<>]/g, "").trim().slice(0, 100) || "Subveris";
+  const start = await ctx.fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json; charset=UTF-8",
+      "X-Upload-Content-Length": String(input.video.length),
+      "X-Upload-Content-Type": "video/mp4",
+    },
+    body: JSON.stringify({
+      snippet: { title, description: input.description.replace(/[<>]/g, "").slice(0, 5000), categoryId: "26" },
+      status: { privacyStatus: "public", selfDeclaredMadeForKids: false },
+    }),
+  });
+  const location = start.headers.get("location");
+  if (!start.ok || !location) {
+    const body = await readJson(start);
+    if (start.status === 401) await markConnectionProblem(ctx, "google", "expired", "Google rejected the token. Connect again.");
+    const quota = /quota/i.test(JSON.stringify(body ?? {})) ? " The daily YouTube upload quota is used up; it is tried again later." : "";
+    throw new ConnectionError(`YouTube did not start the upload: ${platformError(body, `HTTP ${start.status}`)}.${quota}`, start.status === 401 ? 409 : 502, start.status === 401);
+  }
+  if (!/^https:\/\/www\.googleapis\.com\/upload\//.test(location)) throw new ConnectionError("YouTube returned an unexpected upload address.", 502);
+  const upload = await ctx.fetch(location, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "video/mp4" }, body: new Uint8Array(input.video) });
+  const body = await readJson(upload);
+  if (!upload.ok || typeof body?.id !== "string") throw new ConnectionError(`YouTube did not take the video: ${platformError(body, `HTTP ${upload.status}`)}`, 502);
+  const privacy = body?.status?.privacyStatus;
+  return {
+    id: body.id,
+    url: `https://www.youtube.com/shorts/${body.id}`,
+    // Videos uploaded through an API project Google has not audited stay private.
+    note: privacy && privacy !== "public" ? `YouTube set the video to ${privacy}. Uploads from an API project Google has not audited stay private: make it public in YouTube Studio, or ask Google for an audit.` : null,
+  };
 }
 
 // ---------------------------------------------------------------------------

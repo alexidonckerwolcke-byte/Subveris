@@ -137,6 +137,10 @@ function state(overrides: Partial<AutopilotState> = {}): AutopilotState {
     advice: [],
     research: false,
     lastVisibilityAt: null,
+    speech: true,
+    recentReels: [],
+    unrenderedReels: 0,
+    connectedReelChannels: [],
     ...overrides,
   };
 }
