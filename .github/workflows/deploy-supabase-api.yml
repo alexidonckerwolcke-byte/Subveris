@@ -1,0 +1,76 @@
+name: Deploy Supabase api function
+
+# Deploys supabase/functions/api after the quality checks pass on main, so the
+# live API always matches main. Can also be started by hand (Actions tab).
+#
+# Needs the GitHub secret SUPABASE_ACCESS_TOKEN (Supabase dashboard -> Account
+# -> Access Tokens). Database migrations are NOT run here: run new files from
+# supabase/migrations in the Supabase SQL editor before or right after a deploy.
+
+on:
+  workflow_run:
+    workflows: ["Quality checks"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-supabase-api
+  cancel-in-progress: false
+
+env:
+  PROJECT_REF: xuilgccacufwinvkocfl
+
+jobs:
+  deploy:
+    # Only after a successful quality run on a push to main (not a pull request), or by hand.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Deploy exactly the commit the quality checks passed on.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Deploy the api function
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_ACCESS_TOKEN}" ]; then
+            echo "Add the SUPABASE_ACCESS_TOKEN secret (Supabase -> Account -> Access Tokens) to deploy."
+            exit 1
+          fi
+          # --no-verify-jwt: unsubscribe links, campaign visits, the Resend webhook and
+          # the scheduled jobs reach the function without a user login.
+          supabase functions deploy api --project-ref "${PROJECT_REF}" --no-verify-jwt
+
+      - name: Check that the new version answers
+        env:
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          url="https://${PROJECT_REF}.supabase.co/functions/v1/api/marketing/overview"
+          # Without a login the marketing routes answer 401. A 404 means the old version is still live.
+          for attempt in 1 2 3 4 5 6; do
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 30 \
+              ${SUPABASE_ANON_KEY:+--header "apikey: ${SUPABASE_ANON_KEY}"} "${url}" || true)"
+            echo "Attempt ${attempt}: HTTP ${status}"
+            if [ "${status}" = "401" ]; then
+              echo "The api function is live with the marketing routes."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "The deployed api function did not answer as expected (last HTTP ${status})."
+          exit 1

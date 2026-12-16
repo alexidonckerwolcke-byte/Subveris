@@ -1,6 +1,6 @@
 # Subveris marketing platform: audit and implementation plan
 
-Status: Phases 1 and 2 built (see sections 6 and 7). Phases 3 and 4 are planned, not built.
+Status: Phases 1 to 4 built (see sections 6 to 9). The `api` function deploys itself from main once `SUPABASE_ACCESS_TOKEN` is set (section 10).
 Last updated: 2026-12-16.
 
 ## 1. Audit of the existing codebase
@@ -261,3 +261,13 @@ Not built, on purpose: sending to bought or scraped lists, automatic follow-ups,
 4. In `/marketing` → Results, enter your Gemini prices to see the cost.
 
 Not built, on purpose: Google Analytics campaign reports (the site uses PostHog, not GA4) and any tracking of people who declined cookies.
+
+## 10. Deploying the api function
+
+`.github/workflows/deploy-supabase-api.yml` deploys `supabase/functions/api` to Supabase after the quality checks pass on main, or when you start it by hand (GitHub → Actions → "Deploy Supabase api function" → Run workflow). It then checks that `/marketing/overview` answers 401 (the new version is live) and fails if it still answers 404.
+
+Setup, once:
+1. Supabase dashboard → Account → Access Tokens → generate a token.
+2. GitHub → the repository → Settings → Environments → production → add the secret `SUPABASE_ACCESS_TOKEN` with that token.
+
+The workflow does not run database migrations. Run new files from `supabase/migrations` in the Supabase SQL editor; the marketing page names any that are missing.
