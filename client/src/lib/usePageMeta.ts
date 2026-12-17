@@ -9,6 +9,10 @@ export interface PageMetaParams {
   type?: "website" | "article" | "guide";
   publishedTime?: string;
   modifiedTime?: string;
+  /** Page language when it is not English, e.g. "nl-BE". */
+  lang?: string;
+  /** Language versions of this page (hreflang links), including the page itself. */
+  alternates?: Array<{ hreflang: string; href: string }>;
 }
 
 export const PageMetaCollectorContext = createContext<((meta: PageMetaParams) => void) | null>(null);
@@ -46,9 +50,34 @@ export function usePageMeta({
   type = "website",
   publishedTime,
   modifiedTime,
+  lang,
+  alternates,
 }: PageMetaParams) {
   const collectPageMeta = useContext(PageMetaCollectorContext);
-  collectPageMeta?.({ title, description, canonical, image, author, type, publishedTime, modifiedTime });
+  collectPageMeta?.({ title, description, canonical, image, author, type, publishedTime, modifiedTime, lang, alternates });
+  const alternatesKey = alternates?.map((item) => `${item.hreflang}=${item.href}`).join("|") ?? "";
+
+  // Language and language versions; put back to English when the page goes away.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (lang) document.documentElement.lang = lang;
+    // The prerendered HTML already carries these links: replace them, never add a second set.
+    document.head.querySelectorAll('link[rel="alternate"][hreflang]').forEach((link) => link.remove());
+    const links = (alternates ?? []).map(({ hreflang, href }) => {
+      const link = document.createElement("link");
+      link.rel = "alternate";
+      link.hreflang = hreflang;
+      link.href = href;
+      link.dataset.pageAlternate = "true";
+      document.head.appendChild(link);
+      return link;
+    });
+    return () => {
+      if (lang) document.documentElement.lang = "en";
+      links.forEach((link) => link.remove());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang, alternatesKey]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;

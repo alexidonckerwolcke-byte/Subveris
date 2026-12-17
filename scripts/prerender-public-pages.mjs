@@ -139,6 +139,19 @@ try {
       document.head.appendChild(canonicalLink);
     }
 
+    document.documentElement.lang = metadata?.lang || "en";
+    if (metadata?.lang) setMeta(document, "property", "og:locale", metadata.lang.replace("-", "_"));
+    document.head.querySelectorAll('link[rel="alternate"][hreflang]').forEach((link) => link.remove());
+    if (indexable) {
+      for (const alternate of metadata?.alternates || []) {
+        const link = document.createElement("link");
+        link.rel = "alternate";
+        link.hreflang = alternate.hreflang;
+        link.href = alternate.href;
+        document.head.appendChild(link);
+      }
+    }
+
     if (metadata?.author) setMeta(document, "name", "author", metadata.author);
     if (metadata?.publishedTime) setMeta(document, "property", "article:published_time", metadata.publishedTime);
     if (metadata?.modifiedTime) setMeta(document, "property", "article:modified_time", metadata.modifiedTime);

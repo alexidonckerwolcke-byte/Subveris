@@ -8,7 +8,7 @@ const LAST_MODIFIED = "2026-12-15";
 
 // Subscription question guides (client/src/content/question-paths.ts), dated by their publish/check date.
 const QUESTION_LAST_MODIFIED = "2026-12-17";
-const QUESTION_PATHS = [...fs.readFileSync(path.resolve("client/src/content/question-paths.ts"), "utf8").matchAll(/^\s*"(\/[a-z0-9-]+)",$/gm)].map((match) => match[1]);
+const QUESTION_PATHS = [...fs.readFileSync(path.resolve("client/src/content/question-paths.ts"), "utf8").matchAll(/^\s*"(\/[a-z0-9/-]+)",$/gm)].map((match) => match[1]);
 
 const commonUrls = [
   "/",

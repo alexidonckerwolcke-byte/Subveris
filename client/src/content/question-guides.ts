@@ -94,8 +94,15 @@ export const euDigitalFairnessActGuide: QuestionGuide = {
   ],
 };
 
+const belgiumTelecomAlternates = [
+  { hreflang: "en", href: "https://subveris.com/belgium-telecom-price-increase-2027", label: "Read in English" },
+  { hreflang: "nl-BE", href: "https://subveris.com/nl/telecom-prijsverhoging-2027", label: "Lees in het Nederlands" },
+  { hreflang: "x-default", href: "https://subveris.com/belgium-telecom-price-increase-2027", label: "English" },
+];
+
 export const belgiumTelecomGuide: QuestionGuide = {
   path: "/belgium-telecom-price-increase-2027",
+  alternates: belgiumTelecomAlternates,
   productName: "Telecom price increase Belgium 2027",
   badge: "Belgium: telecom",
   title: "Telecom Price Increase in Belgium 2027: Can I Cancel?",
@@ -752,6 +759,86 @@ export const januaryCheckGuide: QuestionGuide = {
   ],
 };
 
+export const belgiumTelecomGuideNl: QuestionGuide = {
+  path: "/nl/telecom-prijsverhoging-2027",
+  locale: "nl",
+  alternates: belgiumTelecomAlternates,
+  productName: "Prijsverhoging telecom 2027",
+  badge: "België: telecom",
+  title: "Prijsverhoging telecom 2027: kan ik gratis opzeggen?",
+  description: "Proximus, Scarlet, VOO en Orange worden duurder in januari 2027. Hoeveel, vanaf wanneer, en hoe je zonder opzegkosten opzegt of overstapt.",
+  h1: "Proximus, Orange en VOO worden duurder in januari 2027: kun je gratis opzeggen?",
+  quickAnswer: "Ja. Proximus en Scarlet verhogen de prijs van de meeste bundels en internetabonnementen met maximaal €4 per maand vanaf 1 januari 2027, VOO verhoogt internet en bundels met maximaal €5,35 per maand vanaf 1 januari, en Orange verhoogt gsm- en internetabonnementen met €1 tot €3 per maand vanaf 10 januari. Bij een prijsverhoging mag je zonder kosten opzeggen. Bij Proximus kan dat tot de eerste dag van de maand na de prijswijziging. Kreeg je een gsm of ander toestel via een promotie, dan blijft de restwaarde ervan verschuldigd.",
+  lastChecked: CHECKED,
+  findBiller: {
+    heading: "Welke operatoren verhogen hun prijzen",
+    points: [
+      "Proximus en Scarlet: de meeste bundels en internetabonnementen worden maximaal €4 per maand duurder vanaf 1 januari 2027. Volgens Test-Aankoop blijven de mobiele abonnementen ongewijzigd, maar niet alle bronnen zijn het daarover eens. Controleer dus de brief of e-mail die je kreeg.",
+      "VOO: internet en bundels worden tot €5,35 per maand duurder vanaf 1 januari 2027.",
+      "Orange: gsm- en internetabonnementen worden €1 tot €3 per maand duurder vanaf 10 januari 2027.",
+      "Telenet: we vonden geen bevestigde prijsverhoging bij Telenet voor januari 2027. Kiesslim wijst erop dat je bij Telenet na de eerste zes maanden van je contract sowieso kosteloos kunt opzeggen.",
+    ],
+  },
+  methods: [
+    {
+      heading: "Kijk wat er voor jou verandert",
+      steps: [
+        "Zoek de brief, e-mail of melding op je factuur van je operator over de nieuwe prijzen.",
+        "Noteer je nieuwe maandprijs en de datum waarop die ingaat.",
+        "Kijk na of je een gsm, modem of ander toestel kreeg via een promotie: de restwaarde daarvan blijft verschuldigd als je vertrekt.",
+      ],
+    },
+    {
+      heading: "Vergelijk en stap over of zeg op",
+      steps: [
+        "Vergelijk je nieuwe prijs met andere operatoren voor dezelfde internetsnelheid, mobiele data en tv die je echt gebruikt.",
+        "Stap je over, laat je nieuwe abonnement dan eerst starten voor je het oude opzegt, zodat je nooit zonder internet zit.",
+        "Zeg op bij je huidige operator voor de termijn in zijn brief. Bij Proximus kan dat volgens Test-Aankoop zonder kosten tot de eerste dag van de maand na de prijswijziging.",
+        "Bewaar de bevestiging van je opzegging.",
+      ],
+      note: "Opzeggen is gratis door de prijsverhoging, maar toestelpromoties niet: de restwaarde van een toestel dat je via een promotie kreeg, wordt nog aangerekend.",
+    },
+  ],
+  afterCancel: {
+    heading: "Als je bij je operator blijft",
+    points: [
+      "Vraag of een goedkoper abonnement past bij wat je gebruikt; operatoren hebben vaak nieuwere bundels die goedkoper zijn dan die van jou.",
+      "Schrap opties die je niet meer gebruikt, zoals extra tv-pakketten of een tweede gsm-lijn.",
+      "Zet het nieuwe maandbedrag in je budget, zodat de hogere factuur je in februari niet verrast.",
+    ],
+  },
+  faqs: [
+    {
+      question: "Kan ik Proximus gratis opzeggen na de prijsverhoging van 2027?",
+      answer: "Ja. Volgens Test-Aankoop kunnen klanten van Proximus zonder kosten opzeggen tot de eerste dag van de maand na de prijswijziging. De restwaarde van een toestel uit een promotie blijft wel verschuldigd.",
+    },
+    {
+      question: "Hoeveel duurder wordt Orange in 2027?",
+      answer: "Test-Aankoop meldt een stijging van €1 tot €3 per maand, voor zowel gsm- als internetabonnementen, vanaf 10 januari 2027.",
+    },
+    {
+      question: "Wordt Telenet duurder in januari 2027?",
+      answer: "In de berichtgeving die we nakeken, vonden we geen bevestigde prijsverhoging bij Telenet voor januari 2027. Kijk na of Telenet je zelf een bericht stuurde.",
+    },
+    {
+      question: "Hoeveel duurder wordt VOO in 2027?",
+      answer: "Volgens Test-Aankoop worden internet en bundels bij VOO tot €5,35 per maand duurder vanaf 1 januari 2027, en ook bij VOO kun je kosteloos opzeggen.",
+    },
+  ],
+  sources: belgiumTelecomGuide.sources,
+  sourcesNote: "Gecontroleerd op 17 december 2026 aan de hand van de berichtgeving hieronder, gepubliceerd tussen oktober en december 2026. Waar bronnen elkaar tegenspraken, staat dat op deze pagina. Prijzen en voorwaarden kunnen veranderen; de pagina en de brief van je operator zijn het laatste woord.",
+  checkedNote: "Gecontroleerd aan de hand van berichtgeving van oktober tot december 2026, onderaan opgesomd.",
+  published: "2026-12-17",
+  howTo: false,
+  cta: "Zet je internet, gsm en tv met hun nieuwe prijzen in Subveris, en zie op één plek wat je gezin elke maand betaalt.",
+  relatedLinks: [
+    link("SEPA-domiciliëring terugvorderen (Engels)", "/sepa-direct-debit-refund"),
+    link("Je abonnementen nakijken in januari (Engels)", "/january-subscription-check"),
+    link("Europese Digital Fairness Act (Engels)", "/eu-digital-fairness-act-subscriptions"),
+    link("Prijsstijgingen van streamingdiensten (Engels)", "/streaming-price-increases-2026"),
+  ],
+};
+
 export const QUESTION_GUIDES: QuestionGuide[] = [
   euDigitalFairnessActGuide,
   belgiumTelecomGuide,
@@ -763,6 +850,7 @@ export const QUESTION_GUIDES: QuestionGuide[] = [
   streamingIncreasesGuide,
   hboMaxExtraMemberGuide,
   januaryCheckGuide,
+  belgiumTelecomGuideNl,
 ];
 
 /** Short labels for the guides hub and other lists. */

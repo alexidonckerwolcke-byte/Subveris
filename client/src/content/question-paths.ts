@@ -14,6 +14,8 @@ export const QUESTION_GUIDE_PATHS = [
   "/streaming-price-increases-2026",
   "/hbo-max-extra-member-uk",
   "/january-subscription-check",
+  // Dutch (Belgium) versions.
+  "/nl/telecom-prijsverhoging-2027",
 ] as const;
 
 export type QuestionGuidePath = (typeof QUESTION_GUIDE_PATHS)[number];

@@ -61,6 +61,10 @@ export interface CancelGuide {
   published?: string;
   /** Add HowTo structured data (default true). Off for pages that answer a question rather than give steps. */
   howTo?: boolean;
+  /** Page language; the layout's own labels follow it. Default English. */
+  locale?: "en" | "nl";
+  /** Language versions of this page, including itself, for hreflang links and the language switch. */
+  alternates?: Array<{ hreflang: string; href: string; label: string }>;
   /** Replaces the default line next to "Last checked". */
   checkedNote?: string;
   /** Links shown instead of the related cancellation guides (used by the question guides). */
@@ -72,10 +76,44 @@ const PUBLISHED = "2025-06-01";
 
 const card = "rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur";
 
-export function formatGuideDate(iso: string) {
+const LABELS = {
+  en: {
+    home: "Home",
+    hub: "Cancel subscriptions",
+    shortAnswer: "Short answer",
+    lastChecked: "Last checked:",
+    checkedNote: "Checked against the official help pages listed under Sources. Menu names can differ slightly by country and app version.",
+    track: "Track my renewals free",
+    allGuides: "All cancellation guides",
+    onThisPage: "On this page",
+    faq: "Frequently asked questions",
+    sources: "Sources",
+    moreQuestions: "More subscription questions",
+    ctaHeading: "Never miss the next renewal date",
+    createAccount: "Create your free account",
+    months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+  },
+  nl: {
+    home: "Home",
+    hub: "Abonnementen opzeggen",
+    shortAnswer: "Kort antwoord",
+    lastChecked: "Laatst gecontroleerd:",
+    checkedNote: "Gecontroleerd aan de hand van de bronnen onderaan deze pagina.",
+    track: "Volg gratis je verlengingen",
+    allGuides: "Alle gidsen",
+    onThisPage: "Op deze pagina",
+    faq: "Veelgestelde vragen",
+    sources: "Bronnen",
+    moreQuestions: "Meer vragen over abonnementen",
+    ctaHeading: "Mis nooit meer een verlengingsdatum",
+    createAccount: "Maak gratis je account",
+    months: ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"],
+  },
+} as const;
+
+export function formatGuideDate(iso: string, locale: "en" | "nl" = "en") {
   const [year, month, day] = iso.split("-").map(Number);
-  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  return `${day} ${months[month - 1]} ${year}`;
+  return `${day} ${LABELS[locale].months[month - 1]} ${year}`;
 }
 
 function sectionId(heading: string) {
@@ -150,7 +188,7 @@ export function CancelGuideJsonLd({ guide }: { guide: CancelGuide }) {
     "@type": "BreadcrumbList",
     itemListElement: [
       { "@type": "ListItem", position: 1, name: "Home", item: SITE },
-      { "@type": "ListItem", position: 2, name: "Cancel subscriptions", item: `${SITE}/cancel-subscriptions` },
+      { "@type": "ListItem", position: 2, name: LABELS[guide.locale ?? "en"].hub, item: `${SITE}/cancel-subscriptions` },
       { "@type": "ListItem", position: 3, name: guide.productName, item: url },
     ],
   };
@@ -166,6 +204,8 @@ export function CancelGuideJsonLd({ guide }: { guide: CancelGuide }) {
 export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const canonical = `${SITE}${guide.path}`;
+  const t = LABELS[guide.locale ?? "en"];
+  const otherLanguages = guide.alternates?.filter((item) => item.href !== canonical && item.hreflang !== "x-default") ?? [];
 
   usePageMeta({
     title: guide.title,
@@ -174,31 +214,38 @@ export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
     image: `${SITE}/assets/subveris-social-guides-1200x630.png`,
     author: "Subveris",
     type: "guide",
-    publishedTime: `${PUBLISHED}T00:00:00Z`,
+    publishedTime: `${guide.published ?? PUBLISHED}T00:00:00Z`,
     modifiedTime: `${guide.lastChecked}T00:00:00Z`,
+    lang: guide.locale === "nl" ? "nl-BE" : undefined,
+    alternates: guide.alternates?.map(({ hreflang, href }) => ({ hreflang, href })),
   });
 
   return (
-    <main className="cancel-guide-page min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.14),_transparent_35%),linear-gradient(135deg,_#f8fffc_0%,_#f3f7f9_100%)] text-slate-900">
+    <main lang={guide.locale === "nl" ? "nl-BE" : undefined} className="cancel-guide-page min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.14),_transparent_35%),linear-gradient(135deg,_#f8fffc_0%,_#f3f7f9_100%)] text-slate-900">
       <div className="mx-auto flex max-w-4xl flex-col gap-8 px-4 py-10 sm:px-6 lg:px-8">
         <nav aria-label="Breadcrumb" className="text-sm text-slate-600">
-          <Link href="/" className="underline-offset-4 hover:underline">Home</Link>
+          <Link href="/" className="underline-offset-4 hover:underline">{t.home}</Link>
           <span aria-hidden="true"> / </span>
-          <Link href="/cancel-subscriptions" className="underline-offset-4 hover:underline">Cancel subscriptions</Link>
+          <Link href="/cancel-subscriptions" className="underline-offset-4 hover:underline">{t.hub}</Link>
           <span aria-hidden="true"> / </span>
           <span>{guide.productName}</span>
+          {otherLanguages.map((item) => (
+            <Link key={item.href} href={item.href.replace(SITE, "")} hrefLang={item.hreflang} className="ml-3 font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800">
+              {item.label}
+            </Link>
+          ))}
         </nav>
 
         <header className="rounded-[28px] border border-emerald-500/20 bg-white/80 p-8 shadow-[0_25px_80px_-30px_rgba(15,23,42,0.35)] backdrop-blur-xl">
           <div className="inline-flex items-center rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-sm font-medium text-emerald-700">{guide.badge}</div>
           <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-5xl">{guide.h1}</h1>
           <div className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-5">
-            <p className="text-sm font-semibold uppercase tracking-wide text-emerald-800">Short answer</p>
+            <p className="text-sm font-semibold uppercase tracking-wide text-emerald-800">{t.shortAnswer}</p>
             <p className="mt-2 text-lg leading-8 text-slate-800">{guide.quickAnswer}</p>
           </div>
           <p className="mt-5 text-sm text-slate-600">
-            <strong>Last checked:</strong> <time dateTime={guide.lastChecked}>{formatGuideDate(guide.lastChecked)}</time>
-            {" · "}{guide.checkedNote ?? "Checked against the official help pages listed under Sources. Menu names can differ slightly by country and app version."}
+            <strong>{t.lastChecked}</strong> <time dateTime={guide.lastChecked}>{formatGuideDate(guide.lastChecked, guide.locale)}</time>
+            {" · "}{guide.checkedNote ?? t.checkedNote}
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <button
@@ -206,20 +253,20 @@ export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
               onClick={() => setAuthModalOpen(true)}
               className="inline-flex items-center justify-center rounded-full bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500"
             >
-              Track my renewals free
+              {t.track}
             </button>
             <Link
               href="/cancel-subscriptions"
               className="inline-flex items-center justify-center rounded-full border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-100"
             >
-              All cancellation guides
+              {t.allGuides}
             </Link>
           </div>
         </header>
 
         {guide.methods.length > 1 && (
-          <nav aria-label="On this page" className={card}>
-            <h2 className="text-lg font-semibold">On this page</h2>
+          <nav aria-label={t.onThisPage} className={card}>
+            <h2 className="text-lg font-semibold">{t.onThisPage}</h2>
             <ul className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
               {[...(guide.findBiller ? [guide.findBiller.heading] : []), ...guide.methods.map((method) => method.heading), guide.afterCancel.heading].map((heading) => (
                 <li key={heading}>
@@ -261,7 +308,7 @@ export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
         {guide.extraSections?.map((section) => <GuideSection key={section.heading} section={section} />)}
 
         <section id="faq" className={card}>
-          <h2 className="text-2xl font-semibold tracking-tight">Frequently asked questions</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">{t.faq}</h2>
           <div className="mt-5 space-y-6">
             {guide.faqs.map((faq) => (
               <div key={faq.question}>
@@ -273,7 +320,7 @@ export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
         </section>
 
         <section className={card}>
-          <h2 className="text-2xl font-semibold tracking-tight">Sources</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">{t.sources}</h2>
           <p className="mt-3 text-sm leading-7 text-slate-600">
             {guide.sourcesNote ?? <>These steps were checked on <time dateTime={guide.lastChecked}>{formatGuideDate(guide.lastChecked)}</time> against the service's own help pages. Subveris is not affiliated with {guide.productName}. If a step no longer matches what you see, the official page below is the final word.</>}
           </p>
@@ -288,7 +335,7 @@ export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
 
         {guide.relatedLinks?.length ? (
           <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
-            <h2 className="text-2xl font-semibold tracking-tight">More subscription questions</h2>
+            <h2 className="text-2xl font-semibold tracking-tight">{t.moreQuestions}</h2>
             <div className="mt-5 grid gap-3 sm:grid-cols-2">
               {guide.relatedLinks.map((link) => (
                 <Link
@@ -305,14 +352,14 @@ export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
         <CancelGuideJsonLd guide={guide} />
 
         <section className="rounded-[32px] border border-emerald-500/20 bg-gradient-to-br from-emerald-700 via-emerald-600 to-teal-700 p-8 text-white shadow-[0_25px_90px_-35px_rgba(5,150,105,0.6)]">
-          <h2 className="text-3xl font-semibold tracking-tight">Never miss the next renewal date</h2>
+          <h2 className="text-3xl font-semibold tracking-tight">{t.ctaHeading}</h2>
           <p className="mt-4 max-w-3xl text-lg leading-8 text-emerald-50">{guide.cta}</p>
           <button
             type="button"
             onClick={() => setAuthModalOpen(true)}
             className="mt-7 inline-flex items-center justify-center rounded-full bg-emerald-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500"
           >
-            Create your free account
+            {t.createAccount}
           </button>
         </section>
       </div>

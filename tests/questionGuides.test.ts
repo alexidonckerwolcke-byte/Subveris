@@ -6,7 +6,8 @@ import { QUESTION_GUIDE_PATHS } from "../client/src/content/question-paths";
 describe("subscription question guides", () => {
   it("has one guide per registered path, and every path is in the sitemap and the hub", () => {
     expect(QUESTION_GUIDES.map((guide) => guide.path).sort()).toEqual([...QUESTION_GUIDE_PATHS].sort());
-    expect(QUESTION_GUIDE_LINKS.map(([, href]) => href).sort()).toEqual([...QUESTION_GUIDE_PATHS].sort());
+    // The guides hub is English: it lists every English guide.
+    expect(QUESTION_GUIDE_LINKS.map(([, href]) => href).sort()).toEqual(QUESTION_GUIDE_PATHS.filter((path) => !path.startsWith("/nl/")).sort());
     const sitemap = readFileSync("client/public/sitemap.xml", "utf8");
     for (const path of QUESTION_GUIDE_PATHS) expect(sitemap).toContain(`<loc>https://subveris.com${path}</loc>`);
   });
@@ -31,5 +32,20 @@ describe("subscription question guides", () => {
         expect(sitemap, `${guide.path} links to ${link.href}`).toContain(`<loc>https://subveris.com${link.href}</loc>`);
       }
     }
+  });
+
+  it("links the English and Dutch telecom pages to each other", () => {
+    const en = QUESTION_GUIDES.find((guide) => guide.path === "/belgium-telecom-price-increase-2027")!;
+    const nl = QUESTION_GUIDES.find((guide) => guide.path === "/nl/telecom-prijsverhoging-2027")!;
+    expect(nl.locale).toBe("nl");
+    for (const guide of [en, nl]) {
+      expect(guide.alternates?.map((item) => item.href)).toEqual([
+        "https://subveris.com/belgium-telecom-price-increase-2027",
+        "https://subveris.com/nl/telecom-prijsverhoging-2027",
+        "https://subveris.com/belgium-telecom-price-increase-2027",
+      ]);
+      expect(guide.alternates?.map((item) => item.hreflang)).toEqual(["en", "nl-BE", "x-default"]);
+    }
+    expect(nl.sources).toEqual(en.sources);
   });
 });
