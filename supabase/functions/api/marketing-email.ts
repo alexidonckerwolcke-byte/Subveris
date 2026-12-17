@@ -181,7 +181,8 @@ function paragraphsToHtml(text: string): string {
 }
 
 export function composeMarketingEmail(input: {
-  kind: "outreach" | "newsletter";
+  /** reply: an answer in a conversation the recipient started or answered. */
+  kind: "outreach" | "newsletter" | "reply";
   to: string;
   subject: string;
   text: string;
@@ -189,10 +190,14 @@ export function composeMarketingEmail(input: {
   unsubscribeHeaders: Record<string, string>;
   senderAddress: string;
   replyTo?: string | null;
+  /** In-Reply-To and References, so the reply stays in the same thread. */
+  extraHeaders?: Record<string, string>;
 }): OutgoingEmail {
   const why = input.kind === "newsletter"
     ? "You get this email because you turned on product news in your Subveris settings."
-    : "You got this one message because your address is listed publicly for business contact. Reply 'no thanks' and you will not hear from us again.";
+    : input.kind === "reply"
+      ? "This is a reply in our conversation. Reply 'stop' and you will not hear from us again."
+      : "You got this one message because your address is listed publicly for business contact. Reply 'no thanks' and you will not hear from us again.";
   const footerText = `${why}\nUnsubscribe: ${input.unsubscribeUrl}\nSubveris, ${input.senderAddress}`;
   const html = [
     `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:1.55;color:#1f2328;max-width:560px">`,
@@ -207,7 +212,7 @@ export function composeMarketingEmail(input: {
     subject: input.subject,
     html,
     text: `${input.text}\n\n--\n${footerText}`,
-    headers: input.unsubscribeHeaders,
+    headers: { ...input.unsubscribeHeaders, ...(input.extraHeaders ?? {}) },
     replyTo: input.replyTo ?? null,
   };
 }

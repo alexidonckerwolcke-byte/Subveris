@@ -16,6 +16,7 @@ import {
   PROVIDER_LABELS,
   downloadVideo,
   publishFacebookReel,
+  lookupInstagramCreator,
   publishInstagramReel,
   PublishPending,
   publishToFacebook,
@@ -139,6 +140,19 @@ import {
   reelVideoPath,
 } from "./marketing-reels.ts";
 import {
+  buildCreatorReplyPrompt,
+  cleanInstagramHandle,
+  CREATOR_LIMITS,
+  findBusinessEmail,
+  htmlToText,
+  parseCreatorReply,
+  type ProgramFacts,
+  replySafeToSend,
+  replySubject,
+  stripQuotedReply,
+  threadHeaders,
+} from "./marketing-creators.ts";
+import {
   analyzeVisibility,
   buildGuidePrompt,
   buildVisibilityPrompt,
@@ -163,7 +177,7 @@ export const MODES = ["manual", "approval", "automatic"] as const;
 export type ExecutionMode = (typeof MODES)[number];
 export const LEAD_STATUSES = ["new", "qualified", "contacted", "replied", "negotiating", "won", "lost", "do_not_contact"] as const;
 export const LEAD_KINDS = ["person", "creator", "company", "publication", "community"] as const;
-export const LEAD_SOURCES = ["manual", "csv", "inbound", "affiliate", "youtube_api", "referral"] as const;
+export const LEAD_SOURCES = ["manual", "csv", "inbound", "affiliate", "youtube_api", "referral", "instagram_api"] as const;
 export const ACTION_STATUSES = ["pending", "approved", "rejected", "executed", "failed"] as const;
 export type ActionStatus = (typeof ACTION_STATUSES)[number];
 export const CONTENT_PLATFORMS = ["linkedin", "x", "instagram", "facebook", "tiktok", "reddit", "youtube", "blog", "newsletter"] as const;
@@ -260,11 +274,11 @@ export const INTEGRATIONS: IntegrationSpec[] = [
   { provider: "linkedin", label: "LinkedIn (your profile)", canDo: "Publishes approved posts to your own LinkedIn profile.", cannotDo: "No people search and no messaging. Company Page posts need LinkedIn's Community Management approval.", needs: ["LinkedIn developer app with 'Sign In with LinkedIn using OpenID Connect' and 'Share on LinkedIn'"], secrets: ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "linkedin", scope: "w_member_social" },
   { provider: "bing_webmaster", label: "Bing Webmaster Tools", canDo: "Reads Bing search queries and clicks.", cannotDo: "Read only.", needs: ["Bing Webmaster API key"], secrets: ["BING_WEBMASTER_API_KEY"], availability: "built" },
   { provider: "facebook", label: "Facebook Page", canDo: "Publishes approved posts and reels to your Facebook Page.", cannotDo: "No user search, no messages and no posts in groups or on personal profiles. At most 30 reels a day.", needs: ["Meta app with Facebook Login (you need a role on the app; Development mode is enough for your own Page)", "Permissions pages_show_list, pages_read_engagement, pages_manage_posts"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "facebook", scope: "pages_manage_posts" },
-  { provider: "instagram", label: "Instagram", canDo: "Publishes approved reels to your Instagram professional account.", cannotDo: "No photo or text posts from Subveris, no user search and no cold DMs.", needs: ["An Instagram business or creator account linked to your Facebook Page", "The same Meta app as Facebook, with instagram_basic and instagram_content_publish (Development mode is enough for your own account; other accounts need Meta's app review)"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "instagram", scope: "instagram_content_publish" },
+  { provider: "instagram", label: "Instagram", canDo: "Publishes approved reels to your Instagram professional account, and looks up creators by username (followers, bio, website and a business email from their bio) to add them as leads.", cannotDo: "No photo or text posts from Subveris, no search by topic (only by exact username), no personal accounts and no cold DMs.", needs: ["An Instagram business or creator account linked to your Facebook Page", "The same Meta app as Facebook, with instagram_basic, instagram_content_publish and instagram_manage_insights (Development mode is enough for your own account; looking up other accounts for real may need Meta's app review)"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "instagram", scope: "instagram_content_publish" },
   { provider: "x", label: "X", canDo: "Publishes approved posts from your X account.", cannotDo: "No cold DMs, no following or liking. Each post costs X API credits.", needs: ["X developer app with OAuth 2.0 (type: Web App, confidential client)", "API credits on your X developer account"], secrets: ["X_CLIENT_ID", "X_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "x", scope: "tweet.write" },
   { provider: "tiktok", label: "TikTok", canDo: "Sends photo posts (brand slides and a caption) and reels to your TikTok inbox. You add the caption or a sound and tap Post in the app.", cannotDo: "TikTok leaves the final Post tap to you; no comments, no messages.", needs: ["TikTok developer app with Login Kit and the Content Posting API", "Your site's domain verified in the TikTok developer portal (for the slide images)"], secrets: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "tiktok", scope: "video.upload" },
   { provider: "reddit", label: "Reddit", canDo: "Kept manual: drafts only, you post them yourself.", cannotDo: "Automated promotion breaks subreddit rules; commercial API use needs Reddit's approval.", needs: ["Nothing: by hand only"], secrets: [], availability: "manual" },
-  { provider: "resend", label: "Email (Resend)", canDo: "Sends approved one-to-one business emails and the newsletter to users who turned on product news, each with an unsubscribe link.", cannotDo: "No bulk cold email. Nobody gets the newsletter without opting in.", needs: ["RESEND_API_KEY secret (already used by reminders)", "UNSUBSCRIBE_TOKEN_SECRET (already used by reminders)", "MARKETING_SENDER_ADDRESS: the business address in every footer", "MARKETING_REPLY_TO for outreach replies"], secrets: ["RESEND_API_KEY", "UNSUBSCRIBE_TOKEN_SECRET", "MARKETING_SENDER_ADDRESS"], availability: "built" },
+  { provider: "resend", label: "Email (Resend)", canDo: "Sends one-to-one business emails (approved, or by Autopilot to creators when you turn that on), reads replies that come back (Resend inbound) and answers them by AI, and sends the newsletter to users who turned on product news. Every email has an unsubscribe link.", cannotDo: "No bulk cold email. Nobody gets the newsletter without opting in. Money, contracts and anything the AI cannot answer from the program facts always go to you.", needs: ["RESEND_API_KEY secret (already used by reminders)", "UNSUBSCRIBE_TOKEN_SECRET (already used by reminders)", "MARKETING_SENDER_ADDRESS: the business address in every footer", "MARKETING_REPLY_TO: your Resend receiving address, so replies reach the AI", "The email.received event on the Resend webhook (RESEND_WEBHOOK_SECRET)"], secrets: ["RESEND_API_KEY", "UNSUBSCRIBE_TOKEN_SECRET", "MARKETING_SENDER_ADDRESS"], availability: "built" },
   { provider: "make", label: "Make", canDo: "Planned: receives approved items through a webhook.", cannotDo: "Only what your Make scenario does.", needs: ["A Make webhook URL"], secrets: ["MAKE_WEBHOOK_URL"], availability: "later" },
 ];
 
@@ -1064,8 +1078,9 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
       break;
     }
   }
-  const { data: leads, error: leadsError } = await ctx.db.from("marketing_leads").select("youtube_channel_id, website");
+  const { data: leads, error: leadsError } = await ctx.db.from("marketing_leads").select("youtube_channel_id, website, email");
   if (leadsError) throw leadsError;
+  const usedEmails = new Set<string>((leads ?? []).map((row: any) => (row.email ? String(row.email).toLowerCase() : "")).filter(Boolean));
   const known = {
     channelIds: new Set<string>((leads ?? []).map((row: any) => row.youtube_channel_id).filter(Boolean)),
     urls: new Set<string>((leads ?? []).map((row: any) => row.website).filter(Boolean)),
@@ -1073,11 +1088,15 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
   const toScore = (candidate: any) => ({ kind: "creator", audienceSize: candidate.subscribers, country: candidate.country, topics: [candidate.query], website: candidate.url, source: "youtube_api" });
   const { picked, outOfRange, known: alreadyLeads } = pickChannels(candidates, known, config, remaining, (candidate) => scoreLead(toScore(candidate)).score);
   let created = 0;
+  let withEmail = 0;
   for (const channel of picked) {
+    // A business email the creator published in the channel description.
+    let email = channel.email ?? findBusinessEmail(channel.description);
+    if (email && (usedEmails.has(email) || (await suppressedSet(ctx.db, [email])).has(email))) email = null;
     const lead: LeadInput = {
       name: channel.name.slice(0, 200),
       kind: "creator",
-      email: null,
+      email,
       website: channel.url,
       platform: "youtube",
       handle: channel.handle,
@@ -1086,7 +1105,7 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
       topics: [channel.query.toLowerCase().slice(0, 60)],
       source: "youtube_api",
       lawfulBasis: "legitimate_interest",
-      notes: `Found by the influencer agent for "${channel.query}". The YouTube API gives no email: look for a business email on the channel's About page.${channel.description ? `\n\nChannel description: ${channel.description}` : ""}`,
+      notes: `Found by the influencer agent for "${channel.query}". ${email ? "The email is the business contact in the channel description." : "No email in the channel description: look for a business email on the channel's About page."}${channel.description ? `\n\nChannel description: ${channel.description}` : ""}`,
     };
     const { data, error } = await ctx.db.from("marketing_leads").insert({ ...leadRow(lead), youtube_channel_id: channel.channelId, created_by: ctx.userId }).select("id").single();
     if (error) {
@@ -1094,9 +1113,13 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
       throw error;
     }
     created++;
+    if (email) {
+      usedEmails.add(email);
+      withEmail++;
+    }
     await audit(ctx, "lead.created", "lead", data.id, { source: "youtube_api", agent: "influencer" });
   }
-  return recordRun(ctx, "influencer", trigger, "ok", { queries: config.queries.length, channelsSeen: new Set(candidates.map((item) => item.channelId)).size, outOfRange, alreadyLeads, created, failedQueries });
+  return recordRun(ctx, "influencer", trigger, "ok", { queries: config.queries.length, channelsSeen: new Set(candidates.map((item) => item.channelId)).size, outOfRange, alreadyLeads, created, withEmail, failedQueries });
 }
 
 function runAgent(ctx: MarketingContext, agent: RunnableAgent, trigger: "admin" | "schedule") {
@@ -1153,17 +1176,18 @@ async function applyUnsubscribe(ctx: MarketingContext, email: string, source: st
   await audit(ctx, "email.unsubscribed", "suppression", null, { source });
 }
 
-async function composeFor(ctx: MarketingContext, kind: "outreach" | "newsletter", to: string, subject: string, text: string) {
+async function composeFor(ctx: MarketingContext, kind: "outreach" | "newsletter" | "reply", to: string, subject: string, text: string, extraHeaders?: Record<string, string>) {
   const links = await unsubscribeLinks(to, ctx.unsubscribeSecret!, ctx.appOrigin ?? "https://subveris.com", ctx.apiBaseUrl!);
   return composeMarketingEmail({
     kind,
+    extraHeaders,
     to,
     subject,
     text,
     unsubscribeUrl: links.page,
     unsubscribeHeaders: links.headers,
     senderAddress: ctx.email!.senderAddress!,
-    replyTo: kind === "outreach" ? ctx.email!.replyTo : ctx.email!.replyTo ?? null,
+    replyTo: kind === "newsletter" ? ctx.email!.replyTo ?? null : ctx.email!.replyTo,
   });
 }
 
@@ -1211,7 +1235,8 @@ async function sendOutreachEmail(ctx: MarketingContext, row: any) {
 
   const { subject, text: rawText } = splitSubject(row.body, row.title);
   const { text } = trackedText(ctx, row, rawText);
-  const email = await composeFor(ctx, "outreach", to, subject, text);
+  const conversation = row.metadata?.conversation === true;
+  const email = await composeFor(ctx, conversation ? "reply" : "outreach", to, subject, text, conversation ? threadHeaders(row.metadata?.inReplyTo) : undefined);
   const result = await sendOne(ctx.fetch ?? ((input, init) => fetch(input, init)), ctx.email!, email, `outreach-${row.id}-${sendRow.id}`);
   const stamp = now.toISOString();
   if (!result.ok) {
@@ -1231,8 +1256,312 @@ async function sendOutreachEmail(ctx: MarketingContext, row: any) {
     leadUpdate.next_follow_up_at = new Date(now.getTime() + 7 * 86_400_000).toISOString();
   }
   await db.from("marketing_leads").update(leadUpdate).eq("id", lead.id);
-  await audit(ctx, "email.sent", "action", row.id, { kind: "outreach", leadId: lead.id });
+  await recordMessage(ctx, {
+    lead_id: lead.id,
+    direction: "out",
+    subject,
+    body: rawText,
+    provider_id: result.id ? `resend:${result.id}` : null,
+    status: "sent",
+    intent: conversation ? (row.decided_by ? "reply" : "ai_reply") : "outreach",
+    action_id: row.id,
+  });
+  await audit(ctx, "email.sent", "action", row.id, { kind: conversation ? "reply" : "outreach", leadId: lead.id });
   return json({ sent: true, action: mapAction(executed ?? row) });
+}
+
+// ---- Creator conversations --------------------------------------------------
+// Replies come in through Resend inbound (email.received on the webhook). The
+// AI answers within the program facts; money, contracts and anything else it
+// cannot answer from the facts go to the founder as a decision (and a call).
+
+const QUICK_STOP = /^\s*(unsubscribe|stop|remove me|no thanks|no,? thank you|nee,? bedankt|niet geïnteresseerd|non,? merci|pas intéressé)\b[\s.!]*$/i;
+
+/** Stores one message of a conversation. Before the migration ran the table is missing: then nothing is stored. */
+async function recordMessage(ctx: MarketingContext, row: Record<string, unknown>): Promise<any | null> {
+  const stamp = nowOf(ctx).toISOString();
+  const { data, error } = await ctx.db.from("marketing_messages").insert({ ...row, created_at: stamp, updated_at: stamp }).select("*").single();
+  if (error) {
+    if (error.code !== "23505") console.warn("[Marketing] Message not stored:", error.message || error);
+    return null;
+  }
+  return data;
+}
+
+async function updateMessage(ctx: MarketingContext, id: string, fields: Record<string, unknown>) {
+  const { error } = await ctx.db.from("marketing_messages").update({ ...fields, updated_at: nowOf(ctx).toISOString() }).eq("id", id);
+  if (error) throw error;
+}
+
+async function programFacts(ctx: MarketingContext): Promise<ProgramFacts> {
+  const origin = (ctx.appOrigin ?? "https://subveris.com").replace(/\/+$/, "");
+  const facts: ProgramFacts = { commissionPercent: null, attributionDays: null, applyUrl: `${origin}/affiliate`, pricingUrl: `${origin}/pricing` };
+  try {
+    const { data } = await ctx.db.from("affiliate_program_settings").select("commission_rate_bps, attribution_window_days").limit(1).maybeSingle();
+    if (data && Number.isInteger(data.commission_rate_bps)) facts.commissionPercent = Number((data.commission_rate_bps / 100).toFixed(2));
+    if (data && Number.isInteger(data.attribution_window_days)) facts.attributionDays = data.attribution_window_days;
+  } catch {
+    // No program settings: the AI gives no numbers.
+  }
+  return facts;
+}
+
+function leadAgent(lead: any): Agent {
+  return lead.kind === "creator" ? "influencer" : "email";
+}
+
+function creatorTitle(lead: any): string {
+  const where = [lead.platform, lead.audience_size ? `${lead.audience_size >= 1000 ? `${Math.round(lead.audience_size / 1000)}k` : lead.audience_size}` : null].filter(Boolean).join(", ");
+  return `${lead.name}${where ? ` (${where})` : ""}`;
+}
+
+async function leadHistory(ctx: MarketingContext, leadId: string, exceptId: string | null) {
+  const { data, error } = await ctx.db.from("marketing_messages").select("id, direction, body, created_at").eq("lead_id", leadId).order("created_at", { ascending: true }).limit(40);
+  if (error) throw error;
+  return (data ?? []).filter((row: any) => row.id !== exceptId).map((row: any) => ({ direction: row.direction, body: String(row.body ?? "") }));
+}
+
+/** Sends an approved reply through the normal outreach path (suppression list, limits, footer). */
+async function sendReplyAction(ctx: MarketingContext, actionId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const approved = await autopilotApprove(ctx, actionId);
+  if (!approved) return { ok: false, error: "The reply changed before it could be sent." };
+  const response = await sendOutreachEmail(ctx, approved);
+  if (response.status === 200) return { ok: true };
+  const body = await response.json().catch(() => ({}));
+  return { ok: false, error: String(body?.error ?? `HTTP ${response.status}`) };
+}
+
+/** Called for email.received: stores the reply and answers it. */
+async function handleReceivedEmail(ctx: MarketingContext, event: any): Promise<{ status: string }> {
+  const data = event?.data ?? {};
+  const emailId = typeof data.email_id === "string" ? data.email_id : typeof data.id === "string" ? data.id : null;
+  const from = typeof data.from === "string" ? extractAddress(data.from) : null;
+  if (!emailId || !from) return { status: "ignored" };
+  if (!ctx.email?.apiKey) return { status: "ignored" };
+  const { data: existing } = await ctx.db.from("marketing_messages").select("id").eq("provider_id", `resend-in:${emailId}`).maybeSingle();
+  if (existing) return { status: "duplicate" };
+
+  // The webhook carries no body: read it from the Receiving API.
+  let fetched: any = null;
+  try {
+    const response = await (ctx.fetch ?? ((input, init) => fetch(input, init)))(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`, {
+      headers: { Authorization: `Bearer ${ctx.email.apiKey}`, Accept: "application/json" },
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    fetched = await response.json();
+  } catch (error: any) {
+    // A non-2xx answer makes Resend retry the webhook later.
+    throw new Error(`Could not read the received email: ${error?.message || error}`);
+  }
+  const headers = fetched?.headers && typeof fetched.headers === "object" ? fetched.headers : {};
+  const header = (name: string) => {
+    for (const [key, value] of Object.entries(headers)) if (key.toLowerCase() === name) return Array.isArray(value) ? String(value[0]) : String(value);
+    return null;
+  };
+  const raw = typeof fetched?.text === "string" && fetched.text.trim() ? fetched.text : typeof fetched?.html === "string" ? htmlToText(fetched.html) : "";
+  const body = stripQuotedReply(raw) || "(empty message)";
+  const subject = String(fetched?.subject ?? data.subject ?? "").slice(0, 300) || null;
+  const messageId = String(fetched?.message_id ?? data.message_id ?? header("message-id") ?? "").trim().slice(0, 400) || null;
+  const autoSubmitted = (header("auto-submitted") ?? "no").toLowerCase() !== "no" || /^(auto|out of office|automatic reply|afwezig|absence)/i.test(subject ?? "");
+
+  const { data: leads, error } = await ctx.db.from("marketing_leads").select("*").eq("email", from).limit(1);
+  if (error) throw error;
+  const lead = (leads ?? [])[0] ?? null;
+  const message = await recordMessage(ctx, {
+    lead_id: lead?.id ?? null,
+    direction: "in",
+    from_email: from,
+    subject,
+    body,
+    provider_id: `resend-in:${emailId}`,
+    message_id: messageId,
+    status: !lead ? "unmatched" : autoSubmitted ? "ignored" : "received",
+    intent: autoSubmitted ? "auto_reply" : null,
+  });
+  if (!message) return { status: "not_stored" };
+  await audit(ctx, "email.received", "message", message.id, { matched: Boolean(lead), auto: autoSubmitted });
+  if (!lead || autoSubmitted) return { status: message.status };
+  return { status: (await processInboundMessage(ctx, message, lead)).status };
+}
+
+/** Reads one stored reply and acts on it. Also retried by the hourly job when the AI was busy. */
+async function processInboundMessage(ctx: MarketingContext, message: any, lead: any): Promise<{ status: string; note: string }> {
+  const { db } = ctx;
+  const stamp = nowOf(ctx).toISOString();
+  const done = async (status: string, note: string, extra: Record<string, unknown> = {}) => {
+    await updateMessage(ctx, message.id, { status, note: note.slice(0, 1000), ...extra });
+    return { status, note };
+  };
+  if (lead.status === "do_not_contact") return done("closed", `${lead.name} asked not to be contacted; nothing was sent.`);
+
+  // They answered: no more automatic follow-ups.
+  const leadUpdate: Record<string, unknown> = { next_follow_up_at: null, updated_at: stamp };
+  if (["new", "qualified", "contacted"].includes(lead.status)) leadUpdate.status = "replied";
+  await db.from("marketing_leads").update(leadUpdate).eq("id", lead.id);
+
+  if (QUICK_STOP.test(message.body)) {
+    await applyUnsubscribe(ctx, String(lead.email).toLowerCase(), "reply");
+    return done("closed", `${lead.name} said no thanks: removed from all outreach.`, { intent: "unsubscribe" });
+  }
+  if (!ctx.llm) return done("needs_you", "AI is off (GEMINI_API_KEY), so the reply waits for you.");
+
+  const config = readAutopilotConfig(await readConfig(db, "autopilot"));
+  const settings = await getSettings(db);
+  const agent = leadAgent(lead);
+  const facts = await programFacts(ctx);
+  const prompt = buildCreatorReplyPrompt({ lead, history: await leadHistory(ctx, lead.id, message.id), inbound: message.body, facts, language: config.language });
+  const draft = await generateDraft(ctx, prompt, { purpose: "creator_reply", agent });
+  if (!draft.ok) {
+    const attempts = Number(message.attempts ?? 0) + 1;
+    // Busy or over the daily AI limit: the hourly job tries again (3 times).
+    if ((draft.status === 429 || draft.status === 503) && attempts < 3) return done("received", `${draft.error} It is tried again within the hour.`, { attempts });
+    return done("needs_you", draft.error, { attempts });
+  }
+  const parsed = parseCreatorReply(draft.text);
+  if (!parsed.ok) return done("needs_you", `${parsed.error} Read the reply and answer it yourself.`);
+  const { intent, summary, founderQuestion, reply } = parsed.value;
+
+  if (intent === "auto_reply") return done("ignored", "Automatic reply (out of office); nothing to do.", { intent, summary });
+  if (intent === "unsubscribe") {
+    await applyUnsubscribe(ctx, String(lead.email).toLowerCase(), "reply");
+    return done("closed", `${lead.name} asked not to be emailed again: removed from all outreach.`, { intent, summary });
+  }
+  if (intent === "not_interested") {
+    await db.from("marketing_leads").update({ status: "lost", next_follow_up_at: null, updated_at: stamp }).eq("id", lead.id);
+    await audit(ctx, "lead.updated", "lead", lead.id, { status: "lost", via: "reply" });
+    return done("closed", `${lead.name} is not interested. Marked as lost; no more emails.`, { intent, summary });
+  }
+  if (intent === "needs_founder") return askFounder(ctx, message, lead, founderQuestion || summary, summary, done);
+
+  // interested / question: the AI's reply, checked again in code.
+  const safe = replySafeToSend(reply, facts);
+  if (!safe.ok && !reply.trim()) return askFounder(ctx, message, lead, founderQuestion || summary, summary, done);
+  const action = await queueAction(ctx, {
+    agent,
+    actionType: "outreach_message",
+    platform: "email",
+    title: `Reply to ${lead.name}`,
+    body: `Subject: ${replySubject(message.subject)}\n\n${reply}`,
+    leadId: lead.id,
+    aiGenerated: true,
+    metadata: { autopilot: true, conversation: true, inReplyTo: message.message_id ?? null, messageId: message.id, intent },
+  });
+  const { data: sentBefore } = await db.from("marketing_messages").select("id").eq("lead_id", lead.id).eq("direction", "out").eq("intent", "ai_reply");
+  const autoSent = (sentBefore ?? []).length;
+  const blockers = [
+    !config.creatorReplies ? "Answering creators without asking is off (Autopilot settings)" : null,
+    settings[agent].mode === "manual" ? `The ${agent === "influencer" ? "Creator" : "Email"} agent is on Manual` : null,
+    !safe.ok ? safe.reason : null,
+    autoSent >= CREATOR_LIMITS.autoRepliesPerLead ? `The AI already answered ${autoSent} times in this conversation; you take it from here` : null,
+    (await marketingHeld(db)) ? "Marketing is stopped" : null,
+  ].filter(Boolean);
+  if (blockers.length) return done("waiting", `${summary} The reply waits in Approvals: ${blockers[0]}.`, { intent, summary, action_id: action.id });
+  const sent = await sendReplyAction(ctx, action.id);
+  if (!sent.ok) return done("waiting", `${summary} The reply was not sent (${sent.error}); it waits in Approvals.`, { intent, summary, action_id: action.id });
+  if (intent === "interested" && lead.status !== "negotiating" && lead.status !== "won") {
+    await db.from("marketing_leads").update({ status: "replied", updated_at: nowOf(ctx).toISOString() }).eq("id", lead.id);
+  }
+  return done("answered", `${summary} Answered by AI.`, { intent, summary, action_id: action.id });
+}
+
+async function askFounder(
+  ctx: MarketingContext,
+  message: any,
+  lead: any,
+  question: string,
+  summary: string,
+  done: (status: string, note: string, extra?: Record<string, unknown>) => Promise<{ status: string; note: string }>,
+) {
+  const stamp = nowOf(ctx).toISOString();
+  const title = `${creatorTitle(lead)}: ${question}`.slice(0, 300);
+  const { data: decision, error } = await ctx.db.from("marketing_decisions").insert({
+    kind: lead.kind === "creator" ? "creator" : "general",
+    title,
+    details: `${summary}\n\nTheir email: "${String(message.body).slice(0, 1500)}"`.slice(0, 4000),
+    lead_id: lead.id,
+    status: "open",
+    metadata: { messageId: message.id },
+    created_at: stamp,
+    updated_at: stamp,
+  }).select("*").single();
+  if (error) throw error;
+  await ctx.db.from("marketing_leads").update({ status: "negotiating", updated_at: stamp }).eq("id", lead.id);
+  await audit(ctx, "decision.opened", "decision", decision.id, { leadId: lead.id });
+  const call = await escalate(ctx, { kind: "decision", title, key: `decision-${decision.id}` });
+  return done("needs_you", `${summary} This needs your decision${call.status === "calling" || call.status === "quiet" ? " (you get a call)" : ""}: answer it on the Phone tab or by phone.`, { intent: "needs_founder", summary, decision_id: decision.id });
+}
+
+/** The hourly job: replies the AI could not read yet (busy or over the limit). */
+async function retryInboundMessages(ctx: MarketingContext): Promise<number> {
+  const before = new Date(nowOf(ctx).getTime() - 5 * 60_000).toISOString();
+  const { data, error } = await ctx.db.from("marketing_messages").select("*").eq("direction", "in").eq("status", "received").lte("updated_at", before).order("created_at", { ascending: true }).limit(3);
+  if (error) return 0; // table missing before the migration
+  let handled = 0;
+  for (const message of data ?? []) {
+    if (!message.lead_id) continue;
+    const { data: lead } = await ctx.db.from("marketing_leads").select("*").eq("id", message.lead_id).maybeSingle();
+    if (!lead) continue;
+    await processInboundMessage(ctx, message, lead);
+    handled++;
+  }
+  return handled;
+}
+
+/** Instagram usernames to creator leads, through Business Discovery. */
+async function lookupInstagramCreators(ctx: MarketingContext, handles: string[]) {
+  const results: Array<{ handle: string; status: "added" | "exists" | "not_found" | "error"; leadId?: string; email?: boolean; error?: string }> = [];
+  const { data: known, error } = await ctx.db.from("marketing_leads").select("id, platform, handle, email");
+  if (error) throw error;
+  const byHandle = new Map<string, string>((known ?? []).filter((row: any) => row.platform === "instagram" && row.handle).map((row: any): [string, string] => [String(row.handle).replace(/^@/, "").toLowerCase(), String(row.id)]));
+  const usedEmails = new Set((known ?? []).map((row: any) => (row.email ? String(row.email).toLowerCase() : null)).filter(Boolean));
+  for (const handle of handles) {
+    if (byHandle.has(handle)) {
+      results.push({ handle, status: "exists", leadId: byHandle.get(handle) });
+      continue;
+    }
+    let found;
+    try {
+      found = await lookupInstagramCreator(connectionContext(ctx), handle);
+    } catch (error) {
+      if (!(error instanceof ConnectionError)) throw error;
+      results.push({ handle, status: "error", error: error.message });
+      if (error.status === 409 || error.status === 404) break; // not connected: the rest fails the same way
+      continue;
+    }
+    if (!found) {
+      results.push({ handle, status: "not_found" });
+      continue;
+    }
+    let email = findBusinessEmail(found.biography);
+    if (email && (usedEmails.has(email) || (await suppressedSet(ctx.db, [email])).has(email))) email = null;
+    const lead: LeadInput = {
+      name: (found.name ?? found.username).slice(0, 200),
+      kind: "creator",
+      email,
+      website: found.website,
+      platform: "instagram",
+      handle: `@${found.username}`,
+      audienceSize: found.followers,
+      country: null,
+      topics: [],
+      source: "instagram_api",
+      lawfulBasis: "legitimate_interest",
+      notes: `Looked up on Instagram (@${found.username}${found.mediaCount !== null ? `, ${found.mediaCount} posts` : ""}).${email ? " The email is the one in their public bio." : " No email in their bio: Instagram does not allow cold DMs from apps, so reach out by hand or find a business email."}${found.biography ? `\n\nBio: ${found.biography}` : ""}`.slice(0, 4000),
+    };
+    const { data: inserted, error: insertError } = await ctx.db.from("marketing_leads").insert({ ...leadRow(lead), created_by: ctx.userId }).select("id").single();
+    if (insertError) {
+      if (insertError.code === "23505") {
+        results.push({ handle, status: "exists" });
+        continue;
+      }
+      throw insertError;
+    }
+    if (email) usedEmails.add(email);
+    byHandle.set(handle, inserted.id);
+    await audit(ctx, "lead.created", "lead", inserted.id, { source: "instagram_api" });
+    results.push({ handle, status: "added", leadId: inserted.id, email: Boolean(email) });
+  }
+  return results;
 }
 
 async function newsletterRecipients(ctx: MarketingContext): Promise<Array<{ userId: string; email: string }>> {
@@ -1779,6 +2108,7 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
     const settings = await getSettings(db);
     const created: string[] = [];
     const names: string[] = [];
+    const sentNames: string[] = [];
     const problems: string[] = [];
     for (const leadId of task.leadIds ?? []) {
       const { data: lead, error } = await db.from("marketing_leads").select("*").eq("id", leadId).maybeSingle();
@@ -1805,11 +2135,25 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
       // One follow-up per lead: the date is cleared so the draft is not written again.
       if (followUp) await db.from("marketing_leads").update({ next_follow_up_at: null, updated_at: nowOf(ctx).toISOString() }).eq("id", lead.id);
       created.push(action.id);
+      // Only creators with a public business email get it without approval.
+      if (task.send && lead.kind === "creator" && lead.email) {
+        const sent = await sendReplyAction(ctx, action.id);
+        if (sent.ok) {
+          sentNames.push(lead.name);
+          continue;
+        }
+        problems.push(`${lead.name}: ${sent.error}`);
+      }
       names.push(lead.name);
     }
     if (!created.length) return { ...base, status: problems.length ? "failed" : "skipped", note: problems[0] ?? "No lead needed a message after all." };
     const what = followUp ? "follow-up" : "first message";
-    return { ...base, status: "waiting", note: `${created.length} ${what}${created.length === 1 ? " waits" : "s wait"} for your approval: ${names.join(", ")}.${problems.length ? ` ${problems[0]}` : ""}`, actionIds: created };
+    const parts = [
+      sentNames.length ? `Sent ${sentNames.length} ${what}${sentNames.length === 1 ? "" : "s"} by email: ${sentNames.join(", ")}.` : null,
+      names.length ? `${names.length} ${what}${names.length === 1 ? " waits" : "s wait"} for your approval: ${names.join(", ")}.` : null,
+      problems.length ? problems[0] : null,
+    ].filter(Boolean);
+    return { ...base, status: names.length ? "waiting" : "done", note: parts.join(" "), actionIds: created };
   }
 
   if (task.kind === "seo_scan" || task.kind === "creator_scan") {
@@ -2388,10 +2732,10 @@ function databaseSetupError(json: Json, error: any): Response | null {
   const message = String(error?.message || error);
   const all = "Run supabase/marketing-migrations-all.sql in the Supabase SQL editor (it only adds what is missing)";
   if (error?.code === "42703" || /column .* does not exist|Could not find the '.*' column/i.test(message)) {
-    return json({ error: `The database is missing newer marketing columns. ${all}, or the migrations in order up to 20261218_000000_marketing_seo_pages.sql.` }, { status: 503 });
+    return json({ error: `The database is missing newer marketing columns. ${all}, or the migrations in order up to 20261220_000000_marketing_assistant.sql.` }, { status: 503 });
   }
   if (error?.code === "42P01" || /relation .*marketing_.* does not exist|Could not find the table/i.test(message)) {
-    return json({ error: `Marketing tables are missing. ${all}, or the migrations in order: 20261216_000000_marketing_platform.sql, 20261216_120000_marketing_phase2.sql, 20261216_180000_marketing_phase3.sql, 20261216_220000_marketing_phase4.sql, 20261217_000000_marketing_autopilot.sql, 20261218_000000_marketing_seo_pages.sql.` }, { status: 503 });
+    return json({ error: `Marketing tables are missing. ${all}, or the migrations in order: 20261216_000000_marketing_platform.sql, 20261216_120000_marketing_phase2.sql, 20261216_180000_marketing_phase3.sql, 20261216_220000_marketing_phase4.sql, 20261217_000000_marketing_autopilot.sql, 20261218_000000_marketing_seo_pages.sql, 20261219_000000_marketing_social.sql, 20261220_000000_marketing_assistant.sql.` }, { status: 503 });
   }
   if (error?.code === "23514" && /marketing_config_key_check/.test(message)) {
     return json({ error: `Autopilot settings cannot be saved yet. ${all}, or 20261217_000000_marketing_autopilot.sql.` }, { status: 503 });
@@ -2438,6 +2782,16 @@ async function handlePublicMarketingRoute(req: Request, pathname: string, url: U
       event = JSON.parse(body);
     } catch {
       return json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    if (event?.type === "email.received") {
+      try {
+        const result = await handleReceivedEmail(ctx, event);
+        return json({ received: true, status: result.status });
+      } catch (error: any) {
+        // Logged without the content; Resend retries non-2xx deliveries.
+        console.error("[Marketing] Received email not handled:", String(error?.message || error).slice(0, 200));
+        return json({ error: "Could not handle the email yet" }, { status: 500 });
+      }
     }
     const suppression = suppressionFromResendEvent(event);
     if (suppression) {
@@ -3132,9 +3486,61 @@ async function voicePayload(ctx: MarketingContext) {
 }
 
 
-/** What happens after a decision; creator conversations extend this. */
-async function resolveDecisionAction(_ctx: MarketingContext, _row: any): Promise<string> {
-  return "It is noted on the Marketing page.";
+/**
+ * What happens after a decision. For a creator conversation the AI writes the
+ * answer that carries out the founder's decision; it goes out by itself when
+ * answering creators without asking is on, otherwise it waits in Approvals.
+ */
+async function resolveDecisionAction(ctx: MarketingContext, row: any): Promise<string> {
+  const noted = "It is noted on the Marketing page.";
+  if (!row.lead_id) return noted;
+  const { db } = ctx;
+  const { data: lead, error } = await db.from("marketing_leads").select("*").eq("id", row.lead_id).maybeSingle();
+  if (error) throw error;
+  if (!lead) return noted;
+  if (!lead.email || lead.status === "do_not_contact") return `${noted} ${lead.name} has no email address to answer, so tell them yourself.`;
+  const messageId = typeof row.metadata?.messageId === "string" ? row.metadata.messageId : null;
+  const { data: inbound } = messageId
+    ? await db.from("marketing_messages").select("*").eq("id", messageId).maybeSingle()
+    : { data: null };
+  if (!inbound) return `${noted} There is no email from ${lead.name} to answer.`;
+  if (!ctx.llm) return `${noted} AI is off, so answer ${lead.name} yourself.`;
+  const config = readAutopilotConfig(await readConfig(db, "autopilot"));
+  const agent = leadAgent(lead);
+  const prompt = buildCreatorReplyPrompt({
+    lead,
+    history: await leadHistory(ctx, lead.id, inbound.id),
+    inbound: inbound.body,
+    facts: await programFacts(ctx),
+    language: config.language,
+    founderAnswer: row.decision,
+  });
+  const draft = await generateDraft(ctx, prompt, { purpose: "creator_reply", agent });
+  if (!draft.ok) return `${noted} The answer to ${lead.name} was not written: ${draft.error}`;
+  const parsed = parseCreatorReply(draft.text);
+  if (!parsed.ok || !parsed.value.reply) return `${noted} The AI did not write an answer to ${lead.name}; answer them yourself.`;
+  const action = await queueAction(ctx, {
+    agent,
+    actionType: "outreach_message",
+    platform: "email",
+    title: `Reply to ${lead.name}`,
+    body: `Subject: ${replySubject(inbound.subject)}\n\n${parsed.value.reply}`,
+    leadId: lead.id,
+    aiGenerated: true,
+    metadata: { autopilot: true, conversation: true, inReplyTo: inbound.message_id ?? null, messageId: inbound.id, decisionId: row.id },
+  });
+  const settings = await getSettings(db);
+  if (!config.creatorReplies || settings[agent].mode === "manual" || (await marketingHeld(db))) {
+    await updateMessage(ctx, inbound.id, { status: "waiting", action_id: action.id, note: `You decided: ${String(row.decision).slice(0, 300)}. The answer waits in Approvals.` });
+    return `The answer to ${lead.name} is written and waits in Approvals.`;
+  }
+  const sent = await sendReplyAction(ctx, action.id);
+  if (!sent.ok) {
+    await updateMessage(ctx, inbound.id, { status: "waiting", action_id: action.id, note: `The answer was not sent (${sent.error}); it waits in Approvals.` });
+    return `The answer to ${lead.name} was not sent (${sent.error}); it waits in Approvals.`;
+  }
+  await updateMessage(ctx, inbound.id, { status: "answered", action_id: action.id, note: `Answered with your decision: ${String(row.decision).slice(0, 300)}.` });
+  return `I emailed ${lead.name} your answer.`;
 }
 
 function clampDays(value: string | null): number {
@@ -3171,6 +3577,13 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
           await escalate(ctx, { kind: "failure", key: `publish-${row.id}`, title: `A scheduled ${provider ? PROVIDER_LABELS[provider] : row.platform ?? ""} ${row.action_type === "reel" ? "reel" : "post"} failed: ${result.error ?? "unknown error"}` });
         }
       }
+      // Creator replies the AI could not read yet (busy or over the daily limit).
+      let replies = 0;
+      try {
+        replies = await retryInboundMessages(ctx);
+      } catch (error: any) {
+        console.warn("[Marketing] Retrying replies failed:", String(error?.message || error).slice(0, 200));
+      }
       // Alerts that waited for the end of quiet hours go out now.
       let alerts = "off";
       try {
@@ -3179,7 +3592,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
         console.warn("[Marketing] Delivering phone alerts failed:", error?.message || error);
         alerts = "error";
       }
-      return json({ checked: (data ?? []).length, published: results.filter((item) => item.ok).length, results, alerts });
+      return json({ checked: (data ?? []).length, published: results.filter((item) => item.ok).length, results, replies, alerts });
     } catch (error: any) {
       console.error("[Marketing] Publish job failed:", error?.message || error);
       return json({ error: "Publish job failed" }, { status: 500 });
@@ -3534,6 +3947,76 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
     }
 
     // ---- Creators and the affiliate program -----------------------------
+    if (pathname === "/marketing/conversations" && method === "GET") {
+      const { data, error } = await db.from("marketing_messages").select("*").order("created_at", { ascending: false }).limit(200);
+      if (error) {
+        const setup = databaseSetupError(json, error);
+        if (setup) return setup;
+        throw error;
+      }
+      const rows = data ?? [];
+      const leadIds = Array.from(new Set(rows.map((row: any) => row.lead_id).filter(Boolean)));
+      const leadMap = new Map<string, any>();
+      if (leadIds.length) {
+        const { data: leadRows, error: leadError } = await db.from("marketing_leads").select("id, name, platform, handle, status, email").in("id", leadIds);
+        if (leadError) throw leadError;
+        for (const row of leadRows ?? []) leadMap.set(row.id, row);
+      }
+      const groups = new Map<string, any>();
+      for (const row of rows) {
+        const key = row.lead_id ?? `unmatched:${row.from_email ?? row.id}`;
+        const lead = row.lead_id ? leadMap.get(row.lead_id) : null;
+        const group = groups.get(key) ?? {
+          key,
+          leadId: row.lead_id ?? null,
+          name: lead?.name ?? row.from_email ?? "Unknown sender",
+          platform: lead?.platform ?? null,
+          handle: lead?.handle ?? null,
+          leadStatus: lead?.status ?? null,
+          lastAt: row.created_at,
+          needsYou: false,
+          messages: [] as any[],
+        };
+        if (row.direction === "in" && (row.status === "needs_you" || row.status === "waiting" || row.status === "unmatched")) group.needsYou = true;
+        group.messages.push({
+          id: row.id,
+          direction: row.direction,
+          subject: row.subject ?? null,
+          body: row.body,
+          status: row.status,
+          intent: row.intent ?? null,
+          note: row.note ?? null,
+          actionId: row.action_id ?? null,
+          decisionId: row.decision_id ?? null,
+          createdAt: row.created_at,
+        });
+        groups.set(key, group);
+      }
+      const conversations = Array.from(groups.values()).map((group) => ({ ...group, messages: group.messages.reverse() }));
+      const config = readAutopilotConfig(await readConfig(db, "autopilot"));
+      return json({
+        conversations,
+        setup: {
+          webhook: Boolean(ctx.resendWebhookSecret),
+          email: emailSetupMissing(ctx, "outreach"),
+          replyTo: ctx.email?.replyTo ?? null,
+          ai: Boolean(ctx.llm),
+          creatorReplies: config.creatorReplies,
+          autoOutreach: config.autoOutreach,
+        },
+      });
+    }
+
+    if (pathname === "/marketing/creators/instagram" && method === "POST") {
+      const body = await readBody(req);
+      const input = Array.isArray(body?.handles) ? body!.handles : typeof body?.handles === "string" ? String(body!.handles).split(/[\s,;]+/) : [];
+      const handles = Array.from(new Set((input as unknown[]).map(cleanInstagramHandle).filter((item): item is string => Boolean(item))));
+      if (!handles.length) return json({ error: "Enter one or more Instagram usernames (for example @budgetwithlisa)." }, { status: 400 });
+      if (handles.length > 10) return json({ error: "Look up at most 10 usernames at a time." }, { status: 400 });
+      const results = await lookupInstagramCreators(ctx, handles);
+      return json({ results, added: results.filter((item) => item.status === "added").length });
+    }
+
     if (pathname === "/marketing/affiliates" && method === "GET") {
       const [affiliates, linked] = await Promise.all([
         db.from("affiliates").select("id, creator_name, platform, audience_size, status, applied_at").order("applied_at", { ascending: false }).limit(200),

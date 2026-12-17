@@ -6,6 +6,7 @@
 // (AES-GCM, MARKETING_TOKEN_KEY) and never leave the server.
 // Kept free of Deno-only APIs so it can be unit tested with vitest.
 
+import { findBusinessEmail } from "./marketing-creators.ts";
 import { decryptToken, encryptToken } from "./marketing-crypto.ts";
 
 export type OAuthProvider = "google" | "linkedin" | "facebook" | "instagram" | "x" | "tiktok";
@@ -51,9 +52,10 @@ export const PROVIDER_LABELS: Record<OAuthProvider, string> = { google: "Google"
 export const FACEBOOK_GRAPH_VERSION = "v26.0";
 export const FACEBOOK_SCOPES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts"];
 /** Instagram API with Facebook Login: the Instagram professional account linked to a Facebook Page. */
-export const INSTAGRAM_SCOPES = ["instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement"];
+/** instagram_manage_insights is needed for Business Discovery (looking up other professional accounts by name). */
+export const INSTAGRAM_SCOPES = ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list", "pages_read_engagement"];
 /** Permissions only one of the two Meta connections uses: disconnecting one keeps the other working. */
-const META_OWN_PERMISSIONS: Record<"facebook" | "instagram", string[]> = { facebook: ["pages_manage_posts"], instagram: ["instagram_content_publish", "instagram_basic"] };
+const META_OWN_PERMISSIONS: Record<"facebook" | "instagram", string[]> = { facebook: ["pages_manage_posts"], instagram: ["instagram_content_publish", "instagram_basic", "instagram_manage_insights"] };
 /** Videos the server downloads to upload them (TikTok, YouTube). Reels are far smaller. */
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 export const X_SCOPES = ["tweet.read", "tweet.write", "users.read", "offline.access"];
@@ -788,6 +790,8 @@ export interface YouTubeChannelCandidate {
   videos: number | null;
   country: string | null;
   description: string;
+  /** A business email from the full channel description, if the creator published one. */
+  email: string | null;
 }
 
 export async function searchYouTubeChannels(ctx: ConnectionContext, query: string, regionCode: string | null): Promise<YouTubeChannelCandidate[]> {
@@ -808,6 +812,7 @@ export async function searchYouTubeChannels(ctx: ConnectionContext, query: strin
     videos: item.statistics?.videoCount !== undefined ? Number(item.statistics.videoCount) : null,
     country: typeof item.snippet?.country === "string" ? item.snippet.country.toUpperCase() : null,
     description: String(item.snippet?.description ?? "").slice(0, 300),
+    email: findBusinessEmail(String(item.snippet?.description ?? "")),
   }));
 }
 
@@ -1081,6 +1086,50 @@ export async function publishInstagramReel(ctx: ConnectionContext, input: { capt
     url = null;
   }
   return { id: published.id, url };
+}
+
+export interface InstagramCreator {
+  username: string;
+  name: string | null;
+  biography: string | null;
+  website: string | null;
+  followers: number | null;
+  mediaCount: number | null;
+}
+
+/**
+ * Business Discovery: public profile numbers of another Instagram professional
+ * account, looked up by its exact username through the connected account.
+ * Personal accounts and age-gated accounts are not returned by Instagram.
+ */
+export async function lookupInstagramCreator(ctx: ConnectionContext, username: string): Promise<InstagramCreator | null> {
+  if (!/^[a-z0-9._]{1,30}$/.test(username)) throw new ConnectionError("That is not a valid Instagram username.", 400);
+  const { token, row } = await getAccessToken(ctx, "instagram");
+  if (!row.account_id) throw new ConnectionError("The Instagram connection has no account. Connect Instagram again.", 409);
+  if (!Array.isArray(row.scopes) || !row.scopes.includes("instagram_manage_insights")) {
+    throw new ConnectionError("The Instagram connection cannot look up other accounts (instagram_manage_insights missing). Connect Instagram again.", 409);
+  }
+  const fields = `business_discovery.username(${username}){username,name,biography,website,followers_count,media_count}`;
+  const response = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(row.account_id))}?${new URLSearchParams({ fields, access_token: token })}`, { headers: { Accept: "application/json" } });
+  const body = await readJson(response);
+  if (!response.ok) {
+    // 110 / subcode 2207013: the username is not a professional account (or does not exist).
+    if (body?.error?.code === 110 || body?.error?.error_subcode === 2207013 || /cannot be found|not.*business/i.test(String(body?.error?.message ?? body?.error?.error_user_msg ?? ""))) return null;
+    throw await graphFailure(ctx, "instagram", body, response.status, "Instagram did not return the account");
+  }
+  const found = body?.business_discovery;
+  if (!found || typeof found.username !== "string") return null;
+  const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : null);
+  const text = (value: unknown, max: number) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null);
+  const website = text(found.website, 500);
+  return {
+    username: found.username.toLowerCase(),
+    name: text(found.name, 200),
+    biography: text(found.biography, 1000),
+    website: website && /^https?:\/\//i.test(website) ? website : null,
+    followers: count(found.followers_count),
+    mediaCount: count(found.media_count),
+  };
 }
 
 /** YouTube Short: a resumable upload of the vertical video. */

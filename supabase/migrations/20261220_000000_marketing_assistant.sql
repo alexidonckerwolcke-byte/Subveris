@@ -92,3 +92,35 @@ REVOKE ALL ON public.marketing_reels FROM anon, authenticated;
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES ('marketing-media', 'marketing-media', true, 52428800, ARRAY['video/mp4'])
 ON CONFLICT (id) DO UPDATE SET public = true, file_size_limit = 52428800, allowed_mime_types = ARRAY['video/mp4'];
+
+-- Creators found by Instagram username (Business Discovery).
+ALTER TABLE public.marketing_leads DROP CONSTRAINT IF EXISTS marketing_leads_source_check;
+ALTER TABLE public.marketing_leads ADD CONSTRAINT marketing_leads_source_check
+  CHECK (source IN ('manual', 'csv', 'inbound', 'affiliate', 'youtube_api', 'referral', 'instagram_api'));
+
+-- Email conversations with leads: what was sent and every reply that came back
+-- (Resend inbound). provider_id makes a retried webhook a no-op.
+CREATE TABLE IF NOT EXISTS public.marketing_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  lead_id UUID REFERENCES public.marketing_leads(id) ON DELETE CASCADE,
+  direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+  from_email TEXT CHECK (from_email IS NULL OR char_length(from_email) <= 320),
+  subject TEXT CHECK (subject IS NULL OR char_length(subject) <= 300),
+  body TEXT NOT NULL CHECK (char_length(body) <= 20000),
+  provider_id TEXT UNIQUE CHECK (provider_id IS NULL OR char_length(provider_id) <= 200),
+  message_id TEXT CHECK (message_id IS NULL OR char_length(message_id) <= 400),
+  status TEXT NOT NULL DEFAULT 'received' CHECK (status IN ('received', 'answered', 'waiting', 'needs_you', 'closed', 'ignored', 'unmatched', 'failed', 'sent')),
+  intent TEXT CHECK (intent IS NULL OR char_length(intent) <= 40),
+  summary TEXT CHECK (summary IS NULL OR char_length(summary) <= 500),
+  note TEXT CHECK (note IS NULL OR char_length(note) <= 1000),
+  action_id UUID REFERENCES public.marketing_actions(id) ON DELETE SET NULL,
+  decision_id UUID REFERENCES public.marketing_decisions(id) ON DELETE SET NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS marketing_messages_lead_idx ON public.marketing_messages (lead_id, created_at);
+CREATE INDEX IF NOT EXISTS marketing_messages_status_idx ON public.marketing_messages (status, created_at);
+
+ALTER TABLE public.marketing_messages ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.marketing_messages FROM anon, authenticated;

@@ -72,7 +72,7 @@ describe("Autopilot settings", () => {
       enabled: false, hold: false, autoNewsletter: true, autoLimits: true, digest: true,
       postsPerWeek: 3, newsletterEveryDays: 28, aiCallsPerRun: 8, language: "en", topics: [], channels: ["linkedin"],
       seoPages: false, seoPagesPerWeek: 2, pageTopics: [], aiVisibility: false, visibilityQuestions: [], instructions: [],
-      reels: false, reelsPerWeek: 2, reelChannels: ["tiktok", "youtube"],
+      reels: false, reelsPerWeek: 2, reelChannels: ["tiktok", "youtube"], autoOutreach: false, creatorReplies: false,
     });
     // Out-of-range stored values fall back to the defaults.
     expect(readAutopilotConfig({ postsPerWeek: 50, newsletterEveryDays: 2, language: "de" })).toMatchObject({ postsPerWeek: 3, newsletterEveryDays: 28, language: "en" });
@@ -172,7 +172,7 @@ describe("Autopilot plan", () => {
     const plan = planAutopilot(state({ followUps: leads, newLeads: leads }));
     expect(plan.tasks.find((task) => task.kind === "follow_ups")!.leadIds).toHaveLength(3);
     expect(plan.tasks.find((task) => task.kind === "first_messages")!.leadIds).toHaveLength(2);
-    expect(plan.tasks.find((task) => task.kind === "first_messages")!.reason).toContain("always waits for your approval");
+    expect(plan.tasks.find((task) => task.kind === "first_messages")!.reason).toContain("A first message waits for your approval");
   });
 
   it("keeps to the AI budget of one run", () => {

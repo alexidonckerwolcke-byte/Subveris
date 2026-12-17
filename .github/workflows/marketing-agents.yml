@@ -33,9 +33,6 @@ jobs:
             --data '{}' \
             "${SUPABASE_URL}/functions/v1/api/marketing/jobs/agents")"
 
-          cat "${response_file}"
-          echo
-
           if [ "${status_code}" -lt 200 ] || [ "${status_code}" -ge 300 ]; then
             echo "Agent job failed with HTTP ${status_code}."
             exit 1
@@ -82,9 +79,6 @@ jobs:
             --header "Content-Type: application/json" \
             --data '{}' \
             "${SUPABASE_URL}/functions/v1/api/marketing/jobs/weekly-report")"
-
-          cat "${response_file}"
-          echo
 
           if [ "${status_code}" -lt 200 ] || [ "${status_code}" -ge 300 ]; then
             echo "Weekly report failed with HTTP ${status_code}."

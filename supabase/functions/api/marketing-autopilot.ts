@@ -88,6 +88,10 @@ export interface AutopilotConfig {
   reels: boolean;
   reelsPerWeek: number;
   reelChannels: ReelChannel[];
+  /** First messages and follow-ups to creators with a public business email go out without approval. */
+  autoOutreach: boolean;
+  /** Replies from creators are answered by AI without approval (money and contracts always go to the founder). */
+  creatorReplies: boolean;
 }
 
 function intIn(value: unknown, range: { min: number; max: number; default: number }): number {
@@ -134,6 +138,8 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
     reels: raw.reels === true,
     reelsPerWeek: intIn(raw.reelsPerWeek, AUTOPILOT_LIMITS.reelsPerWeek),
     reelChannels: cleanReelChannels(raw.reelChannels),
+    autoOutreach: raw.autoOutreach === true,
+    creatorReplies: raw.creatorReplies === true,
   };
 }
 
@@ -142,7 +148,7 @@ export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "Send the settings to change" };
   const input = body as Record<string, unknown>;
   const next: AutopilotConfig = { ...current, topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions], instructions: [...current.instructions], reelChannels: [...current.reelChannels] };
-  for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility", "reels"] as const) {
+  for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility", "reels", "autoOutreach", "creatorReplies"] as const) {
     if (key in input) {
       if (typeof input[key] !== "boolean") return { ok: false, error: `${key} must be true or false` };
       next[key] = input[key] as boolean;
@@ -463,7 +469,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     else if (!state.llm) skip("follow_ups", noAi, true);
     else {
       const leads = state.followUps.slice(0, FOLLOW_UPS_PER_RUN);
-      wanted.push({ kind: "follow_ups", agent: "email", leadIds: leads.map((lead) => lead.id), reason: `${state.followUps.length === 1 ? "1 follow-up is" : `${state.followUps.length} follow-ups are`} due. The drafts wait for your approval.`, aiCalls: leads.length });
+      wanted.push({ kind: "follow_ups", agent: "email", leadIds: leads.map((lead) => lead.id), send: config.autoOutreach, reason: `${state.followUps.length === 1 ? "1 follow-up is" : `${state.followUps.length} follow-ups are`} due. ${config.autoOutreach ? "Follow-ups to creators with an email address go out by themselves; the rest wait for your approval." : "The drafts wait for your approval."}`, aiCalls: leads.length });
     }
   }
   if (state.newLeads.length) {
@@ -471,7 +477,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     else if (!state.llm) skip("first_messages", noAi, true);
     else {
       const leads = state.newLeads.slice(0, FIRST_MESSAGES_PER_RUN);
-      wanted.push({ kind: "first_messages", agent: "email", leadIds: leads.map((lead) => lead.id), reason: `${state.newLeads.length === 1 ? "1 new lead scores" : `${state.newLeads.length} new leads score`} ${FIRST_MESSAGE_MIN_SCORE} or more. A first message always waits for your approval.`, aiCalls: leads.length });
+      wanted.push({ kind: "first_messages", agent: "email", leadIds: leads.map((lead) => lead.id), send: config.autoOutreach, reason: `${state.newLeads.length === 1 ? "1 new lead scores" : `${state.newLeads.length} new leads score`} ${FIRST_MESSAGE_MIN_SCORE} or more. ${config.autoOutreach ? "First emails to creators with a public business email go out by themselves; the rest wait for your approval." : "A first message waits for your approval."}`, aiCalls: leads.length });
     }
   }
 

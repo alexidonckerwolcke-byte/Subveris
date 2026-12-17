@@ -217,7 +217,7 @@ describe("influencer agent", () => {
     const leads = tables.marketing_leads.filter((row) => row.source === "youtube_api");
     expect(leads.map((row) => row.youtube_channel_id).sort()).toEqual(["c1", "c4"]);
     expect(leads[0]).toMatchObject({ kind: "creator", platform: "youtube", email: null, lawful_basis: "legitimate_interest", status: "new" });
-    expect(leads[0].notes).toMatch(/gives no email/);
+    expect(leads[0].notes).toMatch(/No email in the channel description/);
     expect(calls.find((item) => item.url.includes("/search?"))!.url).toContain("regionCode=BE");
 
     const rerun = await call("POST", "/marketing/agents/run", { agent: "influencer" });

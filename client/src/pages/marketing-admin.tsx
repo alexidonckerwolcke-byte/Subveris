@@ -482,6 +482,80 @@ function Overview({ data, loading }: { data: any; loading: boolean }) {
   );
 }
 
+const MESSAGE_STATUS: Record<string, { label: string; tone: string }> = {
+  received: { label: "Being read", tone: "bg-slate-100 text-slate-700" },
+  answered: { label: "Answered by AI", tone: "bg-emerald-50 text-emerald-700" },
+  waiting: { label: "Reply in Approvals", tone: "bg-amber-50 text-amber-800" },
+  needs_you: { label: "Needs you", tone: "bg-red-50 text-red-700" },
+  closed: { label: "Closed", tone: "bg-slate-100 text-slate-700" },
+  ignored: { label: "Automatic reply", tone: "bg-slate-100 text-slate-700" },
+  unmatched: { label: "Unknown sender", tone: "bg-amber-50 text-amber-800" },
+  failed: { label: "Failed", tone: "bg-red-50 text-red-700" },
+  sent: { label: "Sent", tone: "bg-slate-100 text-slate-700" },
+};
+
+function Conversations({ userId }: { userId: string }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const page = useQuery<any>({
+    queryKey: ["/api/marketing/conversations", userId],
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/conversations")).json(),
+  });
+  if (page.isLoading) return null;
+  if (page.error) return <Card><CardContent className="pt-6 text-sm text-muted-foreground">{errorMessage(page.error, "Conversations could not be loaded.")}</CardContent></Card>;
+  const conversations: any[] = page.data?.conversations ?? [];
+  const setup = page.data?.setup ?? {};
+  const missing = [
+    !setup.webhook ? "the RESEND_WEBHOOK_SECRET secret, with the email.received event on the Resend webhook" : null,
+    setup.email?.length ? setup.email.join(", ") : null,
+    !setup.ai ? "GEMINI_API_KEY" : null,
+  ].filter(Boolean);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base"><Mail className="h-4 w-4" />Conversations</CardTitle>
+        <CardDescription>
+          Replies to outreach arrive here when MARKETING_REPLY_TO is your Resend receiving address{setup.replyTo ? ` (now ${setup.replyTo})` : ""}.{" "}
+          {setup.creatorReplies ? "The AI answers questions by itself; money and contracts come to you." : "Each AI answer waits in Approvals (turn on answering under Autopilot)."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {missing.length > 0 && <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">To read replies, add: {missing.join("; ")}.</p>}
+        {!conversations.length && <p className="text-muted-foreground">No replies yet.</p>}
+        {conversations.map((conversation) => {
+          const last = conversation.messages[conversation.messages.length - 1];
+          const lastIn = [...conversation.messages].reverse().find((message: any) => message.direction === "in");
+          const status = lastIn ? MESSAGE_STATUS[lastIn.status] : null;
+          const expanded = open === conversation.key;
+          return (
+            <div key={conversation.key} className="rounded-md border p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{conversation.name}</span>
+                {conversation.platform && <Badge variant="outline" className="font-normal">{conversation.platform}{conversation.handle ? ` ${conversation.handle}` : ""}</Badge>}
+                {status && <span className={`rounded px-2 py-0.5 text-xs ${status.tone}`}>{status.label}</span>}
+                <span className="ml-auto text-xs text-muted-foreground">{formatDateTime(last.createdAt)}</span>
+              </div>
+              {lastIn?.note && <p className="mt-1 text-muted-foreground">{lastIn.note}</p>}
+              <button type="button" className="mt-1 text-xs underline" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : conversation.key)}>
+                {expanded ? "Hide messages" : `Show ${conversation.messages.length} ${conversation.messages.length === 1 ? "message" : "messages"}`}
+              </button>
+              {expanded && (
+                <ol className="mt-2 space-y-2">
+                  {conversation.messages.map((message: any) => (
+                    <li key={message.id} className={`rounded-md p-2 ${message.direction === "in" ? "bg-muted/40" : "ml-6 border"}`}>
+                      <p className="text-xs text-muted-foreground">{message.direction === "in" ? "They wrote" : message.intent === "ai_reply" ? "AI answered" : "You sent"} · {formatDateTime(message.createdAt)}</p>
+                      <p className="whitespace-pre-wrap break-words">{message.body}</p>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          );
+        })}
+      </CardContent>
+    </Card>
+  );
+}
+
 function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void; aiAvailable: boolean }) {
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
@@ -490,6 +564,8 @@ function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: 
   const [csv, setCsv] = useState("");
   const [showImport, setShowImport] = useState(false);
   const [showYouTube, setShowYouTube] = useState(false);
+  const [showInstagram, setShowInstagram] = useState(false);
+  const [igHandles, setIgHandles] = useState("");
   const [openLead, setOpenLead] = useState<string | null>(null);
   const [goal, setGoal] = useState("");
   const [manualDraft, setManualDraft] = useState<string | null>(null);
@@ -507,6 +583,17 @@ function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: 
     mutationFn: async () => (await apiRequest("POST", "/api/marketing/leads", { ...form, topics: form.topics })).json(),
     onSuccess: (result) => { say(`Added ${result.lead.name} (score ${result.lead.score}).`); setForm(emptyLead); setShowForm(false); refreshAll(); },
     onError: (error) => say(errorMessage(error, "Could not add the lead."), "error"),
+  });
+  const lookupInstagram = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/creators/instagram", { handles: igHandles })).json(),
+    onSuccess: (result) => {
+      const items: Array<{ handle: string; status: string; email?: boolean; error?: string }> = result.results ?? [];
+      const parts = items.map((item) => item.status === "added" ? `@${item.handle} added${item.email ? " (with email)" : " (no email in bio)"}` : item.status === "exists" ? `@${item.handle} is already a lead` : item.status === "not_found" ? `@${item.handle} not found (only business and creator accounts can be looked up)` : `@${item.handle}: ${item.error}`);
+      say(parts.join(" · ") || "Nothing looked up.", items.some((item) => item.status === "error") ? "error" : "ok");
+      if (result.added) setIgHandles("");
+      refreshAll();
+    },
+    onError: (error) => say(errorMessage(error, "The Instagram lookup failed."), "error"),
   });
   const importCsv = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/marketing/leads/import", { csv })).json(),
@@ -564,12 +651,33 @@ function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: 
           <option value="">All statuses</option>
           {LEAD_STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}
         </select>
-        <div className="ml-auto flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => { setShowYouTube((value) => !value); setShowImport(false); setShowForm(false); }}><Search className="mr-2 h-4 w-4" />Find YouTube creators</Button>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => { setShowYouTube((value) => !value); setShowImport(false); setShowForm(false); setShowInstagram(false); }}><Search className="mr-2 h-4 w-4" />Find YouTube creators</Button>
+          <Button variant="outline" size="sm" onClick={() => { setShowInstagram((value) => !value); setShowYouTube(false); setShowImport(false); setShowForm(false); }}><Search className="mr-2 h-4 w-4" />Instagram creators</Button>
           <Button variant="outline" size="sm" onClick={() => { setShowImport((value) => !value); setShowForm(false); setShowYouTube(false); }}><Upload className="mr-2 h-4 w-4" />Import CSV</Button>
           <Button size="sm" onClick={() => { setShowForm((value) => !value); setShowImport(false); }}>Add a lead</Button>
         </div>
       </div>
+
+      <Conversations userId={userId} />
+
+      {showInstagram && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Add Instagram creators</CardTitle>
+            <CardDescription>Instagram has no search by topic: enter the usernames of business or creator accounts you found. Subveris reads their followers, bio and website through your connected Instagram account, and the business email from their bio if they list one. Instagram does not allow DMs from apps, so creators are contacted by email.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => { event.preventDefault(); lookupInstagram.mutate(); }}>
+              <div className="flex-1 space-y-1">
+                <Label htmlFor="ig-handles">Usernames (up to 10)</Label>
+                <Input id="ig-handles" placeholder="@budgetwithlisa, @frugal.family" value={igHandles} onChange={(event) => setIgHandles(event.target.value)} />
+              </div>
+              <Button type="submit" className="sm:self-end" disabled={lookupInstagram.isPending || !igHandles.trim()}>{lookupInstagram.isPending ? "Looking up…" : "Look up and add"}</Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
 
       {showForm && (
         <Card>
@@ -1766,6 +1874,7 @@ type AutopilotConfigView = {
   postsPerWeek: number; newsletterEveryDays: number; aiCallsPerRun: number; language: string; topics: string[]; channels: string[];
   seoPages: boolean; seoPagesPerWeek: number; pageTopics: string[]; aiVisibility: boolean; visibilityQuestions: string[];
   reels?: boolean; reelsPerWeek?: number; reelChannels?: string[];
+  autoOutreach?: boolean; creatorReplies?: boolean;
 };
 type AutopilotForm = { postsPerWeek: string; newsletterEveryDays: string; aiCallsPerRun: string; language: string; topics: string; seoPagesPerWeek: string; pageTopics: string; visibilityQuestions: string; reelsPerWeek: string };
 const REEL_CHANNELS = [
@@ -1792,7 +1901,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
     queryFn: async () => (await apiRequest("GET", "/api/marketing/autopilot")).json(),
   });
   const [form, setForm] = useState<AutopilotForm | null>(null);
-  const [choice, setChoice] = useState<Partial<Record<"enabled" | "autoNewsletter" | "autoLimits" | "digest" | "linkedin" | "seoPages" | "aiVisibility" | "reels", boolean>>>({});
+  const [choice, setChoice] = useState<Partial<Record<"enabled" | "autoNewsletter" | "autoLimits" | "digest" | "linkedin" | "seoPages" | "aiVisibility" | "reels" | "autoOutreach" | "creatorReplies", boolean>>>({});
   const [channelChoice, setChannelChoice] = useState<string[] | null>(null);
   const [reelChannelChoice, setReelChannelChoice] = useState<string[] | null>(null);
   const config: AutopilotConfigView | undefined = page.data?.config;
@@ -1879,7 +1988,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
     saveConfig.mutate({ reelChannels: next });
   };
 
-  const toggle = (key: "autoNewsletter" | "autoLimits" | "digest" | "seoPages" | "aiVisibility" | "reels", value: boolean) => {
+  const toggle = (key: "autoNewsletter" | "autoLimits" | "digest" | "seoPages" | "aiVisibility" | "reels" | "autoOutreach" | "creatorReplies", value: boolean) => {
     setChoice({ ...choice, [key]: value });
     saveConfig.mutate({ [key]: value });
   };
@@ -2027,6 +2136,20 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
             <span>
               <span className="font-medium">Send newsletters without asking me</span>
               <span className="block text-muted-foreground">Only to users who turned on product news, and only after you sent the first one yourself{data.newsletterEverSent ? " (done)" : " (not yet)"}. {data.subscribers === 1 ? "1 subscriber" : `${data.subscribers} subscribers`} now.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={(choice.autoOutreach ?? config.autoOutreach) === true} disabled={saveConfig.isPending} onChange={(event) => toggle("autoOutreach", event.target.checked)} />
+            <span>
+              <span className="font-medium">Email creators without asking me</span>
+              <span className="block text-muted-foreground">First emails and one follow-up to creators who publish a business email, within the Email agent's daily limit. Never to unsubscribed addresses; other leads still wait for you.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={(choice.creatorReplies ?? config.creatorReplies) === true} disabled={saveConfig.isPending} onChange={(event) => toggle("creatorReplies", event.target.checked)} />
+            <span>
+              <span className="font-medium">Answer creator replies without asking me</span>
+              <span className="block text-muted-foreground">The AI answers questions from the program facts, up to 4 times per conversation. Money, contracts and anything else go to you as a decision (and a call when the phone assistant is on).</span>
             </span>
           </label>
           <label className="flex items-start gap-3">

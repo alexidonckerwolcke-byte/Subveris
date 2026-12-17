@@ -351,5 +351,59 @@ Setup (redirect URL for all three: `https://subveris.com/marketing/oauth/callbac
 
 The slides are made from real app screenshots by `node scripts/render-tiktok-slides.mjs` (English, Dutch and French; Autopilot uses the language set on the Autopilot tab). Run it again after changing the texts or screenshots.
 
-Limits: Instagram is not built. Facebook groups and personal profiles cannot be posted to through the API. Nothing reads likes or comments back yet; clicks from posts show up under Results through the campaign tags.
+Limits: Instagram gets reels only (section 15). Facebook groups and personal profiles cannot be posted to through the API. Nothing reads likes or comments back yet; clicks from posts show up under Results through the campaign tags.
+
+## 14. Phone assistant
+
+Marketing > Phone. Subveris calls you when something fails or needs your decision (a creator asks for money, a contract), and you can call it. It is a voice AI that listens: you can ask what is waiting, approve or reject items, answer a decision, change a standing instruction, stop or resume everything. Every call starts with your PIN. A missed call becomes one SMS when SMS fallback is on.
+
+- Calls go through Twilio. The speech runs through Twilio ConversationRelay to the website server (`/voice/relay` in `server.js`), which passes each sentence to the `api` function. The relay never logs what is said; the transcript is stored in `marketing_voice_calls` and shown on the Phone tab.
+- Quiet hours, a daily call limit and merging (several alerts become one call) keep it from calling too much.
+
+Setup:
+1. Run `supabase/marketing-migrations-all.sql` (or `20261220_000000_marketing_assistant.sql`).
+2. At twilio.com buy a phone number with Voice. Add the Supabase secrets `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_PHONE_NUMBER` (the number in +32... form). `MARKETING_TOKEN_KEY` is already set.
+3. In Twilio, set the number's "A call comes in" webhook to the incoming URL shown on the Phone tab (`.../functions/v1/api/marketing/voice/incoming`, HTTP POST).
+4. In the Twilio console, accept the AI/ML features addendum (ConversationRelay needs it).
+5. Deploy the `api` function, then fill in your phone number and PIN on the Phone tab and press "Call me now (test)".
+
+Optional: `MARKETING_VOICE_RELAY_URL` when the website is not at `https://subveris.com`.
+
+## 15. Reels
+
+Autopilot (or "Make a reel now" on the Autopilot tab) has the AI write a 20 to 40 second script. Gemini speaks the voice-over, and the "Marketing reels" GitHub workflow (08:23 and 14:23 UTC) renders a vertical 1080x1920 video. The video is made from real Subveris screens with subtitles, using Playwright and ffmpeg, and stored in the public `marketing-media` bucket. Then one item per channel goes to Approvals, or straight out when the Social agent is on Automatic and the channel is connected.
+
+| Channel | What happens |
+|---|---|
+| TikTok | The video goes to your TikTok inbox; you paste the caption and tap Post. |
+| Instagram Reels | Published to your professional account (needs the Instagram connection). Processing can take a few minutes; the hourly job finishes it. |
+| Facebook Reels | Published to your Page (at most 30 a day). |
+| YouTube Shorts | Uploaded to your channel. Google keeps uploads from an unaudited API project private until you make them public in YouTube Studio, or until Google audits the project. |
+
+X gets no reels. Setup: run the migration (it creates the bucket), deploy the `api` function, then connect Google again (it now asks for YouTube uploads) and Facebook again. Connect Instagram under Integrations: it uses the same Meta app, with `instagram_basic`, `instagram_content_publish` and `instagram_manage_insights`, and your Instagram must be a business or creator account linked to the Page. Optional secrets: `FACEBOOK_INSTAGRAM_CONFIG_ID` (Facebook Login for Business), `GEMINI_TTS_MODEL` and `GEMINI_TTS_VOICE` (default voice Kore). The workflow uses the secrets the other workflows already use.
+
+## 16. Creators: finding them and talking to them
+
+What is possible through official channels only:
+- **YouTube**: the weekly creator scan (Agents) finds channels by topic. When a channel description lists a business email, it is stored on the lead.
+- **Instagram**: no search by topic exists for apps. On the Leads tab, "Instagram creators" looks up usernames you found (up to 10 at a time) through Business Discovery: followers, bio, website, and the business email in the bio. Only business and creator accounts can be looked up.
+- **TikTok**: there is no creator search or messaging API. Add TikTok creators by hand (Add a lead) with their business email.
+- **DMs**: Instagram, TikTok and X do not allow cold DMs from apps. Creators are contacted by email only.
+
+Conversations:
+- With "Email creators without asking me" on (Autopilot), Autopilot sends first emails and one follow-up by itself. It does this only for creators who publish a business email, within the Email agent's daily limit, and never to unsubscribed addresses. Everyone else still waits in Approvals.
+- Replies arrive through Resend inbound and show under Leads > Conversations. The AI reads each reply and does one of these:
+  - answers questions from the program facts (commission and attribution window from the affiliate settings, the apply and pricing links);
+  - marks "no thanks" as do-not-contact;
+  - marks a decline as lost;
+  - ignores out-of-office mails.
+- Money, fees, contracts, exclusivity, legal or tax questions, and anything the facts do not cover, become a decision for you, and a phone call when the phone assistant is on. Answer it on the Phone tab or by phone, and the AI emails the creator your answer in the same thread.
+- With "Answer creator replies without asking me" on, answers go out by themselves, up to 4 per conversation. Before sending, the code checks every AI answer again: one that mentions money or contracts, or a number that is not in the facts, waits for you. With the setting off, every answer waits in Approvals.
+
+Setup:
+1. Run the migration (it adds `marketing_messages`).
+2. In Resend, set up receiving: a receiving address on your Resend domain, or a subdomain such as `reply.subveris.com` with its MX record pointing to Resend.
+3. Set the Supabase secret `MARKETING_REPLY_TO` to that receiving address, so replies reach the AI instead of your own inbox. You can read every conversation on the Leads tab.
+4. On the Resend webhook that already points to `.../marketing/webhooks/resend`, also tick the `email.received` event. If you make a new webhook instead, put its signing secret in `RESEND_WEBHOOK_SECRET`.
+5. Deploy the `api` function and turn on the two settings under Autopilot when you are ready.
 

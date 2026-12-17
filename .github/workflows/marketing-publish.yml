@@ -33,9 +33,6 @@ jobs:
             --data '{}' \
             "${SUPABASE_URL}/functions/v1/api/marketing/jobs/publish-due")"
 
-          cat "${response_file}"
-          echo
-
           if [ "${status_code}" -lt 200 ] || [ "${status_code}" -ge 300 ]; then
             echo "Publish job failed with HTTP ${status_code}."
             exit 1
@@ -48,6 +45,8 @@ jobs:
           with open(sys.argv[1], encoding="utf-8") as response_file:
               payload = json.load(response_file)
 
+          # The repository is public: print counts only, never names or error details.
+          print(f"Checked {payload.get('checked', 0)}, published {payload.get('published', 0)}, creator replies retried {payload.get('replies', 0)}, phone alerts: {payload.get('alerts', 'off')}.")
           failed = [item for item in payload.get("results", []) if not item.get("ok") and not item.get("skipped")]
           if failed:
               print(f"{len(failed)} scheduled post(s) were not published. Open /marketing -> Approvals (Failed) to see why.")

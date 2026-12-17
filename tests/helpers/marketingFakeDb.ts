@@ -31,6 +31,8 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     marketing_voice_calls: [],
     marketing_decisions: [],
     marketing_reels: [],
+    marketing_messages: [],
+    affiliate_program_settings: [],
   };
   // Each id gets its own first block, like real random uuids (campaign tags use it).
   const uuid = () => {
@@ -52,6 +54,7 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
     if (table === "marketing_seo_pages") return { id: uuid(), created_at: now, updated_at: now, guide: null, errors: [], commit_sha: null, published_at: null, removed_at: null, remove_requested_by: null, ...row };
     if (table === "marketing_voice_calls") return { id: uuid(), created_at: now, updated_at: now, kind: null, reason: null, alert_key: null, merged_into: null, twilio_call_sid: null, verified: false, pin_attempts: 0, turns: 0, transcript: [], summary: null, error: null, ended_at: null, ...row };
     if (table === "marketing_decisions") return { id: uuid(), created_at: now, updated_at: now, status: "open", details: null, lead_id: null, conversation_id: null, decision: null, decided_via: null, metadata: {}, decided_at: null, ...row };
+    if (table === "marketing_messages") return { id: uuid(), created_at: now, updated_at: now, lead_id: null, from_email: null, subject: null, provider_id: null, message_id: null, status: "received", intent: null, summary: null, note: null, action_id: null, decision_id: null, attempts: 0, ...row };
     if (table === "marketing_reels") return { id: uuid(), created_at: now, updated_at: now, status: "ready_to_render", source: "autopilot", channels: [], video_path: null, video_url: null, duration_sec: null, bytes: null, render_attempts: 0, render_started_at: null, error: null, rendered_at: null, ...row };
     if (table === "marketing_ai_visibility") return { id: uuid(), created_at: now, mentioned: false, cited: false, cited_urls: [], other_domains: [], error: null, model: null, ...row };
     return { ...row };
