@@ -83,6 +83,8 @@ export const euDigitalFairnessActGuide: QuestionGuide = {
   ],
   sourcesNote: newsNote,
   checkedNote,
+  published: "2026-12-17",
+  howTo: false,
   cta: "Until the new rules apply, the best protection is knowing every renewal date. Subveris keeps them in one place and reminds you before you pay.",
   relatedLinks: [
     link("Free trial charged? Get a refund", "/free-trial-charged-refund"),
@@ -161,6 +163,8 @@ export const belgiumTelecomGuide: QuestionGuide = {
   ],
   sourcesNote: newsNote,
   checkedNote,
+  published: "2026-12-17",
+  howTo: false,
   cta: "Add your internet, mobile and TV to Subveris with their new prices, and see in one place what your household pays every month.",
   relatedLinks: [
     link("Your January subscription check", "/january-subscription-check"),
@@ -231,6 +235,8 @@ export const blackFridayRenewalGuide: QuestionGuide = {
   ],
   sourcesNote: newsNote,
   checkedNote,
+  published: "2026-12-17",
+  howTo: false,
   cta: "Add your Black Friday deals to Subveris with their renewal dates and regular prices, and get a reminder before the full price kicks in.",
   relatedLinks: [
     link("Do gift subscriptions auto-renew?", "/gift-subscription-auto-renew"),
@@ -298,6 +304,8 @@ export const giftSubscriptionGuide: QuestionGuide = {
   ],
   sourcesNote: newsNote,
   checkedNote,
+  published: "2026-12-17",
+  howTo: false,
   cta: "Add gifted subscriptions to Subveris with the date the gift ends, so a full-price renewal never surprises you or the person you gave it to.",
   relatedLinks: [
     link("Black Friday deals that renew at full price", "/black-friday-subscription-renewal"),
@@ -373,6 +381,8 @@ export const wasteStatisticsGuide: QuestionGuide = {
   ],
   sourcesNote: newsNote,
   checkedNote,
+  published: "2026-12-17",
+  howTo: false,
   cta: "Subveris shows what you pay, what you actually use and what to cancel, so you are not part of the 81% next year.",
   relatedLinks: [
     link("Your January subscription check", "/january-subscription-check"),
@@ -439,6 +449,8 @@ export const clickToCancelGuide: QuestionGuide = {
   ],
   sourcesNote: newsNote,
   checkedNote,
+  published: "2026-12-17",
+  howTo: false,
   cta: "Whatever the rules, cancelling on time is easier when you know every renewal date. Subveris keeps them in one place.",
   relatedLinks: [
     link("EU Digital Fairness Act and subscriptions", "/eu-digital-fairness-act-subscriptions"),
@@ -507,6 +519,8 @@ export const aiSubscriptionPricesGuide: QuestionGuide = {
   ],
   sourcesNote: newsNote,
   checkedNote,
+  published: "2026-12-17",
+  howTo: false,
   cta: "AI subscriptions add up fast. Add yours to Subveris and see which ones you actually use.",
   relatedLinks: [
     link("How to cancel ChatGPT Plus", "/cancel-chatgpt-plus"),
@@ -583,6 +597,8 @@ export const streamingIncreasesGuide: QuestionGuide = {
   ],
   sourcesNote: newsNote,
   checkedNote,
+  published: "2026-12-17",
+  howTo: false,
   cta: "Subveris tracks the price of every subscription and tells you when one goes up, so a price increase never slips by.",
   relatedLinks: [
     link("How to cancel Netflix", "/cancel-netflix"),
@@ -650,6 +666,8 @@ export const hboMaxExtraMemberGuide: QuestionGuide = {
   ],
   sourcesNote: newsNote,
   checkedNote,
+  published: "2026-12-17",
+  howTo: false,
   cta: "Sharing costs are changing everywhere. Subveris shows what each streaming service really costs your household.",
   relatedLinks: [
     link("How to cancel HBO Max", "/cancel-hbo-max"),
@@ -723,6 +741,8 @@ export const januaryCheckGuide: QuestionGuide = {
   ],
   sourcesNote: newsNote,
   checkedNote,
+  published: "2026-12-17",
+  howTo: false,
   cta: "Do this check once in Subveris and it stays done: every subscription, its price and its renewal date in one place, with a reminder before each one.",
   relatedLinks: [
     link("Telecom price increase in Belgium 2027", "/belgium-telecom-price-increase-2027"),

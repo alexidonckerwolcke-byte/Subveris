@@ -57,6 +57,10 @@ export interface CancelGuide {
   cta: string;
   /** Show the related-guides block (off for the billing-provider guides that link elsewhere). */
   showRelated?: boolean;
+  /** ISO date the page was first published; defaults to the original guides' launch date. */
+  published?: string;
+  /** Add HowTo structured data (default true). Off for pages that answer a question rather than give steps. */
+  howTo?: boolean;
   /** Replaces the default line next to "Last checked". */
   checkedNote?: string;
   /** Links shown instead of the related cancellation guides (used by the question guides). */
@@ -109,7 +113,7 @@ export function CancelGuideJsonLd({ guide }: { guide: CancelGuide }) {
     description: guide.description,
     url,
     mainEntityOfPage: url,
-    datePublished: `${PUBLISHED}T00:00:00Z`,
+    datePublished: `${guide.published ?? PUBLISHED}T00:00:00Z`,
     dateModified: modified,
     image: `${SITE}/assets/subveris-social-guides-1200x630.png`,
     author: { "@type": "Organization", name: "Subveris", url: SITE },
@@ -152,7 +156,7 @@ export function CancelGuideJsonLd({ guide }: { guide: CancelGuide }) {
   };
   return (
     <>
-      {[article, howTo, faq, breadcrumb].map((schema) => (
+      {[article, ...(guide.howTo === false ? [] : [howTo]), faq, breadcrumb].map((schema) => (
         <script key={schema["@type"]} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />
       ))}
     </>

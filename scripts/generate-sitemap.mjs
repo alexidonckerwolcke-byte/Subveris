@@ -6,6 +6,10 @@ const sitemapPath = path.resolve("client/public/sitemap.xml");
 // Date the public pages were last reviewed; update it when guides are re-checked.
 const LAST_MODIFIED = "2026-12-15";
 
+// Subscription question guides (client/src/content/question-paths.ts), dated by their publish/check date.
+const QUESTION_LAST_MODIFIED = "2026-12-17";
+const QUESTION_PATHS = [...fs.readFileSync(path.resolve("client/src/content/question-paths.ts"), "utf8").matchAll(/^\s*"(\/[a-z0-9-]+)",$/gm)].map((match) => match[1]);
+
 const commonUrls = [
   "/",
   "/pricing",
@@ -28,8 +32,7 @@ const commonUrls = [
   "/unknown-subscription-charge",
   "/sepa-direct-debit-refund",
   "/why-subveris",
-  // Subscription question guides (client/src/content/question-paths.ts).
-  ...[...fs.readFileSync(path.resolve("client/src/content/question-paths.ts"), "utf8").matchAll(/^\s*"(\/[a-z0-9-]+)",$/gm)].map((match) => match[1]),
+  ...QUESTION_PATHS,
 ];
 
 const pageFiles = fs.readdirSync(pagesDir).filter((file) =>
@@ -57,7 +60,7 @@ for (const url of urls) {
 
   lines.push("  <url>");
   lines.push(`    <loc>https://subveris.com${url}</loc>`);
-  lines.push(`    <lastmod>${generated.get(url) ?? LAST_MODIFIED}</lastmod>`);
+  lines.push(`    <lastmod>${generated.get(url) ?? (QUESTION_PATHS.includes(url) ? QUESTION_LAST_MODIFIED : LAST_MODIFIED)}</lastmod>`);
   lines.push("  </url>");
 }
 
