@@ -25,6 +25,7 @@ interface SubscriptionContextType {
     currentPeriodEnd?: string | null;
     cancelAtPeriodEnd?: boolean;
     stripeSubscriptionId?: string | null;
+    billingCycle?: "monthly" | "yearly" | null;
   } | null;
   isLoading: boolean;
 }
@@ -87,6 +88,7 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
     cancelAtPeriodEnd: boolean;
     currentPeriodEnd: string | null;
     stripeSubscriptionId?: string | null;
+    billingCycle?: "monthly" | "yearly" | null;
   } | null>({
     queryKey: ["/api/user/premium-status"],
     queryFn: async () => {
@@ -117,6 +119,7 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
     currentPeriodEnd: subscriptionData.currentPeriodEnd,
     cancelAtPeriodEnd: subscriptionData.cancelAtPeriodEnd,
     stripeSubscriptionId: subscriptionData.stripeSubscriptionId ?? null,
+    billingCycle: subscriptionData.billingCycle ?? null,
   } : null;
 
   useEffect(() => {

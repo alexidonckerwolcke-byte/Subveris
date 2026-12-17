@@ -12,6 +12,7 @@ import { getAdvancedRenewalDateKey, getZonedDateKey, renewalKeyOnOrAfter } from 
 import { handleAffiliateApiRequest, resolveCheckoutReferral } from "./affiliate.ts";
 import { isAdminRequest } from "./admin-auth.ts";
 import { getStripePlanPriceIds, resolveStripeCheckoutPrice } from "./stripe-price.ts";
+import { billingCycleForPriceId } from "../../../shared/intelligence/plan-value.ts";
 import {
   checkoutCompletionError,
   getStripeResourceId,
@@ -3545,6 +3546,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
           cancelAtPeriodEnd: expiredScheduledCancellation ? false : (userData.cancel_at_period_end || false),
           currentPeriodEnd: userData.current_period_end,
           stripeSubscriptionId: userData.stripe_subscription_id ?? null,
+          billingCycle: billingCycleForPriceId(userData.stripe_price_id, getStripePlanPriceIds((name) => Deno?.env?.get(name))),
         });
       } catch (err) {
         console.error("Exception fetching premium status:", err);

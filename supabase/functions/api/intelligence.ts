@@ -28,10 +28,14 @@ import {
   subscriptionMonthlyCost,
   SUGGESTED_QUESTIONS,
   toIntelSubscription,
+  computePlanPayback,
+  billingCycleForPriceId,
+  type PlanPayback,
   type AlertPreferences,
   type IntelligenceAlert,
   type PortfolioIntelligence,
 } from "../../../shared/intelligence/index.ts";
+import { getStripePlanPriceIds } from "./stripe-price.ts";
 
 export interface IntelligenceContext {
   db: any;
@@ -184,7 +188,16 @@ function renderAlertEmail(alerts: IntelligenceAlert[], appUrl: string): { subjec
   };
 }
 
-function renderMonthlyReport(portfolio: PortfolioIntelligence, appUrl: string, currency: string): { subject: string; html: string } {
+function paybackLine(payback: PlanPayback | null, money: (usd: number) => string): string {
+  if (!payback) return "";
+  const planName = payback.plan === "family" ? "Family" : "Premium";
+  const cost = `${money(payback.planMonthlyUSD)}/month`;
+  return payback.paidForItself
+    ? `<p><strong>Subveris has paid for itself.</strong> You saved ${money(payback.achievedMonthlyUSD)}/month, and ${planName} costs ${cost}.</p>`
+    : `<p>Subveris is ${payback.percent}% of the way to paying for itself: you saved ${money(payback.achievedMonthlyUSD)}/month, and ${planName} costs ${cost}.</p>`;
+}
+
+export function renderMonthlyReport(portfolio: PortfolioIntelligence, appUrl: string, currency: string, payback: PlanPayback | null = null): { subject: string; html: string } {
   const money = (usd: number) => formatMoney(fromUSD(usd, currency), currency);
   const month = new Date(`${portfolio.today.slice(0, 7)}-01T00:00:00Z`).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
   const top = portfolio.savings.opportunities.filter((opp) => opp.countsTowardTotal).slice(0, 3);
@@ -198,6 +211,7 @@ function renderMonthlyReport(portfolio: PortfolioIntelligence, appUrl: string, c
       ${unused.length ? `Not used: ${unused.map((item) => escapeHtml(item.subscription.name)).join(", ")}.` : ""}</p>
       <p>Potential savings: <strong>${money(portfolio.savings.totals.potentialMonthlyUSD)}/month</strong> (${money(portfolio.savings.totals.potentialAnnualUSD)}/year).
       ${portfolio.savings.totals.achievedMonthlyUSD > 0 ? `Already saved with Subveris: <strong>${money(portfolio.savings.totals.achievedMonthlyUSD)}/month</strong>.` : ""}</p>
+      ${paybackLine(payback, money)}
       ${top.length ? `<ol>${top.map((opp) => `<li><strong>${escapeHtml(opp.title)}</strong> — ${escapeHtml(opp.reason)}</li>`).join("")}</ol>` : ""}
       <p><a href="${appUrl}/" style="color:#2563eb">Open your dashboard</a></p>
       <p style="color:#64748b;font-size:13px">Turn off monthly reports in Settings → Notifications.</p>
@@ -233,9 +247,11 @@ export async function handleIntelligenceRequest(req: Request, pathname: string, 
       console.warn("[Intelligence] Retention purge failed:", error);
     }
 
-    const { data: plans, error: plansError } = await db.from("user_subscriptions").select("user_id, plan_type, status").in("plan_type", ["premium", "family"]);
+    const { data: plans, error: plansError } = await db.from("user_subscriptions").select("user_id, plan_type, status, stripe_subscription_id, stripe_price_id").in("plan_type", ["premium", "family"]);
     if (plansError) return json({ error: "Failed to load users" }, { status: 500 });
     const userIds: string[] = [...new Set<string>((plans || []).filter((row: any) => ["active", "trialing"].includes(String(row.status))).map((row: any) => String(row.user_id)))];
+    const planByUser = new Map<string, any>((plans || []).map((row: any) => [String(row.user_id), row]));
+    const priceIds = getStripePlanPriceIds((name) => (globalThis as any).Deno?.env?.get(name));
 
     for (const userId of userIds) {
       stats.users += 1;
@@ -277,7 +293,15 @@ export async function handleIntelligenceRequest(req: Request, pathname: string, 
           const reportKey = `monthly-report:${portfolio.today.slice(0, 7)}`;
           const { data: reportSent } = await db.from("notification_log").select("dedupe_key").eq("user_id", userId).eq("dedupe_key", reportKey).maybeSingle();
           if (!reportSent && !dryRun) {
-            const report = renderMonthlyReport(portfolio, appUrl, currency);
+            const planRow = planByUser.get(userId);
+            const payback = computePlanPayback({
+              plan: planRow?.plan_type,
+              // Only someone with their own Stripe subscription pays for Subveris.
+              paying: Boolean(planRow?.stripe_subscription_id),
+              billingCycle: billingCycleForPriceId(planRow?.stripe_price_id, priceIds),
+              achievedMonthlyUSD: portfolio.savings.totals.achievedMonthlyUSD,
+            });
+            const report = renderMonthlyReport(portfolio, appUrl, currency, payback);
             const result = await ctx.sendEmail({ userId, to: email, ...report });
             if (result.success) {
               stats.reports += 1;

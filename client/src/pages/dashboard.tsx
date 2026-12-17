@@ -18,6 +18,7 @@ import { findSubscription, formatDateLabel, useIntelligence } from "@/lib/intell
 import { FeatureIcon, FeatureLink, ScoreRing, TrackingBanner, TrendBadge } from "@/components/intelligence/feature-ui";
 import { GettingStarted, useGettingStarted } from "@/components/intelligence/getting-started";
 import { OpportunityCard } from "@/components/intelligence/opportunity-card";
+import { PlanPayback } from "@/components/intelligence/plan-payback";
 import { UsageHistoryChart } from "@/components/intelligence/usage-history-chart";
 import type { Subscription, MonthlySpending, SpendingByCategory } from "@shared/schema";
 
@@ -345,6 +346,8 @@ export default function Dashboard() {
             );
           })}
         </section>
+
+        <PlanPayback achievedMonthlyUSD={savings?.totals.achievedMonthlyUSD} />
 
         <div className="grid gap-6 xl:grid-cols-[1.55fr_1fr]">
           <div className="space-y-6">
