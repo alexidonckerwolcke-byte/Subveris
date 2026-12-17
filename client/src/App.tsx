@@ -8,6 +8,7 @@ import { TooltipProvider } from "./components/ui/tooltip.js";
 import { SidebarProvider, SidebarTrigger } from "./components/ui/sidebar.js";
 import { AppSidebar } from "./components/app-sidebar.js";
 import { ThemeToggle } from "./components/theme-toggle.js";
+import { QUESTION_GUIDE_PATHS } from "@/content/question-paths";
 import { SubscriptionProvider } from "@/lib/subscription-context";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { GuidedTour } from "./components/guided-tour.js";
@@ -100,6 +101,7 @@ const AppleBillChargePage = lazy(() => import("./pages/subscription-problem-guid
 const FreeTrialChargedPage = lazy(() => import("./pages/subscription-problem-guides.js").then(m => ({ default: m.FreeTrialChargedPage })));
 const UnknownSubscriptionChargePage = lazy(() => import("./pages/subscription-problem-guides.js").then(m => ({ default: m.UnknownSubscriptionChargePage })));
 const SepaDirectDebitRefundPage = lazy(() => import("./pages/subscription-problem-guides.js").then(m => ({ default: m.SepaDirectDebitRefundPage })));
+const QuestionGuidePage = lazy(() => import("./pages/question-guides.js"));
 const ContactPage = lazy(async () => {
   const mod = await import("./pages/contact.js");
   return { default: mod.ContactPage };
@@ -161,6 +163,7 @@ function Router({ user }: { user: any }) {
     <Route key="free-trial-refund" path="/free-trial-charged-refund" component={FreeTrialChargedPage} />,
     <Route key="unknown-charge" path="/unknown-subscription-charge" component={UnknownSubscriptionChargePage} />,
     <Route key="sepa-refund" path="/sepa-direct-debit-refund" component={SepaDirectDebitRefundPage} />,
+    ...QUESTION_GUIDE_PATHS.map((path) => <Route key={path} path={path} component={QuestionGuidePage} />),
     <Route key="cancel-netflix" path="/cancel-netflix" component={CancelNetflixPage} />,
     <Route key="cancel-amazon-prime" path="/cancel-amazon-prime" component={CancelAmazonPrimePage} />,
     <Route key="cancel-spotify" path="/cancel-spotify" component={CancelSpotifyPage} />,
@@ -221,6 +224,7 @@ function Router({ user }: { user: any }) {
     <Route key="free-trial-refund" path="/free-trial-charged-refund" component={FreeTrialChargedPage} />,
     <Route key="unknown-charge" path="/unknown-subscription-charge" component={UnknownSubscriptionChargePage} />,
     <Route key="sepa-refund" path="/sepa-direct-debit-refund" component={SepaDirectDebitRefundPage} />,
+    ...QUESTION_GUIDE_PATHS.map((path) => <Route key={path} path={path} component={QuestionGuidePage} />),
     <Route key="cancel-netflix" path="/cancel-netflix" component={CancelNetflixPage} />,
     <Route key="cancel-amazon-prime" path="/cancel-amazon-prime" component={CancelAmazonPrimePage} />,
     <Route key="cancel-spotify" path="/cancel-spotify" component={CancelSpotifyPage} />,

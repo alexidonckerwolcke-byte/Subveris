@@ -43,6 +43,8 @@ import CancelYouTubePremiumPage from "../client/src/pages/cancel-youtube-premium
 import NotFoundPage from "../client/src/pages/not-found";
 import { CancelGuidePage, type CancelGuide } from "../client/src/components/cancel-guide-layout";
 import { ChargedAfterCancellingPage, AppleBillChargePage, FreeTrialChargedPage, UnknownSubscriptionChargePage, SepaDirectDebitRefundPage } from "../client/src/pages/subscription-problem-guides";
+import { questionGuidePage } from "../client/src/pages/question-guides";
+import { QUESTION_GUIDE_PATHS } from "../client/src/content/question-paths";
 import { CancelSubscriptionsHubPage, CancelIPhoneSubscriptionsPage, CancelGooglePlaySubscriptionPage, CancelPayPalAutomaticPaymentPage, FindAllSubscriptionsPage, CancelChatGPTPlusPage } from "../client/src/pages/cancellation-guides-new";
 
 const publicPages = new Map<string, React.ComponentType>([
@@ -67,6 +69,7 @@ const publicPages = new Map<string, React.ComponentType>([
   ["/free-trial-charged-refund", FreeTrialChargedPage],
   ["/unknown-subscription-charge", UnknownSubscriptionChargePage],
   ["/sepa-direct-debit-refund", SepaDirectDebitRefundPage],
+  ...QUESTION_GUIDE_PATHS.map((path): [string, React.ComponentType] => [path, questionGuidePage(path)]),
   ["/cancel-adobe", CancelAdobePage],
   ["/cancel-amazon-prime", CancelAmazonPrimePage],
   ["/cancel-audible", CancelAudiblePage],

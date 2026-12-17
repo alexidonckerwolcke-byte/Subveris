@@ -28,6 +28,8 @@ const commonUrls = [
   "/unknown-subscription-charge",
   "/sepa-direct-debit-refund",
   "/why-subveris",
+  // Subscription question guides (client/src/content/question-paths.ts).
+  ...[...fs.readFileSync(path.resolve("client/src/content/question-paths.ts"), "utf8").matchAll(/^\s*"(\/[a-z0-9-]+)",$/gm)].map((match) => match[1]),
 ];
 
 const pageFiles = fs.readdirSync(pagesDir).filter((file) =>

@@ -57,6 +57,10 @@ export interface CancelGuide {
   cta: string;
   /** Show the related-guides block (off for the billing-provider guides that link elsewhere). */
   showRelated?: boolean;
+  /** Replaces the default line next to "Last checked". */
+  checkedNote?: string;
+  /** Links shown instead of the related cancellation guides (used by the question guides). */
+  relatedLinks?: Array<{ label: string; href: string }>;
 }
 
 const SITE = "https://subveris.com";
@@ -190,7 +194,7 @@ export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
           </div>
           <p className="mt-5 text-sm text-slate-600">
             <strong>Last checked:</strong> <time dateTime={guide.lastChecked}>{formatGuideDate(guide.lastChecked)}</time>
-            {" · "}Checked against the official help pages listed under Sources. Menu names can differ slightly by country and app version.
+            {" · "}{guide.checkedNote ?? "Checked against the official help pages listed under Sources. Menu names can differ slightly by country and app version."}
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <button
@@ -278,7 +282,22 @@ export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
           </ul>
         </section>
 
-        {guide.showRelated !== false && <CancelRelatedGuides current={guide.path} />}
+        {guide.relatedLinks?.length ? (
+          <section className="rounded-[24px] border border-slate-200/80 bg-white/75 p-7 shadow-[0_15px_50px_-25px_rgba(15,23,42,0.28)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
+            <h2 className="text-2xl font-semibold tracking-tight">More subscription questions</h2>
+            <div className="mt-5 grid gap-3 sm:grid-cols-2">
+              {guide.relatedLinks.map((link) => (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className="rounded-2xl border border-slate-200/80 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  {link.label}
+                </Link>
+              ))}
+            </div>
+          </section>
+        ) : guide.showRelated !== false && <CancelRelatedGuides current={guide.path} />}
         <CancelGuideJsonLd guide={guide} />
 
         <section className="rounded-[32px] border border-emerald-500/20 bg-gradient-to-br from-emerald-700 via-emerald-600 to-teal-700 p-8 text-white shadow-[0_25px_90px_-35px_rgba(5,150,105,0.6)]">

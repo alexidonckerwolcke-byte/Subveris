@@ -3,6 +3,7 @@ import { usePageMeta } from "@/lib/usePageMeta";
 import { CancelGuidePage, formatGuideDate } from "@/components/cancel-guide-layout";
 import { chatgptGuide, googlePlayGuide, iphoneGuide, paypalGuide } from "@/content/cancel-guides";
 import { generatedGuideLinks } from "@/content/generated-guides";
+import { QUESTION_GUIDE_LINKS } from "@/content/question-guides";
 
 const SITE = "https://subveris.com";
 const image = `${SITE}/assets/subveris-social-guides-1200x630.png`;
@@ -78,6 +79,8 @@ const problemGuides: Array<[string, string, string]> = [
   ["Forgot to cancel a free trial", "/free-trial-charged-refund", "How to ask Apple, Google Play or the company for a refund."],
   ["SEPA direct debit refund", "/sepa-direct-debit-refund", "In Europe, get a direct debit back within 8 weeks."],
 ];
+
+const questionGuides = QUESTION_GUIDE_LINKS;
 
 const hubFaqs = [
   {
@@ -160,6 +163,18 @@ export function CancelSubscriptionsHubPage() {
           <h2 className="text-2xl font-semibold tracking-tight">Fix a subscription problem</h2>
           <ul className="mt-5 grid gap-4 sm:grid-cols-2">
             {problemGuides.map(([label, href, text]) => (
+              <li key={href} className="rounded-2xl border border-slate-200/80 bg-slate-50 p-4">
+                <Link href={href} className={linkClass}>{label}</Link>
+                <p className="mt-1 text-sm leading-6 text-slate-600">{text}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className={card}>
+          <h2 className="text-2xl font-semibold tracking-tight">Subscription questions people ask now</h2>
+          <ul className="mt-5 grid gap-4 sm:grid-cols-2">
+            {questionGuides.map(([label, href, text]) => (
               <li key={href} className="rounded-2xl border border-slate-200/80 bg-slate-50 p-4">
                 <Link href={href} className={linkClass}>{label}</Link>
                 <p className="mt-1 text-sm leading-6 text-slate-600">{text}</p>
