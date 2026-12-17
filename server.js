@@ -2385,9 +2385,13 @@ const server = http.createServer(async (req, res) => {
       urlPath.includes('/assets/logo.png') ||
       urlPath.includes('/service-worker.js');
 
+    // robots.txt, sitemap.xml, llms.txt and llms-full.txt change with each deploy: crawlers must see the new copy.
+    const isCrawlerFile = ext === '.txt' || ext === '.xml';
     const cacheControl = isHtmlResponse || isVersionedAsset
       ? 'no-cache, must-revalidate'
-      : 'public, max-age=31536000, immutable';
+      : isCrawlerFile
+        ? 'public, max-age=3600'
+        : 'public, max-age=31536000, immutable';
 
     let responseBody = data;
     if (isHtmlResponse && ext === '.html') {

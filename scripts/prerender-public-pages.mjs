@@ -279,6 +279,8 @@ try {
       "",
       "> Subveris is a subscription tracker for individuals and families. It shows what you pay for, how much you use each subscription and what it costs per use, and reminds you before renewals so you can cancel in time. Its free guides explain how to cancel common subscriptions, checked against each service's official help pages.",
       "",
+      "Full text of every page below, in one file: https://subveris.com/llms-full.txt",
+      "",
       "## Product",
       ...product.map((route) => entries.find((entry) => entry.route === route)).filter(Boolean).map(line),
       "",
@@ -290,6 +292,82 @@ try {
       "",
     ].join("\n");
   }
+
+
+  // llms-full.txt: the readable text of every public page as Markdown, for AI tools that read one file.
+  function markupToMarkdown(markup) {
+    const dom = new JSDOM(`<body>${markup}</body>`);
+    const { document } = dom.window;
+    const root = document.querySelector("main") || document.body;
+    const skip = new Set(["SCRIPT", "STYLE", "NAV", "BUTTON", "SVG", "FORM", "NOSCRIPT", "TEMPLATE", "FOOTER"]);
+    const clean = (text) => text.replace(/\s+/g, " ").trim();
+    const inline = (node) => {
+      if (node.nodeType === 3) return node.textContent;
+      if (node.nodeType !== 1 || skip.has(node.tagName.toUpperCase())) return "";
+      if (node.classList?.contains("sr-only")) return "";
+      const text = [...node.childNodes].map(inline).join("");
+      if (node.tagName === "A") {
+        const href = node.getAttribute("href") || "";
+        const url = href.startsWith("/") ? `https://subveris.com${href}` : href;
+        return /^https?:\/\//.test(url) && clean(text) ? `[${clean(text)}](${url})` : text;
+      }
+      if (node.tagName === "STRONG" || node.tagName === "B") return clean(text) ? `**${clean(text)}**` : "";
+      if (node.tagName === "BR") return " ";
+      // A heading inside a list item or card reads as a lead-in sentence.
+      if (/^H[1-6]$/.test(node.tagName)) {
+        const heading = clean(text);
+        return heading ? ` ${heading}${/[.?!:]$/.test(heading) ? "" : "."} ` : "";
+      }
+      // A step number shown as the first element of a list item ("1", "2") duplicates the list's own numbering.
+      if (node.parentElement?.tagName === "LI" && node.parentElement.firstChild === node && node.children.length === 0 && /^\d+$/.test(clean(text))) return " ";
+      if (["P", "DIV", "LI", "SECTION", "ARTICLE", "DT", "DD"].includes(node.tagName)) return ` ${text} `;
+      return text;
+    };
+    const blocks = [];
+    const walk = (node) => {
+      if (node.nodeType !== 1 || skip.has(node.tagName.toUpperCase())) return;
+      // Breadcrumbs and in-page tables of contents are navigation, not content.
+      if (node.getAttribute("aria-label") && /breadcrumb/i.test(node.getAttribute("aria-label"))) return;
+      const tag = node.tagName;
+      if (/^H[1-6]$/.test(tag)) {
+        const text = clean([...node.childNodes].map(inline).join(""));
+        if (text) blocks.push(`${"#".repeat(Number(tag[1]))} ${text}`);
+        return;
+      }
+      if (tag === "P" || tag === "BLOCKQUOTE" || tag === "DT" || tag === "DD") {
+        const text = clean(inline(node));
+        if (text) blocks.push(text);
+        return;
+      }
+      if (tag === "UL" || tag === "OL") {
+        const items = [...node.children].filter((child) => child.tagName === "LI")
+          .map((item, index) => `${tag === "OL" ? `${index + 1}.` : "-"} ${clean(inline(item))}`)
+          .filter((line) => !/^(-|\d+\.)\s*$/.test(line));
+        if (items.length) blocks.push(items.join("\n"));
+        return;
+      }
+      if (tag === "TABLE") {
+        const rows = [...node.querySelectorAll("tr")].map((row) => [...row.children].map((cell) => clean(inline(cell)).replace(/\|/g, "/")));
+        if (rows.length) {
+          const width = Math.max(...rows.map((row) => row.length));
+          const line = (row) => `| ${Array.from({ length: width }, (_, index) => row[index] ?? "").join(" | ")} |`;
+          blocks.push([line(rows[0]), line(Array(width).fill("---")), ...rows.slice(1).map(line)].join("\n"));
+        }
+        return;
+      }
+      // A div that holds only text (no blocks inside) is a paragraph in all but name.
+      if (tag === "DIV" && !node.querySelector("div,p,h1,h2,h3,h4,h5,h6,ul,ol,table,section,article,header,main,aside,figure,blockquote,dl,nav,form")) {
+        const text = clean(inline(node));
+        if (text) blocks.push(text);
+        return;
+      }
+      [...node.children].forEach(walk);
+    };
+    walk(root);
+    dom.window.close();
+    return blocks.filter((block, index) => block !== blocks[index - 1]).join("\n\n");
+  }
+  const llmsFullSections = [];
 
   let auditedCount = 0;
   const cancellationFaqAnswerSets = new Set();
@@ -303,6 +381,11 @@ try {
     fs.writeFileSync(outputPath, html);
     auditedCount += 1;
     llmsEntries.push({ route, ...titleAndDescription(html) });
+    if (!["/terms", "/privacy", "/cookies"].includes(route)) {
+      const pageText = markupToMarkdown(markup);
+      if (pageText.length < 300 || !/^# \S/m.test(pageText)) throw new Error(`${route}: llms-full.txt text is missing its h1 or is nearly empty`);
+      llmsFullSections.push(`# ${titleAndDescription(html).title}\n\nURL: https://subveris.com${route}\n\n${pageText}`);
+    }
     console.log(`Prerendered ${route} (${markup.length} HTML characters)`);
   }
   console.log(`SEO prerender audit passed for ${auditedCount} public sitemap routes.`);
@@ -310,6 +393,18 @@ try {
   // llms.txt (llmstxt.org): a plain list of the public pages for AI assistants and their crawlers.
   fs.writeFileSync(path.join(outputDir, "llms.txt"), renderLlmsTxt(llmsEntries));
   console.log(`Wrote llms.txt with ${llmsEntries.length} pages.`);
+  fs.writeFileSync(
+    path.join(outputDir, "llms-full.txt"),
+    [
+      "# Subveris: full text of the public pages",
+      "",
+      "> The readable text of every public Subveris page, generated at each deploy. The list of pages is at https://subveris.com/llms.txt.",
+      "",
+      llmsFullSections.join("\n\n---\n\n"),
+      "",
+    ].join("\n"),
+  );
+  console.log(`Wrote llms-full.txt with ${llmsFullSections.length} pages.`);
 
   const appShell = createHtml("/app", null, "", false);
   fs.writeFileSync(path.join(outputDir, "app-shell.html"), appShell);

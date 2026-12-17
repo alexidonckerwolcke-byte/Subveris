@@ -48,4 +48,28 @@ describe("subscription question guides", () => {
     }
     expect(nl.sources).toEqual(en.sources);
   });
+
+  it("links every language version both ways, including itself", () => {
+    const withAlternates = QUESTION_GUIDES.filter((guide) => guide.alternates);
+    expect(withAlternates.length).toBeGreaterThanOrEqual(4);
+    for (const guide of withAlternates) {
+      const hrefs = guide.alternates!.map((item) => item.href);
+      expect(hrefs).toContain(`https://subveris.com${guide.path}`);
+      expect(guide.alternates!.at(-1)!.hreflang).toBe("x-default");
+      for (const item of guide.alternates!.filter((alt) => alt.hreflang !== "x-default")) {
+        const partner = QUESTION_GUIDES.find((other) => `https://subveris.com${other.path}` === item.href);
+        expect(partner, item.href).toBeDefined();
+        expect(partner!.alternates).toEqual(guide.alternates);
+        expect(partner!.locale ?? "en").toBe(item.hreflang === "nl-BE" ? "nl" : "en");
+      }
+    }
+  });
+
+  it("keeps every table row as wide as its header", () => {
+    for (const guide of QUESTION_GUIDES) {
+      for (const table of guide.tables ?? []) {
+        for (const row of table.rows) expect(row.length, `${guide.path}: ${row[0]}`).toBe(table.columns.length);
+      }
+    }
+  });
 });

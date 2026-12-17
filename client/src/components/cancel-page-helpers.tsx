@@ -454,7 +454,7 @@ export function CancelPageJsonLd({ productName, url, steps, faqs: customFaqs, la
     contactPoint: {
       "@type": "ContactPoint",
       contactType: "Customer Service",
-      email: "support@subveris.com",
+      email: "help.subveris@gmail.com",
     },
   };
 

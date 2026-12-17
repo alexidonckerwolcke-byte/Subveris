@@ -19,6 +19,15 @@ export interface CancelGuideSection {
   points?: string[];
 }
 
+/** A data table, e.g. current prices; shown before the methods. */
+export interface CancelGuideTable {
+  heading: string;
+  intro?: string;
+  columns: string[];
+  rows: string[][];
+  note?: string;
+}
+
 export interface CancelGuideFaq {
   question: string;
   answer: string;
@@ -47,6 +56,7 @@ export interface CancelGuide {
   warning?: { heading: string; text: string };
   /** First section tells readers how to find out who bills them. */
   findBiller?: CancelGuideSection;
+  tables?: CancelGuideTable[];
   methods: CancelGuideMethod[];
   afterCancel: CancelGuideSection;
   extraSections?: CancelGuideSection[];
@@ -148,6 +158,7 @@ export function CancelGuideJsonLd({ guide }: { guide: CancelGuide }) {
     "@context": "https://schema.org",
     "@type": "Article",
     headline: guide.h1,
+    inLanguage: guide.locale === "nl" ? "nl-BE" : "en",
     description: guide.description,
     url,
     mainEntityOfPage: url,
@@ -264,11 +275,11 @@ export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
           </div>
         </header>
 
-        {guide.methods.length > 1 && (
+        {guide.methods.length + (guide.tables?.length ?? 0) > 1 && (
           <nav aria-label={t.onThisPage} className={card}>
             <h2 className="text-lg font-semibold">{t.onThisPage}</h2>
             <ul className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-              {[...(guide.findBiller ? [guide.findBiller.heading] : []), ...guide.methods.map((method) => method.heading), guide.afterCancel.heading].map((heading) => (
+              {[...(guide.findBiller ? [guide.findBiller.heading] : []), ...(guide.tables ?? []).map((table) => table.heading), ...guide.methods.map((method) => method.heading), guide.afterCancel.heading].map((heading) => (
                 <li key={heading}>
                   <a href={`#${sectionId(heading)}`} className="font-medium text-emerald-800 underline decoration-emerald-800/30 underline-offset-4 hover:decoration-emerald-800">{heading}</a>
                 </li>
@@ -290,6 +301,35 @@ export function CancelGuidePage({ guide }: { guide: CancelGuide }) {
         )}
 
         {guide.findBiller && <GuideSection section={guide.findBiller} />}
+
+        {guide.tables?.map((table) => (
+          <section key={table.heading} id={sectionId(table.heading)} className={card}>
+            <h2 className="text-2xl font-semibold tracking-tight">{table.heading}</h2>
+            {table.intro && <p className="mt-3 text-base leading-8 text-slate-600">{table.intro}</p>}
+            <div className="mt-5 overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full border-collapse text-left text-sm [overflow-wrap:normal] [word-break:normal]">
+                <caption className="sr-only">{table.heading}</caption>
+                <thead className="bg-slate-50 text-slate-700">
+                  <tr>
+                    {table.columns.map((column) => (
+                      <th key={column} scope="col" className="whitespace-nowrap border-b border-slate-200 px-4 py-3 font-semibold">{column}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {table.rows.map((row) => (
+                    <tr key={row.join("|")} className="border-b border-slate-100 last:border-b-0">
+                      {row.map((cell, index) => index === 0
+                        ? <th key={index} scope="row" className="whitespace-nowrap px-4 py-3 font-medium text-slate-900">{cell}</th>
+                        : <td key={index} className={`px-4 py-3 text-slate-700 ${index === table.columns.length - 1 ? "min-w-[11rem]" : ""}`}>{cell}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {table.note && <p className="mt-4 rounded-xl bg-slate-100 px-4 py-3 text-sm leading-7 text-slate-700">{table.note}</p>}
+          </section>
+        ))}
 
         {guide.methods.map((method) => (
           <section key={method.heading} id={sectionId(method.heading)} className={card}>

@@ -68,7 +68,7 @@
       "contactPoint": {
         "@type": "ContactPoint",
         "contactType": "Customer Service",
-        "email": "support@subveris.com"
+        "email": "help.subveris@gmail.com"
       }
     }
     </script>
@@ -100,9 +100,11 @@
         "Renewal management"
       ],
       "offers": [
-        { "@type": "Offer", "name": "Free", "price": "0", "priceCurrency": "EUR", "billingDuration": "P1M" },
-        { "@type": "Offer", "name": "Premium", "price": "7.99", "priceCurrency": "EUR", "billingDuration": "P1M" },
-        { "@type": "Offer", "name": "Family", "price": "14.99", "priceCurrency": "EUR", "billingDuration": "P1M" }
+        { "@type": "Offer", "name": "Free", "price": "0", "priceCurrency": "EUR", "url": "https://subveris.com/pricing" },
+        { "@type": "Offer", "name": "Premium, monthly", "price": "7.99", "priceCurrency": "EUR", "url": "https://subveris.com/pricing", "priceSpecification": { "@type": "UnitPriceSpecification", "price": "7.99", "priceCurrency": "EUR", "referenceQuantity": { "@type": "QuantitativeValue", "value": 1, "unitCode": "MON" } } },
+        { "@type": "Offer", "name": "Premium, yearly", "price": "79.99", "priceCurrency": "EUR", "url": "https://subveris.com/pricing", "priceSpecification": { "@type": "UnitPriceSpecification", "price": "79.99", "priceCurrency": "EUR", "referenceQuantity": { "@type": "QuantitativeValue", "value": 1, "unitCode": "ANN" } } },
+        { "@type": "Offer", "name": "Family, monthly", "price": "14.99", "priceCurrency": "EUR", "url": "https://subveris.com/pricing", "priceSpecification": { "@type": "UnitPriceSpecification", "price": "14.99", "priceCurrency": "EUR", "referenceQuantity": { "@type": "QuantitativeValue", "value": 1, "unitCode": "MON" } } },
+        { "@type": "Offer", "name": "Family, yearly", "price": "149.99", "priceCurrency": "EUR", "url": "https://subveris.com/pricing", "priceSpecification": { "@type": "UnitPriceSpecification", "price": "149.99", "priceCurrency": "EUR", "referenceQuantity": { "@type": "QuantitativeValue", "value": 1, "unitCode": "ANN" } } }
       ]
     }
     </script>

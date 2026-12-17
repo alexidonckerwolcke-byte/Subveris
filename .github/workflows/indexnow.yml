@@ -1,0 +1,76 @@
+name: IndexNow (Bing)
+
+# Tells Bing which public pages are new or changed, so they are crawled within days.
+# ChatGPT search and Copilot answer from Bing's index.
+# Runs when the sitemap changes on main, after each Marketing SEO pages run (its pushes
+# do not start other workflows), and by hand (optionally for every page).
+# The script waits for Render to deploy before submitting.
+# The log is public: it shows public page paths and HTTP statuses only.
+
+on:
+  push:
+    branches: [main]
+    paths: [client/public/sitemap.xml]
+  workflow_run:
+    workflows: [Marketing SEO pages]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      all:
+        description: Submit every page in the sitemap (use once, after setting up Bing Webmaster Tools)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: indexnow
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 50
+          filter: blob:none
+          sparse-checkout: |
+            client/public/sitemap.xml
+            scripts/indexnow.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Submit new and changed pages
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          ALL: ${{ inputs.all }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT}" = "workflow_dispatch" ] && [ "${ALL}" = "true" ]; then
+            node scripts/indexnow.mjs --all
+            exit 0
+          fi
+          if [ "${EVENT}" = "push" ] && [ -n "${BEFORE}" ] && [ "${BEFORE}" != "0000000000000000000000000000000000000000" ]; then
+            base="${BEFORE}"
+          else
+            # The latest commit that changed the sitemap; only if it is recent, so a run
+            # without a new page does not submit an old change again.
+            last="$(git log -1 --format=%H -- client/public/sitemap.xml)"
+            age=$(( $(date +%s) - $(git log -1 --format=%ct "${last}") ))
+            if [ "${EVENT}" = "workflow_run" ] && [ "${age}" -gt 10800 ]; then
+              echo "The sitemap did not change in the last 3 hours. Nothing to submit."
+              exit 0
+            fi
+            base="${last}~1"
+          fi
+          git fetch --quiet --depth=1 origin "${base%~1}" 2>/dev/null || true
+          node scripts/indexnow.mjs --base "${base}"

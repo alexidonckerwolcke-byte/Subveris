@@ -839,6 +839,244 @@ export const belgiumTelecomGuideNl: QuestionGuide = {
   ],
 };
 
+const priceSources = [
+  { label: "Spotify Premium België (official prices)", url: "https://www.spotify.com/be-nl/premium/" },
+  { label: "TechPulse: Spotify maakt Premium flink duurder in België (August 2026)", url: "https://techpulse.be/nieuws/503488/spotify-maakt-premium-flink-duurder-in-belgie/" },
+  { label: "Martia: prijzen digitale abonnementen in België (Netflix prices checked 21 October 2026)", url: "https://martia.be/prijzen-digitale-abonnementen" },
+  { label: "Callmepower: Netflix in België, prijzen 2026", url: "https://callmepower.be/nl/telecom/gids/vergelijken/netflix" },
+  { label: "Telecompaper: Streamz-abonnementen worden EUR 1 duurder (April 2026)", url: "https://www.telecompaper.com/news/streamz-abonnementen-worden-eur-1-duurder-vanaf-26-april--1565848" },
+  { label: "FWD: Streamz verhoogt de prijzen van alle abonnementen met een euro", url: "https://fwd.nl/entertainment/streamz-verhoogt-de-prijzen-van-alle-abonnementen-met-een-euro/" },
+  { label: "Anthropic: Claude plans and pricing (official)", url: "https://claude.com/pricing" },
+  { label: "Digialps: AI plan prices, December 2026", url: "https://digialps.com/ai-plan-prices-chatgpt-claude-gemini-december-2026/" },
+  { label: "Yahoo Finance: All the major streaming price hikes of 2026", url: "https://uk.finance.yahoo.com/news/major-streaming-price-hikes-2026-211206594.html" },
+  { label: "NerdWallet: How much did TV streaming prices climb in 2026?", url: "https://www.nerdwallet.com/finance/news/tv-streaming-costs-2026" },
+];
+
+const subscriptionPricesAlternates = [
+  { hreflang: "en", href: "https://subveris.com/subscription-prices", label: "Read in English" },
+  { hreflang: "nl-BE", href: "https://subveris.com/nl/abonnementsprijzen", label: "Lees in het Nederlands" },
+  { hreflang: "x-default", href: "https://subveris.com/subscription-prices", label: "" },
+];
+
+export const subscriptionPricesGuide: QuestionGuide = {
+  path: "/subscription-prices",
+  alternates: subscriptionPricesAlternates,
+  productName: "Subscription prices",
+  badge: "Price list",
+  title: "Subscription Prices in December 2026: Streaming, Music, AI",
+  description: "What Netflix, Spotify, YouTube Premium, Disney+, Streamz, ChatGPT, Claude and Gemini cost per month in December 2026, in the US and Belgium, with sources.",
+  h1: "What do the popular subscriptions cost in December 2026?",
+  quickAnswer: "In December 2026 Netflix Standard costs $19.99 a month in the US and €16.99 in Belgium. Spotify Premium Individual costs $12.99 in the US and €13.99 in Belgium since September 2026. ChatGPT Plus, Claude Pro and Google AI Pro all cost about $20 a month. The tables below list every plan with its price and where the number comes from.",
+  lastChecked: CHECKED,
+  tables: [
+    {
+      heading: "Prices in Belgium (euro, December 2026)",
+      columns: ["Service", "Plan", "Price per month", "Note"],
+      rows: [
+        ["Netflix", "Basic", "€10.99", "No plan with ads in Belgium yet; Netflix says one comes in 2027"],
+        ["Netflix", "Standard", "€16.99", ""],
+        ["Netflix", "Premium", "€21.99", ""],
+        ["Spotify", "Premium Individual", "€13.99", "Was €11.99 until September 2026"],
+        ["Spotify", "Premium Duo", "€19.99", "Was €16.99"],
+        ["Spotify", "Premium Family", "€23.99", "Was €20.99; up to 6 people at one address"],
+        ["Spotify", "Premium Student", "€6.99", "Unchanged"],
+        ["Streamz", "Basic", "€9.99", "€1 more since April 2026"],
+        ["Streamz", "Premium", "€14.99", "€1 more since April 2026"],
+        ["Streamz", "Premium+", "€22.99", "€1 more since April 2026"],
+      ],
+      note: "Disney+ and HBO Max are left out for Belgium: the sources we checked give different prices. Prices bought through Proximus, Telenet or another provider can differ.",
+    },
+    {
+      heading: "Streaming and music prices in the US (December 2026)",
+      columns: ["Service", "Plan", "Price per month", "Since"],
+      rows: [
+        ["Netflix", "Standard with ads", "$8.99", "March 2026"],
+        ["Netflix", "Standard", "$19.99", "March 2026"],
+        ["Netflix", "Premium", "$26.99", "March 2026"],
+        ["Disney+", "Premium (no ads)", "$21.49", "Announced September 2026"],
+        ["YouTube Premium", "Individual", "$15.99", "10 April 2026"],
+        ["YouTube Premium", "Family", "$26.99", "10 April 2026"],
+        ["YouTube TV", "Base plan", "$89.99", "New members from 3 December 2026; existing members from 6 January 2027"],
+        ["Peacock", "Premium / Premium Plus", "$12.99 / $19.99", "18 August 2026"],
+        ["Paramount+", "Essential / Premium", "$8.99 / $13.99", "15 January 2026"],
+        ["Apple TV", "Monthly", "$14.99", "28 August 2026"],
+        ["Prime Video", "Ad-free add-on", "$4.99", "10 April 2026, on top of Prime"],
+        ["Spotify", "Individual / Duo / Family / Student", "$12.99 / $18.99 / $21.99 / $6.99", "2026; sources differ on the month"],
+      ],
+    },
+    {
+      heading: "AI subscription prices (US dollars, December 2026)",
+      columns: ["Service", "Plan", "Price per month", "Yearly option"],
+      rows: [
+        ["ChatGPT", "Go", "$8", "No"],
+        ["ChatGPT", "Plus", "$20", "No"],
+        ["ChatGPT", "Pro", "From $100", "No"],
+        ["Claude", "Pro", "$20", "$17 a month billed yearly ($200)"],
+        ["Claude", "Max", "$100", ""],
+        ["Claude", "Ultra", "$200", ""],
+        ["Google AI", "AI Plus", "$4.99", ""],
+        ["Google AI", "AI Pro", "$19.99", "$199.99 a year"],
+        ["Google AI", "AI Ultra", "$99.99 or $199.99", "Depends on usage level"],
+      ],
+    },
+  ],
+  methods: [
+    {
+      heading: "How to check what you pay",
+      steps: [
+        "Open your bank or card statements of the last two months and write down every recurring payment.",
+        "Compare each amount with the tables above: a higher amount usually means a more expensive plan or extra members.",
+        "Check subscriptions billed by Apple, Google Play, Amazon or your telecom provider too; they do not show the service's name on your statement.",
+        "Cancel or downgrade what you did not use last month, before the next renewal date.",
+      ],
+    },
+  ],
+  afterCancel: {
+    heading: "When a price goes up",
+    points: [
+      "Services must tell you before a price increase; check the email and the date the new price starts.",
+      "In Belgium you can cancel a telecom contract for free after a price increase; see the telecom guide below.",
+      "A cheaper plan with ads or a yearly plan can lower the price if you keep the service.",
+    ],
+  },
+  faqs: [
+    {
+      question: "How much is Netflix in Belgium in December 2026?",
+      answer: "Basic costs €10.99, Standard €16.99 and Premium €21.99 a month. Netflix has no plan with ads in Belgium yet; it has announced one for 2027.",
+    },
+    {
+      question: "How much is Spotify Premium in Belgium?",
+      answer: "Since September 2026 Individual costs €13.99, Duo €19.99, Family €23.99 and Student €6.99 a month.",
+    },
+    {
+      question: "How much is Netflix in the US in December 2026?",
+      answer: "Standard with ads costs $8.99, Standard $19.99 and Premium $26.99 a month, since March 2026.",
+    },
+    {
+      question: "Which AI subscription is cheapest?",
+      answer: "Google AI Plus at $4.99 a month, then ChatGPT Go at $8. The main plans, ChatGPT Plus, Claude Pro and Google AI Pro, cost about $20 a month.",
+    },
+  ],
+  sources: priceSources,
+  sourcesNote: newsNote,
+  checkedNote,
+  published: "2026-12-17",
+  howTo: false,
+  cta: "Add your subscriptions to Subveris: it shows what each one costs you per month and per use, and warns you before renewals.",
+  relatedLinks: [
+    link("Streaming price increases of 2026", "/streaming-price-increases-2026"),
+    link("AI subscription prices", "/ai-subscription-prices"),
+    link("Telecom price increase in Belgium 2027", "/belgium-telecom-price-increase-2027"),
+    link("How much people waste on subscriptions", "/subscription-waste-statistics"),
+  ],
+};
+
+export const subscriptionPricesGuideNl: QuestionGuide = {
+  path: "/nl/abonnementsprijzen",
+  locale: "nl",
+  alternates: subscriptionPricesAlternates,
+  productName: "Abonnementsprijzen",
+  badge: "Prijslijst",
+  title: "Abonnementsprijzen december 2026: Netflix, Spotify, Streamz",
+  description: "Wat Netflix, Spotify, Streamz, YouTube Premium, ChatGPT, Claude en Gemini per maand kosten in december 2026, in België en de VS, met bronnen.",
+  h1: "Wat kosten de populaire abonnementen in december 2026?",
+  quickAnswer: "In België kost Netflix Standaard €16,99 per maand en Spotify Premium Individual €13,99 sinds september 2026. Streamz kost €9,99 (Basic), €14,99 (Premium) of €22,99 (Premium+) sinds april 2026. ChatGPT Plus, Claude Pro en Google AI Pro kosten elk ongeveer $20 per maand. De tabellen hieronder geven elk abonnement met prijs en bron.",
+  lastChecked: CHECKED,
+  tables: [
+    {
+      heading: "Prijzen in België (euro, december 2026)",
+      columns: ["Dienst", "Abonnement", "Prijs per maand", "Opmerking"],
+      rows: [
+        ["Netflix", "Basis", "€10,99", "Nog geen abonnement met reclame in België; Netflix kondigt het aan voor 2027"],
+        ["Netflix", "Standaard", "€16,99", ""],
+        ["Netflix", "Premium", "€21,99", ""],
+        ["Spotify", "Premium Individual", "€13,99", "Was €11,99 tot september 2026"],
+        ["Spotify", "Premium Duo", "€19,99", "Was €16,99"],
+        ["Spotify", "Premium Family", "€23,99", "Was €20,99; tot 6 personen op één adres"],
+        ["Spotify", "Premium Student", "€6,99", "Ongewijzigd"],
+        ["Streamz", "Basic", "€9,99", "€1 duurder sinds april 2026"],
+        ["Streamz", "Premium", "€14,99", "€1 duurder sinds april 2026"],
+        ["Streamz", "Premium+", "€22,99", "€1 duurder sinds april 2026"],
+      ],
+      note: "Disney+ en HBO Max staan er niet in: de bronnen die we nakeken geven verschillende Belgische prijzen. Via Proximus, Telenet of een andere operator kan de prijs anders zijn.",
+    },
+    {
+      heading: "AI-abonnementen (Amerikaanse dollar, december 2026)",
+      intro: "Prijzen in de VS. In België komen er lokale prijzen en btw bij; kijk de officiële prijspagina na voor je koopt.",
+      columns: ["Dienst", "Abonnement", "Prijs per maand", "Jaarlijks betalen"],
+      rows: [
+        ["ChatGPT", "Go", "$8", "Nee"],
+        ["ChatGPT", "Plus", "$20", "Nee"],
+        ["ChatGPT", "Pro", "Vanaf $100", "Nee"],
+        ["Claude", "Pro", "$20", "$17 per maand bij jaarlijkse betaling ($200)"],
+        ["Claude", "Max", "$100", ""],
+        ["Claude", "Ultra", "$200", ""],
+        ["Google AI", "AI Plus", "$4,99", ""],
+        ["Google AI", "AI Pro", "$19,99", "$199,99 per jaar"],
+        ["Google AI", "AI Ultra", "$99,99 of $199,99", "Hangt af van het gebruik"],
+      ],
+    },
+    {
+      heading: "Streaming in de VS (december 2026)",
+      columns: ["Dienst", "Abonnement", "Prijs per maand", "Sinds"],
+      rows: [
+        ["Netflix", "Standard met reclame / Standard / Premium", "$8,99 / $19,99 / $26,99", "Maart 2026"],
+        ["Disney+", "Premium (zonder reclame)", "$21,49", "Aangekondigd in september 2026"],
+        ["YouTube Premium", "Individual / Family", "$15,99 / $26,99", "10 april 2026"],
+        ["Spotify", "Individual / Duo / Family / Student", "$12,99 / $18,99 / $21,99 / $6,99", "2026"],
+      ],
+    },
+  ],
+  methods: [
+    {
+      heading: "Zo controleer je wat je betaalt",
+      steps: [
+        "Open je bank- of kaartafschriften van de laatste twee maanden en noteer elke terugkerende betaling.",
+        "Vergelijk elk bedrag met de tabellen hierboven: een hoger bedrag betekent meestal een duurder abonnement of extra leden.",
+        "Kijk ook naar abonnementen die via Apple, Google Play, Amazon of je telecomoperator betaald worden; daar staat de naam van de dienst niet op je afschrift.",
+        "Zeg op of kies een goedkoper abonnement voor wat je vorige maand niet gebruikte, vóór de volgende verlengingsdatum.",
+      ],
+    },
+  ],
+  afterCancel: {
+    heading: "Als een prijs stijgt",
+    points: [
+      "Een dienst moet je vooraf verwittigen bij een prijsverhoging; kijk in de e-mail vanaf welke datum de nieuwe prijs geldt.",
+      "In België mag je een telecomcontract gratis opzeggen na een prijsverhoging; zie de gids over de prijsverhoging van 2027 hieronder.",
+      "Een goedkoper abonnement met reclame of een jaarabonnement kan de prijs verlagen als je de dienst houdt.",
+    ],
+  },
+  faqs: [
+    {
+      question: "Hoeveel kost Netflix in België in december 2026?",
+      answer: "Basis kost €10,99, Standaard €16,99 en Premium €21,99 per maand. Een abonnement met reclame bestaat in België nog niet; Netflix kondigde het aan voor 2027.",
+    },
+    {
+      question: "Hoeveel kost Spotify Premium in België?",
+      answer: "Sinds september 2026 kost Individual €13,99, Duo €19,99, Family €23,99 en Student €6,99 per maand.",
+    },
+    {
+      question: "Hoeveel kost Streamz in 2026?",
+      answer: "Sinds april 2026 kost Basic €9,99, Premium €14,99 en Premium+ €22,99 per maand, telkens €1 meer dan daarvoor.",
+    },
+    {
+      question: "Welk AI-abonnement is het goedkoopst?",
+      answer: "Google AI Plus aan $4,99 per maand, daarna ChatGPT Go aan $8. De gewone abonnementen ChatGPT Plus, Claude Pro en Google AI Pro kosten ongeveer $20 per maand.",
+    },
+  ],
+  sources: priceSources,
+  sourcesNote: "Nagekeken op 17 december 2026 aan de hand van de bronnen hieronder, gepubliceerd tussen april en december 2026. Waar bronnen elkaar tegenspraken, laten we de prijs weg. Prijzen veranderen; de officiële pagina van de dienst heeft altijd het laatste woord.",
+  checkedNote: "Nagekeken aan de hand van berichtgeving van april tot december 2026, zie Bronnen.",
+  published: "2026-12-17",
+  howTo: false,
+  cta: "Zet je abonnementen in Subveris: je ziet wat elk abonnement per maand en per gebruik kost, en je krijgt een seintje vóór elke verlenging.",
+  relatedLinks: [
+    link("Prijsverhoging telecom 2027: kan ik gratis opzeggen?", "/nl/telecom-prijsverhoging-2027"),
+    link("Streaming price increases of 2026 (Engels)", "/streaming-price-increases-2026"),
+    link("AI subscription prices (Engels)", "/ai-subscription-prices"),
+  ],
+};
+
 export const QUESTION_GUIDES: QuestionGuide[] = [
   euDigitalFairnessActGuide,
   belgiumTelecomGuide,
@@ -850,7 +1088,9 @@ export const QUESTION_GUIDES: QuestionGuide[] = [
   streamingIncreasesGuide,
   hboMaxExtraMemberGuide,
   januaryCheckGuide,
+  subscriptionPricesGuide,
   belgiumTelecomGuideNl,
+  subscriptionPricesGuideNl,
 ];
 
 /** Short labels for the guides hub and other lists. */
@@ -865,4 +1105,5 @@ export const QUESTION_GUIDE_LINKS: Array<[string, QuestionGuidePath, string]> = 
   ["Streaming price increases of 2026", "/streaming-price-increases-2026", "Old and new prices of the big US services."],
   ["HBO Max password sharing in the UK", "/hbo-max-extra-member-uk", "The Extra Member terms from 2 January 2027."],
   ["January subscription check", "/january-subscription-check", "A 20-minute check before the new year's renewals."],
+  ["Subscription prices in December 2026", "/subscription-prices", "Netflix, Spotify, Streamz, YouTube and AI plans in the US and Belgium."],
 ];
