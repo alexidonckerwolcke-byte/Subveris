@@ -36,7 +36,7 @@ export async function loadExtensionBackground(file = "extension/background.js") 
     globalThis.chrome ??= globalThis.browser;
     const quietInterval = globalThis.setInterval;
     globalThis.setInterval = () => 0;
-    const names = ["buildGmailSubscriptionCandidate", "extractGmailMoney", "extractGmailFrequency", "extractGmailRenewalDate", "buildGmailListUrl"];
+    const names = ["buildGmailSubscriptionCandidate", "extractGmailMoney", "extractGmailFrequency", "extractGmailRenewalDate", "buildGmailListUrl", "buildCandidateReviewPayload"];
     for (const name of names) delete globalThis[name];
     try {
       await import(pathToFileURL(resolved).href);

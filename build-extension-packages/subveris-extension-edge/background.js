@@ -574,6 +574,49 @@ function addDetectedSubscription(serviceName, domain) {
   console.log('[Background] Skipping unauthorised subscription candidate; usage requires an existing Subveris subscription:', serviceName);
 }
 
+// Research pilot: tell the API what was detected and whether the person approved it.
+// The API stores this only for people who joined the pilot with consent; for everyone
+// else it is ignored. Never includes the email itself, its sender or its subject.
+function buildCandidateReviewPayload(item, decision) {
+  const source = String(item?.source || '');
+  // Only suggestions that came from the Gmail scan are part of the detection study.
+  if (!/^gmail-/.test(source)) return null;
+  if (decision !== 'approved' && decision !== 'dismissed') return null;
+  return {
+    decision,
+    channel: 'extension',
+    serviceName: String(item?.serviceName || '').slice(0, 120),
+    source: source.slice(0, 60) || null,
+    detected: {
+      amount: Number.isFinite(Number(item?.amount)) && item?.amount !== null ? Number(item.amount) : null,
+      currency: typeof item?.currency === 'string' ? item.currency : null,
+      currencyDetected: typeof item?.currencyDetected === 'boolean' ? item.currencyDetected : null,
+      frequency: typeof item?.frequency === 'string' ? item.frequency : null,
+      renewalDate: typeof item?.detectedRenewalDate === 'string' ? item.detectedRenewalDate : null,
+      messageAgeDays: Number.isFinite(Number(item?.messageAgeDays)) && item?.messageAgeDays !== null ? Number(item.messageAgeDays) : null,
+    },
+  };
+}
+
+globalThis.buildCandidateReviewPayload = buildCandidateReviewPayload;
+
+function reportCandidateReview(item, decision) {
+  const payload = buildCandidateReviewPayload(item, decision);
+  if (!payload || !payload.serviceName) return;
+  browser.storage.local.get(['authToken', 'supabaseAuthToken', 'extensionSessionExpiresAt', 'subverisApiUrl'], (result) => {
+    const token = pickApiToken(result);
+    if (!token) return;
+    const apiUrl = normalizeApiUrl(result.subverisApiUrl || DEFAULT_API_URL);
+    fetch(`${apiUrl}/api/research/candidate-review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    }).catch(() => {
+      // Research logging must never get in the way of the review itself.
+    });
+  });
+}
+
 function approveReviewedSubscription(serviceName, callback = () => {}) {
   if (!serviceName) {
     callback({ success: false, error: 'Missing service name' });
@@ -606,6 +649,7 @@ function approveReviewedSubscription(serviceName, callback = () => {}) {
         return;
       }
       console.log('[Background] Approved Gmail review item:', serviceName);
+      reportCandidateReview(item, 'approved');
       syncDetectedSubscriptions(subs);
       callback({ success: true });
     });
@@ -662,6 +706,7 @@ function dismissReviewedSubscription(serviceName, callback = () => {}) {
         return;
       }
       console.log('[Background] Dismissed review item for grace period:', serviceName);
+      reportCandidateReview(item, 'dismissed');
       callback({ success: true });
     });
   });

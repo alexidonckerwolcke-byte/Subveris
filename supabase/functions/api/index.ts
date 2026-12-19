@@ -37,7 +37,8 @@ import { createEmailUnsubscribeDetails } from "../../../shared/unsubscribe-token
 import { generateGeminiRecommendations, GEMINI_RECOMMENDATION_MODEL } from "../../../server/gemini-recommendations.js";
 import { getPlanType, handleIntelligenceRequest, loadPortfolio } from "./intelligence.ts";
 import { handleFeedbackRequest } from "./feedback.ts";
-import { handleMarketingRequest, INTEGRATIONS as MARKETING_INTEGRATIONS, parseAdminIds } from "./marketing.ts";
+import { handleResearchRequest } from "./research.ts";
+import { handleMarketingRequest, INTEGRATIONS as MARKETING_INTEGRATIONS, isMarketingAdmin, parseAdminIds } from "./marketing.ts";
 import { geminiUsage } from "./marketing-reports.ts";
 import { canJudgeLowUse, hasReliableNonUseEvidence } from "../../../shared/intelligence/index.ts";
 import { extractVerifiedBearerUserId } from "./auth.ts";
@@ -2184,6 +2185,24 @@ runtimeDeno?.serve?.(async (req: Request) => {
     });
     if (feedbackResponse) return feedbackResponse;
 
+    const researchResponse = await handleResearchRequest(req, pathname, {
+      db: supabase,
+      userId: requestUserId,
+      timeZone: getRequestTimeZone(url) || "UTC",
+      json: (body, init) => sendJson(body, init),
+      isAdmin: (userId) => isMarketingAdmin(userId, parseAdminIds(
+        runtimeDeno?.env?.get("MARKETING_ADMIN_USER_IDS"),
+        runtimeDeno?.env?.get("AFFILIATE_ADMIN_USER_IDS"),
+      )),
+      resolveRecommendation: async (userId, key) => {
+        const { portfolio } = await loadPortfolio(supabase, userId, getRequestTimeZone(url) || "UTC");
+        const savings = portfolio.savings;
+        const found = [...savings.opportunities, ...savings.dismissed, ...savings.snoozed].find((item) => item.key === key);
+        return found ? { type: found.type, subscriptionId: found.primarySubscriptionId || null } : null;
+      },
+    });
+    if (researchResponse) return researchResponse;
+
     const marketingResponse = await handleMarketingRequest(req, pathname, url, {
       db: supabase,
       userId: requestUserId,
@@ -3833,7 +3852,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
           const { data, error } = await query;
           return error ? [] : (Array.isArray(data) ? data : data ? [data] : []);
         };
-        const [usageDaily, subscriptionHistory, recommendationActions, notificationLog, trackingStatus, familyPrivacy, appFeedback] = await Promise.all([
+        const [usageDaily, subscriptionHistory, recommendationActions, notificationLog, trackingStatus, familyPrivacy, appFeedback, researchParticipation, researchCandidateReviews, researchAdviceFeedback, researchWeeklyCheckins] = await Promise.all([
           optionalRows(supabase.from("subscription_usage_daily").select("subscription_id,usage_date,active_seconds,idle_seconds,background_seconds,sessions,manual_sessions").eq("user_id", userId)),
           optionalRows(supabase.from("subscription_history").select("*").eq("user_id", userId)),
           optionalRows(supabase.from("savings_recommendation_actions").select("*").eq("user_id", userId)),
@@ -3841,6 +3860,10 @@ runtimeDeno?.serve?.(async (req: Request) => {
           optionalRows(supabase.from("usage_tracking_status").select("*").eq("user_id", userId)),
           optionalRows(supabase.from("family_member_privacy").select("*").eq("user_id", userId)),
           optionalRows(supabase.from("app_feedback").select("rating,what_to_change,source,page,created_at").eq("user_id", userId)),
+          optionalRows(supabase.from("research_participants").select("participant_code,consent_version,consented_at,withdrawn_at").eq("user_id", userId)),
+          optionalRows(supabase.from("research_candidate_reviews").select("*").eq("user_id", userId)),
+          optionalRows(supabase.from("research_advice_feedback").select("*").eq("user_id", userId)),
+          optionalRows(supabase.from("research_weekly_checkins").select("*").eq("user_id", userId)),
         ]);
 
         const exportData = {
@@ -3852,6 +3875,12 @@ runtimeDeno?.serve?.(async (req: Request) => {
           usageTrackingStatus: trackingStatus[0] ?? null,
           familyPrivacy: familyPrivacy[0] ?? null,
           appFeedback,
+          researchPilot: {
+            participation: researchParticipation[0] ?? null,
+            candidateReviews: researchCandidateReviews,
+            adviceFeedback: researchAdviceFeedback,
+            weeklyCheckins: researchWeeklyCheckins,
+          },
           user: userResult.data,
           subscriptions,
           transactions: transactionsResult.data || [],
@@ -4023,6 +4052,11 @@ runtimeDeno?.serve?.(async (req: Request) => {
         if (marketingSends.error) console.warn('[Account] Could not delete marketing email history:', marketingSends.error.message || marketingSends.error);
         const marketingSignup = await supabase.from('marketing_signup_attributions').delete().eq('user_id', userId);
         if (marketingSignup.error) console.warn('[Account] Could not delete campaign sign-up record:', marketingSignup.error.message || marketingSignup.error);
+        // Research pilot rows also cascade with the auth user; deleted here so they go even if that step fails.
+        for (const table of ['research_candidate_reviews', 'research_advice_feedback', 'research_weekly_checkins', 'research_participants']) {
+          const result = await supabase.from(table).delete().eq('user_id', userId);
+          if (result.error) console.warn('[Account] Could not delete research pilot rows:', table, result.error.code || 'database error');
+        }
 
         console.log('[Account] Deleted user data for:', userId);
 

@@ -44,6 +44,7 @@ const SavingsEnginePage = lazy(() => import("./pages/savings-engine.js"));
 const ScoresPage = lazy(() => import("./pages/scores.js"));
 const PriceWatchPage = lazy(() => import("./pages/price-watch.js"));
 const AssistantPage = lazy(() => import("./pages/assistant.js"));
+const PilotPage = lazy(() => import("./pages/pilot.js"));
 const FamilyInsightsPage = lazy(() => import("./pages/family-insights.js"));
 const Settings = lazy(() => import("./pages/settings.js"));
 const Pricing = lazy(() => import("./pages/pricing.js"));
@@ -130,6 +131,7 @@ function Router({ user }: { user: any }) {
     <Route key="scores" path="/scores" component={ScoresPage} />,
     <Route key="price-watch" path="/price-watch" component={PriceWatchPage} />,
     <Route key="assistant" path="/assistant" component={AssistantPage} />,
+    <Route key="pilot" path="/pilot" component={PilotPage} />,
     <Route key="family-insights" path="/family-insights" component={FamilyInsightsPage} />,
     <Route key="calendar" path="/calendar" component={Calendar} />,
     <Route key="family-sharing" path="/family-sharing" component={FamilySharingPage} />,

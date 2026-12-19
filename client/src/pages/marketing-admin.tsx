@@ -177,6 +177,7 @@ export default function MarketingAdminPage() {
           <TabsTrigger value="integrations">Integrations</TabsTrigger>
           <TabsTrigger value="settings">Settings</TabsTrigger>
           <TabsTrigger value="audit">Audit log</TabsTrigger>
+          <TabsTrigger value="pilot">Research pilot</TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview"><Overview data={data} loading={overview.isLoading} /></TabsContent>
@@ -192,8 +193,69 @@ export default function MarketingAdminPage() {
         <TabsContent value="integrations"><Integrations userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="settings"><Settings settings={data?.settings} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="audit"><AuditLog userId={user.id} /></TabsContent>
+        <TabsContent value="pilot"><ResearchPilotPanel say={say} /></TabsContent>
       </Tabs>
     </Shell>
+  );
+}
+
+// ---- Research pilot ------------------------------------------------------------
+
+function ResearchPilotPanel({ say }: { say: (text: string, tone?: "ok" | "error") => void }) {
+  const [summary, setSummary] = useState<Record<string, number> | null>(null);
+  const exportData = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("GET", "/api/admin/research/export");
+      return response.json();
+    },
+    onSuccess: (data: any) => {
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `subveris-pilot-export-${String(data?.generatedAt || new Date().toISOString()).slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      const counts = {
+        Participants: data?.participants?.length ?? 0,
+        "Email reviews": data?.candidateReviews?.length ?? 0,
+        "Advice answers": data?.adviceFeedback?.length ?? 0,
+        "Check-in answers": data?.weeklyCheckins?.length ?? 0,
+        "Usage days": data?.usageDaily?.length ?? 0,
+      };
+      setSummary(counts);
+      say("Pilot export downloaded.");
+    },
+    onError: (error: unknown) => say(error instanceof Error ? error.message : "Export failed", "error"),
+  });
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Research pilot</CardTitle>
+        <CardDescription>
+          Participants join at <a className="font-medium underline" href="/pilot">subveris.com/pilot</a> with explicit consent. The export uses
+          participant codes only: no names, email addresses, email text or browsing history. People who left the pilot are not included.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <Button onClick={() => exportData.mutate()} disabled={exportData.isPending}>
+          <Download className="mr-2 h-4 w-4" />{exportData.isPending ? "Preparing…" : "Download pilot export (JSON)"}
+        </Button>
+        {summary ? (
+          <dl className="grid gap-2 sm:grid-cols-5">
+            {Object.entries(summary).map(([label, value]) => (
+              <div key={label} className="rounded-md border p-3">
+                <dt className="text-xs text-muted-foreground">{label}</dt>
+                <dd className="text-lg font-semibold tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        <p className="text-xs text-muted-foreground">Store the file under the pilot's consent terms (docs/grant-evidence/pilot-protocol.md). Do not upload it to the public repository.</p>
+      </CardContent>
+    </Card>
   );
 }
 

@@ -1,7 +1,8 @@
 # Pilot protocol: measuring Subveris with real people
 
-Status: draft, December 2026. It is written so that it can be run with today's product. The
-proposed code changes in section 7 are **not built yet**.
+Status: draft, December 2026. The logging described in section 7 is built and tested; it is not
+live in production until the migration is applied and the API function is deployed. No participant
+has joined yet.
 
 ## 1. Questions the pilot answers
 
@@ -85,26 +86,40 @@ participant saved money.
 - No success thresholds are claimed until the data is in. The targets in `trl-roadmap.md` are
   targets, not results.
 
-## 7. Code changes proposed for the pilot (not built yet)
+## 7. Pilot logging in the code (built December 2026)
 
-The product already stores most of what is needed:
+The product already stored most of what is needed:
 
 - daily usage: `subscription_usage_daily`;
 - advice actions: `savings_recommendation_actions`, with the values `acted`, `dismissed`, `snoozed`;
 - subscription status and price history: `subscriptions`, `subscription_history`.
 
-To be added, each behind an opt-in "research participant" flag on the profile:
+Added for the pilot (migration `supabase/migrations/20261221_000000_research_pilot.sql`, API module
+`supabase/functions/api/research.ts`, page `/pilot`):
 
-1. **Candidate review log.** When a Gmail candidate is approved, edited or rejected, store which
-   fields were changed. Store no email text and no sender address; the service name is enough.
-2. **Advice feedback.** A "Is this right? yes / no / partly" control on advice for participants,
-   stored with the recommendation key.
-3. **Weekly check-in.** A small form: per subscription, used this week? and on which device?
-4. **Export for analysis.** An admin-only export of pseudonymous rows for participants. It must
-   never include email addresses or names.
+1. **Opt-in.** `research_participants` holds a random code (`P-` plus 8 hex characters), the consent
+   version and the consent time. Nothing below is stored for users who have not joined. A participant
+   can leave at any time and choose to keep or delete their pilot rows.
+2. **Candidate review log.** `research_candidate_reviews`: when a detected subscription is approved or
+   dismissed (in the extension or on the Detected page), the service name, channel, decision and the
+   detected amount, currency, frequency, renewal date and message age are stored. No email text,
+   subject or sender address is stored. Limitation: edits made before approval are not logged as
+   separate field changes; field accuracy is measured by comparing the detected values with the
+   subscription the user saved.
+3. **Advice feedback.** `research_advice_feedback`: on each savings recommendation, participants see
+   "Is this advice right? yes / partly / no" and "Will you act on it? yes / not sure / no", stored with
+   the recommendation key.
+4. **Weekly check-in.** `research_weekly_checkins`: per active subscription, used this week or last
+   week (yes/no) and on which devices (computer, phone, TV, tablet, other).
+5. **Export for analysis.** `GET /admin/research/export`, admin only (the "Research pilot" tab in the
+   marketing admin). Rows carry the participant code only: no email addresses, names or user IDs.
+   Withdrawn participants are left out. Export files are git-ignored and must not be committed.
 
-Each change needs tests, an update to the privacy notice, and a check that GitHub Actions logs
-contain no personal data.
+The rows are included in the user's own data export and deleted with the account. Tests:
+`tests/researchApi.test.ts`, `tests/gmailDetection.test.ts`.
+
+Still to do before the first participant joins: update the privacy notice to describe the pilot
+tables, and apply the migration and deploy the API function to production.
 
 ## 8. Stopping and safety
 

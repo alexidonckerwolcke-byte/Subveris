@@ -16,6 +16,7 @@ import { normalizeMonthlySpendingSeries } from "@/lib/utils";
 import { FEATURES, type FeatureId } from "@/lib/features";
 import { findSubscription, formatDateLabel, useIntelligence } from "@/lib/intelligence";
 import { FeatureIcon, FeatureLink, ScoreRing, TrackingBanner, TrendBadge } from "@/components/intelligence/feature-ui";
+import { PilotReminder } from "@/components/pilot-reminder";
 import { GettingStarted, useGettingStarted } from "@/components/intelligence/getting-started";
 import { OpportunityCard } from "@/components/intelligence/opportunity-card";
 import { PlanPayback } from "@/components/intelligence/plan-payback";
@@ -321,6 +322,8 @@ export default function Dashboard() {
         ) : overview ? (
           <TrackingBanner overview={overview} compact />
         ) : null}
+
+        <PilotReminder />
 
         <section aria-label="Key numbers" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-tour="kpis">
           {kpis.map((kpi) => {

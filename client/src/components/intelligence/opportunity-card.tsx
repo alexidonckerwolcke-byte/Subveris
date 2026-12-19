@@ -7,6 +7,7 @@ import { useCurrency, type Currency } from "@/lib/currency-context";
 import { cn } from "@/lib/utils";
 import { useRecommendationAction, type SavingsOpportunity } from "@/lib/intelligence";
 import { ConfidenceBadge } from "./feature-ui";
+import { useAdviceFeedback, useResearchStatus, type AdviceVerdict, type WillAct } from "@/lib/research";
 
 function isSafeExternalUrl(url: string | null): url is string {
   if (!url) return false;
@@ -113,6 +114,8 @@ export function OpportunityCard({
         </div>
       ) : null}
 
+      {!readOnly && !compact ? <PilotAdviceQuestion opportunityKey={opportunity.key} /> : null}
+
       {!readOnly ? (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {nextStepUrl ? (
@@ -144,5 +147,57 @@ export function OpportunityCard({
         </div>
       ) : null}
     </article>
+  );
+}
+
+const VERDICTS: Array<{ id: AdviceVerdict; label: string }> = [
+  { id: "right", label: "Yes" },
+  { id: "partly", label: "Partly" },
+  { id: "wrong", label: "No" },
+];
+const WILL_ACT: Array<{ id: WillAct; label: string }> = [
+  { id: "yes", label: "Yes" },
+  { id: "unsure", label: "Not sure" },
+  { id: "no", label: "No" },
+];
+
+/** Research pilot only: "Is this advice right?" Nothing shows for people who have not joined. */
+function PilotAdviceQuestion({ opportunityKey }: { opportunityKey: string }) {
+  const status = useResearchStatus();
+  const feedback = useAdviceFeedback();
+  const { toast } = useToast();
+  if (!status.data?.participant) return null;
+  const saved = status.data.adviceFeedback?.[opportunityKey];
+  const send = (verdict: AdviceVerdict, willAct: WillAct | null) =>
+    feedback.mutate({ key: opportunityKey, verdict, willAct }, {
+      onError: () => toast({ title: "Could not save your answer", description: "Please try again.", variant: "destructive" }),
+    });
+  const choice = (active: boolean) => cn(
+    "min-h-[32px] rounded-full border px-3 text-xs font-medium transition disabled:opacity-60",
+    active ? "border-sky-600 bg-sky-600 text-white" : "bg-background hover:bg-muted",
+  );
+  return (
+    <div className="mt-4 space-y-2 rounded-xl border border-dashed border-sky-300 bg-sky-50/60 p-3 text-sm dark:border-border dark:bg-muted/40" data-testid={`pilot-question-${opportunityKey}`}>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Is this advice right?">
+        <span className="mr-1 font-medium">Pilot question: is this advice right?</span>
+        {VERDICTS.map((item) => (
+          <button key={item.id} type="button" className={choice(saved?.verdict === item.id)} aria-pressed={saved?.verdict === item.id}
+            disabled={feedback.isPending} onClick={() => send(item.id, saved?.willAct ?? null)}>
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {saved ? (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Will you act on it?">
+          <span className="mr-1 font-medium">Will you act on it?</span>
+          {WILL_ACT.map((item) => (
+            <button key={item.id} type="button" className={choice(saved.willAct === item.id)} aria-pressed={saved.willAct === item.id}
+              disabled={feedback.isPending} onClick={() => send(saved.verdict, item.id)}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }

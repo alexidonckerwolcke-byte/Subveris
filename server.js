@@ -42,7 +42,11 @@ const APP_SHELL_ROUTES = new Set([
   '/cost-optimizer', '/savings', '/calendar', '/family-sharing', '/family-calendar',
   '/settings', '/login', '/auth/callback', '/cancel-custom', '/files',
   // App pages without their own prerendered HTML: serve the noindex shell, not a copy of the homepage.
-  '/cookies', '/affiliate',
+  '/cookies', '/affiliate', '/affiliate/admin',
+  // Signed-in feature pages (direct visits and bookmarks used to get the 404 page with a 404 status).
+  '/usage', '/savings-engine', '/scores', '/price-watch', '/assistant', '/family-insights',
+  // Research pilot: invitation link for participants (noindex shell; the API checks consent).
+  '/pilot',
   // Admin-only marketing workspace (noindex shell; the API checks MARKETING_ADMIN_USER_IDS).
   '/marketing', '/marketing/oauth/callback',
   // Unsubscribe page linked from marketing emails (noindex shell; the token is checked by the API).

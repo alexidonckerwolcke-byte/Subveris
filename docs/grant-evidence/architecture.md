@@ -169,7 +169,7 @@ flowchart TB
 
 ## 5. Quality controls
 
-- 837 automated tests in 92 files (`npx vitest run`, December 2026). They cover:
+- 849 automated tests in 93 files (`npx vitest run`, December 2026). They cover:
   - the engine;
   - the API helpers;
   - the extension's detection code (`tests/gmailDetection.test.ts`);

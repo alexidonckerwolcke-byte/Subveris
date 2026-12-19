@@ -15,6 +15,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useLocation } from "wouter";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
+import { reportWebCandidateReview, useResearchStatus } from "@/lib/research";
 
 const ACTION_PENDING = "pending" as const;
 const ACTION_APPROVED = "approved" as const;
@@ -30,6 +31,8 @@ export default function DetectedSubscriptions() {
   const { toast } = useToast();
   const [actionState, setActionState] = useState<Record<string, { status: "pending" | "approved" | "dismissed"; dismissedAt?: number }>>({});
   const [amountDrafts, setAmountDrafts] = useState<Record<string, string>>({});
+  const { data: researchStatus } = useResearchStatus();
+  const isPilotParticipant = researchStatus?.participant === true;
 
   const { data: subscriptions = [], isLoading } = useQuery<Subscription[]>({
     queryKey: ["/api/subscriptions", "detected"],
@@ -192,12 +195,17 @@ export default function DetectedSubscriptions() {
       return;
     }
     setActionState((current) => ({ ...current, [subscription.id]: { status: ACTION_PENDING } }));
-    approveDetectedMutation.mutate({ subscriptionId: subscription.id, amount });
+    approveDetectedMutation.mutate({ subscriptionId: subscription.id, amount }, {
+      onSuccess: () => { if (isPilotParticipant) reportWebCandidateReview(subscription, "approved"); },
+    });
   };
 
   const handleDismissDetected = (subscriptionId: string) => {
     setActionState((current) => ({ ...current, [subscriptionId]: { status: ACTION_PENDING } }));
-    dismissDetectedMutation.mutate(subscriptionId);
+    const reviewed = subscriptions.find((sub) => sub?.id === subscriptionId);
+    dismissDetectedMutation.mutate(subscriptionId, {
+      onSuccess: () => { if (isPilotParticipant && reviewed) reportWebCandidateReview(reviewed, "dismissed"); },
+    });
   };
 
   return (

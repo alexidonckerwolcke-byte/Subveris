@@ -51,7 +51,7 @@ en een API. Bewijs uit de code (details in `docs/grant-evidence/`):
 |---|---|---|
 | Gebruiksmeting in de browser | Werkt | Herhaling van de echte tracker: gemiddelde fout 4,4 min per situatie (synthetisch) |
 | Herkenning in e-mail, NL/FR/EN | Werkt, enkel synthetisch getest | Precisie 91,7%, recall 100% op 54 gelabelde e-mails (synthetisch) |
-| Waardescore, besparingsmotor, bevestigde besparingen | Werkt | 837 geautomatiseerde tests; 10 soorten besparingen; verwachte tegenover behaalde besparing |
+| Waardescore, besparingsmotor, bevestigde besparingen | Werkt | 849 geautomatiseerde tests; 10 soorten besparingen; verwachte tegenover behaalde besparing |
 | Gezinsabonnement | Werkt | Voegt de abonnementen van gezinsleden samen in één munt |
 | Gegevensbescherming | Deels klaar | Gmail-tokens versleuteld (AES-GCM); beveiliging per rij (row-level security); export en verwijdering van gegevens. Nog niet gedaan: CASA-beoordeling van Google, DPIA, externe penetratietest |
 

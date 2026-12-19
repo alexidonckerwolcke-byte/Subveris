@@ -29,6 +29,7 @@ import { useSubscription } from "@/lib/subscription-context";
 import { getAccountTimeZone, storeAccountTimeZone } from "@/lib/account-time-zone";
 import { isValidTimeZone } from "@shared/month-boundary";
 import { supabase } from "@/lib/supabase";
+import { PilotSettingsCard } from "@/components/pilot-reminder";
 
 export default function Settings() {
   const showGmailScanning = false;
@@ -375,6 +376,8 @@ export default function Settings() {
             </CardContent>
           </Card>
         </div>
+
+        <PilotSettingsCard />
 
         {showGmailScanning && (
         <Card>

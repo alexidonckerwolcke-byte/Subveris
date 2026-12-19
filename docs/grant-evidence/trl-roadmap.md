@@ -8,7 +8,7 @@ not results.
 
 | Component | TRL now | Evidence | What is missing for the next level |
 |---|---|---|---|
-| Web app, API, intelligence engine | 5 | Live at subveris.com. 837 automated tests pass. Engine handles 200 subscriptions in 200 ms (synthetic). | Measured use by real people over time (pilot). |
+| Web app, API, intelligence engine | 5 | Live at subveris.com. 849 automated tests pass. Engine handles 200 subscriptions in 200 ms (synthetic). | Measured use by real people over time (pilot). |
 | Browser usage measurement | 4–5 | The real `content.js` replayed in 7 situations: mean absolute error 4.4 min (synthetic). | Accuracy against real behaviour (pilot diary or screen-time comparison). |
 | Email detection (EN/NL/FR) | 4 | 54 synthetic labelled emails: precision 91.7%, recall 100%. | Real receipts. Google CASA assessment for public `gmail.readonly` use. |
 | Use outside the browser | 2–3 | Problem shown in a simulation: precision of "not used" advice falls to 57.7% at 90% off-browser use. | A method (WP2). |

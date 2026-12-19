@@ -82,4 +82,23 @@ describe("Gmail receipt detection", () => {
     const receipt = ext.buildGmailSubscriptionCandidate("Your Netflix receipt", "Netflix <info@account.netflix.com>", "Total $15.49. Your membership renews on January 4, 2027. Cancel anytime.", recent);
     expect(receipt).toMatchObject({ serviceName: "Netflix", amount: 15.49 });
   });
+  it("builds a research review payload with detected fields only, for Gmail suggestions only", () => {
+    const candidate = ext.buildGmailSubscriptionCandidate(
+      "Je Spotify Premium jaarabonnement is verlengd",
+      "Spotify <no-reply@spotify.com>",
+      "Bedankt! Totaal: €143,88. Volgende betaling op 12 november 2027.",
+      recent,
+    );
+    const payload = ext.buildCandidateReviewPayload(candidate, "approved");
+    expect(payload).toEqual({
+      decision: "approved",
+      channel: "extension",
+      serviceName: "Spotify Premium",
+      source: "gmail-metadata-candidate",
+      detected: { amount: 143.88, currency: "EUR", currencyDetected: true, frequency: "yearly", renewalDate: "2027-11-12", messageAgeDays: expect.any(Number) },
+    });
+    expect(JSON.stringify(payload)).not.toMatch(/no-reply@spotify\.com|Bedankt|jaarabonnement/);
+    expect(ext.buildCandidateReviewPayload({ ...candidate, source: "manual-review" }, "dismissed")).toBe(null);
+    expect(ext.buildCandidateReviewPayload(candidate, "maybe")).toBe(null);
+  });
 });

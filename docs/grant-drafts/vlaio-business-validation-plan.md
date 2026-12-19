@@ -47,7 +47,7 @@ an API. Evidence from the code (details in `docs/grant-evidence/`):
 |---|---|---|
 | Usage measurement in the browser | Working | Replay of the real tracker: mean error 4.4 min per situation (synthetic) |
 | Email detection, EN/NL/FR | Working, synthetic test only | Precision 91.7%, recall 100% on 54 labelled emails (synthetic) |
-| Value score, savings engine, confirmed savings | Working | 837 automated tests; 10 savings types; expected vs achieved savings |
+| Value score, savings engine, confirmed savings | Working | 849 automated tests; 10 savings types; expected vs achieved savings |
 | Family plan | Working | Combines members' subscriptions in one currency |
 | Data protection | Partly done | Gmail tokens encrypted (AES-GCM); row-level security; data export and deletion. Not yet done: Google CASA assessment, DPIA, external pen test |
 

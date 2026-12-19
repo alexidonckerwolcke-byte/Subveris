@@ -41,3 +41,6 @@ test-token.ts
 test-direct-insert.ts
 *.test.secrets.ts
 *.test.keys.ts
+
+# Research pilot exports contain participant data: never commit them.
+subveris-pilot-export-*.json
