@@ -1,5 +1,21 @@
-# OAI-SearchBot can crawl public content; keep authenticated and API routes out.
+# AI search and assistant crawlers may read every public page, so AI answers can cite Subveris.
+# Logged-in app pages and the API stay out.
 User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: GPTBot
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: ClaudeBot
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: Bingbot
+User-agent: DuckAssistBot
+User-agent: Amazonbot
+User-agent: meta-externalagent
+User-agent: MistralAI-User
+User-agent: CCBot
 Allow: /
 Disallow: /admin
 Disallow: /api/
@@ -9,6 +25,7 @@ Disallow: /cost-optimizer
 Disallow: /dashboard
 Disallow: /family-calendar
 Disallow: /family-sharing
+Disallow: /family-insights
 Disallow: /insights
 Disallow: /private
 Disallow: /savings
@@ -17,8 +34,15 @@ Disallow: /subscriptions
 Disallow: /login
 Disallow: /files
 Disallow: /affiliate/admin
+Disallow: /marketing
+Disallow: /assistant
+Disallow: /usage
+Disallow: /scores
+Disallow: /price-watch
+Disallow: /detected-subscriptions
+Disallow: /email/unsubscribe
 
-# Googlebot, Bingbot, and other crawlers are allowed unless a route is private.
+# Googlebot and every other crawler: the same rules.
 User-agent: *
 Allow: /
 Disallow: /admin
@@ -29,6 +53,7 @@ Disallow: /cost-optimizer
 Disallow: /dashboard
 Disallow: /family-calendar
 Disallow: /family-sharing
+Disallow: /family-insights
 Disallow: /insights
 Disallow: /private
 Disallow: /savings
@@ -37,5 +62,12 @@ Disallow: /subscriptions
 Disallow: /login
 Disallow: /files
 Disallow: /affiliate/admin
+Disallow: /marketing
+Disallow: /assistant
+Disallow: /usage
+Disallow: /scores
+Disallow: /price-watch
+Disallow: /detected-subscriptions
+Disallow: /email/unsubscribe
 
 Sitemap: https://subveris.com/sitemap.xml

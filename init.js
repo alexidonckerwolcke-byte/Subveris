@@ -96,7 +96,15 @@
   });
 
   const isAuthCallbackPath = window.location.pathname === '/auth/callback' || window.location.pathname === '/auth/callback/';
-  const hasOAuthResponse = hash.includes('access_token') || hash.includes('error') || search.includes('code');
+  // The admin marketing page receives its own Google/LinkedIn OAuth code; it is not a Supabase sign-in.
+  const isMarketingOAuthPath = window.location.pathname === '/marketing/oauth/callback';
+  let hasCodeParam = false;
+  try {
+    hasCodeParam = new URLSearchParams(search).has('code');
+  } catch (error) {
+    hasCodeParam = /[?&]code=/.test(search);
+  }
+  const hasOAuthResponse = !isMarketingOAuthPath && (hash.includes('access_token') || hash.includes('error') || hasCodeParam);
 
   if (hasOAuthResponse && !isAuthCallbackPath) {
     window.location.replace('/auth/callback' + hash + search);
