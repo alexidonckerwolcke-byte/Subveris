@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-19T14:22:38.248Z",
-  "commit": "8ecd817b",
+  "generatedAt": "2026-12-19T14:27:09.846Z",
+  "commit": "237f4e9f",
   "quick": false,
   "machine": {
     "cpu": "Intel(R) Xeon(R) Processor",
@@ -372,29 +372,29 @@
       "subscriptions": 5,
       "usageRows": 727,
       "iterations": 40,
-      "medianMs": 3.58,
-      "p95Ms": 5.22
+      "medianMs": 3.8,
+      "p95Ms": 6.91
     },
     {
       "subscriptions": 20,
       "usageRows": 2926,
       "iterations": 40,
-      "medianMs": 13.28,
-      "p95Ms": 15.84
+      "medianMs": 15.35,
+      "p95Ms": 19.91
     },
     {
       "subscriptions": 50,
       "usageRows": 7303,
       "iterations": 40,
-      "medianMs": 35.88,
-      "p95Ms": 41.04
+      "medianMs": 36.56,
+      "p95Ms": 57.99
     },
     {
       "subscriptions": 200,
       "usageRows": 29348,
       "iterations": 40,
-      "medianMs": 199.79,
-      "p95Ms": 221.07
+      "medianMs": 178.49,
+      "p95Ms": 201.27
     }
   ],
   "observability": {

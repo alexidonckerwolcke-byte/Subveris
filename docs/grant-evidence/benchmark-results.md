@@ -1,6 +1,6 @@
 # Subveris benchmark results
 
-Generated 2026-12-19T14:22:38.248Z from commit `8ecd817b` with `npx tsx scripts/benchmark.ts`.
+Generated 2026-12-19T14:27:09.846Z from commit `237f4e9f` with `npx tsx scripts/benchmark.ts`.
 Machine: Intel(R) Xeon(R) Processor, 4 cores, Node v22.23.5.
 
 > **Read this first.** These numbers come from synthetic test data and simulations written by the
@@ -63,10 +63,10 @@ window counts only 60 seconds after each input.
 
 | Subscriptions | Usage rows | Median (ms) | p95 (ms) |
 |---|---|---|---|
-| 5 | 727 | 3.58 | 5.22 |
-| 20 | 2926 | 13.28 | 15.84 |
-| 50 | 7303 | 35.88 | 41.04 |
-| 200 | 29348 | 199.79 | 221.07 |
+| 5 | 727 | 3.8 | 6.91 |
+| 20 | 2926 | 15.35 | 19.91 |
+| 50 | 7303 | 36.56 | 57.99 |
+| 200 | 29348 | 178.49 | 201.27 |
 
 ## 4. Simulation: "not used" advice when use happens outside the browser
 
