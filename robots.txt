@@ -36,6 +36,8 @@ Disallow: /files
 Disallow: /affiliate/admin
 Disallow: /marketing
 Disallow: /assistant
+Disallow: /pilot
+Disallow: /savings-engine
 Disallow: /usage
 Disallow: /scores
 Disallow: /price-watch
@@ -64,6 +66,8 @@ Disallow: /files
 Disallow: /affiliate/admin
 Disallow: /marketing
 Disallow: /assistant
+Disallow: /pilot
+Disallow: /savings-engine
 Disallow: /usage
 Disallow: /scores
 Disallow: /price-watch
