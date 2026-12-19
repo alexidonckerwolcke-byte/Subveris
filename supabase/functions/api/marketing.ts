@@ -90,9 +90,12 @@ import {
   verifyMarketingStopToken,
   verifyMarketingUnsubscribeToken,
   verifyResendWebhook,
+  approvalContentHash,
+  createApprovalToken,
+  verifyApprovalToken,
 } from "./marketing-email.ts";
 import { bestPostOn, learningNotes, type PostRecord, postPerformance, type PostStat, topicPerformance } from "./marketing-learning.ts";
-import { ALWAYS_WITH_YOU, applyGuardTrips, buildTeamView, checkGuards, fullAutoConfig, fullAutoModes, readiness, TEAM, type Mode } from "./marketing-team.ts";
+import { ALWAYS_WITH_YOU, applyGuardTrips, buildCreatorApprovalEmail, buildTeamView, checkGuards, fullAutoConfig, fullAutoModes, readiness, TEAM, type CreatorEmailToCheck, type Mode } from "./marketing-team.ts";
 import {
   adviseLimit,
   type AiCallRow,
@@ -2809,6 +2812,15 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
         outcomes.push({ kind: task.kind, agent: task.agent, reason: task.reason, status: "failed", note: "Unexpected error. See the Supabase function logs." });
       }
     }
+    // Creator emails that wait: the founder gets each one with its Send button.
+    const waitingCreatorDrafts = outcomes.filter((item) => (item.kind === "first_messages" || item.kind === "follow_ups") && item.status === "waiting").flatMap((item) => (item as any).actionIds ?? []);
+    let creatorCheck: { sent: number; drafts: number; reason?: string } = { sent: 0, drafts: 0 };
+    try {
+      creatorCheck = await sendCreatorApprovalEmail(ctx, waitingCreatorDrafts, runId);
+    } catch (error: any) {
+      console.error("[Marketing] Creator email check could not be sent:", error?.message || error);
+      creatorCheck = { sent: 0, drafts: waitingCreatorDrafts.length, reason: "The email with creator drafts could not be sent." };
+    }
     const needs = await needsYou(ctx);
     const blockers = plan.skipped.filter((item) => item.blocker);
     let digest: { sent: number; reason?: string } = { sent: 0 };
@@ -2825,7 +2837,7 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
       digest = recipients.length ? { sent, reason: sent ? undefined : (results.find((item) => !item.ok) as { error: string } | undefined)?.error } : { sent: 0, reason: "No admin email address found." };
     }
     const stamp = new Date(Math.max(Date.now(), now.getTime())).toISOString();
-    const summary = { skipped: plan.skipped, needs, digest, stops: stops.reasons };
+    const summary = { skipped: plan.skipped, needs, digest, stops: stops.reasons, creatorCheck };
     const { error } = await db.from("marketing_autopilot_runs").update({ status: "done", tasks: outcomes, summary, error: null, digest_sent_at: digest.sent ? stamp : null, updated_at: stamp }).eq("id", runId);
     if (error) throw error;
     await audit(ctx, "autopilot.ran", "autopilot", runId, { trigger, done: outcomes.filter((item) => item.status === "done").length, waiting: outcomes.filter((item) => item.status === "waiting").length, failed: outcomes.filter((item) => item.status === "failed").length });
@@ -2840,6 +2852,59 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
     await escalate(ctx, { kind: "failure", key: `autopilot-crashed-${day}`, title: "Today's Autopilot run stopped with an error. The details are in the Supabase function logs." });
     throw error;
   }
+}
+
+/** A creator email draft as it would go out: recipient, subject and text (before link tracking). */
+async function creatorDraft(ctx: MarketingContext, row: any): Promise<{ lead: any; to: string; subject: string; text: string; hash: string } | null> {
+  if (!row || row.action_type !== "outreach_message" || !row.lead_id) return null;
+  const { data: lead, error } = await ctx.db.from("marketing_leads").select("*").eq("id", row.lead_id).maybeSingle();
+  if (error) throw error;
+  if (!lead || lead.kind !== "creator" || !lead.email) return null;
+  const to = extractAddress(String(lead.email));
+  if (!to) return null;
+  const { subject, text } = splitSubject(row.body, row.title);
+  return { lead, to, subject, text, hash: await approvalContentHash(to, String(row.title ?? ""), String(row.body ?? "")) };
+}
+
+/**
+ * After a run: one email to the founder with every creator email that waits, each with a
+ * Send and a Don't send button. Nothing goes out until a button is pressed and confirmed.
+ */
+async function sendCreatorApprovalEmail(ctx: MarketingContext, actionIds: string[], key: string): Promise<{ sent: number; drafts: number; reason?: string }> {
+  if (!actionIds.length) return { sent: 0, drafts: 0 };
+  if (!ctx.email?.apiKey) return { sent: 0, drafts: 0, reason: "Set the RESEND_API_KEY secret to get creator emails to check." };
+  if (!unsubscribeSecretUsable(ctx.unsubscribeSecret)) return { sent: 0, drafts: 0, reason: "Set UNSUBSCRIBE_TOKEN_SECRET (32+ characters) for the Send buttons." };
+  const { data: rows, error } = await ctx.db.from("marketing_actions").select("*").in("id", actionIds);
+  if (error) throw error;
+  const origin = (ctx.appOrigin ?? "https://subveris.com").replace(/\/+$/, "");
+  const nowSeconds = Math.floor(nowOf(ctx).getTime() / 1000);
+  const items: CreatorEmailToCheck[] = [];
+  for (const row of rows ?? []) {
+    if (row.status !== "pending") continue;
+    const draft = await creatorDraft(ctx, row);
+    if (!draft) continue;
+    const token = encodeURIComponent(await createApprovalToken(ctx.unsubscribeSecret!, row.id, draft.hash, nowSeconds));
+    items.push({
+      creator: String(draft.lead.name ?? "a creator"),
+      platform: draft.lead.platform ?? null,
+      handle: draft.lead.handle ?? null,
+      audience: Number.isFinite(Number(draft.lead.audience_size)) && draft.lead.audience_size !== null ? Number(draft.lead.audience_size) : null,
+      to: draft.to,
+      followUp: row.metadata?.followUp === true,
+      subject: draft.subject,
+      text: draft.text,
+      sendUrl: `${origin}/marketing/approve?token=${token}&do=send`,
+      skipUrl: `${origin}/marketing/approve?token=${token}&do=skip`,
+    });
+  }
+  if (!items.length) return { sent: 0, drafts: 0 };
+  const recipients = await adminEmails(ctx);
+  if (!recipients.length) return { sent: 0, drafts: items.length, reason: "No admin email address found." };
+  const email = buildCreatorApprovalEmail(items, origin);
+  const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
+  const results = await Promise.all(recipients.map((to) => sendOne(fetchImpl, ctx.email!, { to, subject: email.subject, text: email.text, html: email.html, headers: {}, replyTo: null }, `creator-check-${key}-${to}`)));
+  const sent = results.filter((item) => item.ok).length;
+  return { sent, drafts: items.length, reason: sent ? undefined : (results.find((item) => !item.ok) as { error: string } | undefined)?.error };
 }
 
 /** The Team tab: who does what, how it is going, what it learned, and what still needs the founder. */
@@ -2890,6 +2955,7 @@ async function teamPayload(ctx: MarketingContext) {
   const posts = state.posts ?? [];
   return {
     fullAuto: config.fullAuto,
+    checkCreatorEmails: config.checkCreatorEmails,
     enabled: config.enabled,
     hold: config.hold,
     canGoBack: Boolean(config.backup),
@@ -2956,7 +3022,7 @@ async function setFullAuto(ctx: MarketingContext, on: boolean) {
   }
   // Back to the earlier settings; the safety-stop history and the stop switch stay as they are.
   const restored = current.backup ? readAutopilotConfig(current.backup.config) : { ...current };
-  await writeConfig(ctx, "autopilot", { ...restored, fullAuto: false, hold: current.hold, guardNotes: current.guardNotes, backup: null });
+  await writeConfig(ctx, "autopilot", { ...restored, fullAuto: false, hold: current.hold, guardNotes: current.guardNotes, checkCreatorEmails: current.checkCreatorEmails, backup: null });
   if (current.backup) await writeModes(current.backup.modes);
   await audit(ctx, "autopilot.full_auto_off", "config", "autopilot", { restored: Boolean(current.backup) });
 }
@@ -3093,6 +3159,63 @@ async function handlePublicMarketingRoute(req: Request, pathname: string, url: U
       await audit(ctx, "autopilot.stopped", "config", "autopilot", { via: "email_link" });
     }
     return json({ stopped: true });
+  }
+
+  if (pathname === "/marketing/approve" || pathname === "/marketing/approve/preview") {
+    if (pathname === "/marketing/approve" && method === "GET") {
+      // An older link format pointing at the API: the page in the app shows the draft and asks for the tap.
+      const token = url.searchParams.get("token") ?? "";
+      const action = url.searchParams.get("do") === "skip" ? "skip" : "send";
+      return new Response(null, { status: 303, headers: { Location: `${(ctx.appOrigin ?? "https://subveris.com").replace(/\/+$/, "")}/marketing/approve?token=${encodeURIComponent(token)}&do=${action}`, "Cache-Control": "no-store" } });
+    }
+    if (method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
+    if (!db || !unsubscribeSecretUsable(ctx.unsubscribeSecret)) return json({ error: "Approving by link is not available. Open Marketing > Approvals." }, { status: 503 });
+    const body = await readBody(req);
+    const claims = await verifyApprovalToken(body?.token, ctx.unsubscribeSecret!, Math.floor(nowOf(ctx).getTime() / 1000));
+    if (!claims) return json({ error: "This link is invalid or older than 7 days. Open Marketing > Approvals to check the email." }, { status: 400 });
+    const { data: row, error } = await db.from("marketing_actions").select("*").eq("id", claims.actionId).maybeSingle();
+    if (error) throw error;
+    const draft = row ? await creatorDraft(ctx, row) : null;
+    if (!row || !draft) return json({ error: "This email draft no longer exists." }, { status: 404 });
+    const view = {
+      creator: draft.lead.name,
+      platform: draft.lead.platform ?? null,
+      handle: draft.lead.handle ?? null,
+      audience: draft.lead.audience_size ?? null,
+      to: draft.to,
+      subject: draft.subject,
+      text: draft.text,
+      status: row.status,
+      changed: draft.hash !== claims.contentHash,
+    };
+    if (pathname === "/marketing/approve/preview") return json({ draft: view });
+    const decision = body?.decision;
+    if (decision !== "send" && decision !== "skip") return json({ error: "Choose send or skip." }, { status: 400 });
+    if (row.status !== "pending") {
+      const done = row.status === "executed" ? "This email was already sent." : row.status === "rejected" ? "This email was already dropped." : `This email is already ${row.status}. Open Marketing > Approvals.`;
+      return json({ error: done, draft: view }, { status: 409 });
+    }
+    // The link approves the exact text it showed; an edited draft is approved in the app.
+    if (view.changed) return json({ error: "This email was edited after the link was made. Check it under Marketing > Approvals.", draft: view }, { status: 409 });
+    if (decision === "send" && (await marketingHeld(db))) return json({ error: `${HELD_MESSAGE} The email was not sent and still waits.`, draft: view }, { status: 423 });
+    const setupMissing = decision === "send" ? emailSetupMissing(ctx, "outreach") : [];
+    if (setupMissing.length) return json({ error: `Email to creators is not set up yet. Add these Supabase secrets: ${setupMissing.join(", ")}. The email was not sent and still waits.`, draft: view }, { status: 503 });
+    const stamp = nowOf(ctx).toISOString();
+    if (decision === "skip") {
+      const { data: dropped, error: dropError } = await db.from("marketing_actions").update({ status: "rejected", decided_at: stamp, decision_note: "Not sent (email link)", updated_at: stamp }).eq("id", row.id).eq("status", "pending").select("id").maybeSingle();
+      if (dropError) throw dropError;
+      if (!dropped) return json({ error: "This email changed meanwhile. Open Marketing > Approvals." }, { status: 409 });
+      await audit(ctx, "action.updated", "action", row.id, { from: "pending", to: "rejected", via: "email_link" });
+      return json({ done: "skipped", draft: { ...view, status: "rejected" } });
+    }
+    const { data: approved, error: approveError } = await db.from("marketing_actions").update({ status: "approved", decided_at: stamp, decision_note: "Approved from the email link", updated_at: stamp }).eq("id", row.id).eq("status", "pending").select("*").maybeSingle();
+    if (approveError) throw approveError;
+    if (!approved) return json({ error: "This email changed meanwhile. Open Marketing > Approvals." }, { status: 409 });
+    await audit(ctx, "action.updated", "action", row.id, { from: "pending", to: "approved", via: "email_link" });
+    const response = await sendOutreachEmail(ctx, approved);
+    if (response.status === 200) return json({ done: "sent", draft: { ...view, status: "executed" } });
+    const failure = await response.json().catch(() => ({}));
+    return json({ error: `Approved, but not sent yet: ${String(failure?.error ?? `HTTP ${response.status}`)} You can send it later under Marketing > Approvals.`, draft: { ...view, status: "approved" } }, { status: response.status >= 400 ? response.status : 502 });
   }
 
   if (pathname === "/marketing/webhooks/resend") {
@@ -4594,6 +4717,17 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       const body = await readBody(req);
       if (typeof body?.on !== "boolean") return json({ error: "Send on: true or false" }, { status: 400 });
       await setFullAuto(ctx, body.on);
+      return json(await teamPayload(ctx));
+    }
+
+    if (pathname === "/marketing/team/check-creator-emails" && method === "POST") {
+      const body = await readBody(req);
+      if (typeof body?.on !== "boolean") return json({ error: "Send on: true or false" }, { status: 400 });
+      const current = readAutopilotConfig(await readConfig(db, "autopilot"));
+      if (current.checkCreatorEmails !== body.on) {
+        await writeConfig(ctx, "autopilot", { ...current, checkCreatorEmails: body.on });
+        await audit(ctx, "autopilot.check_creator_emails", "config", "autopilot", { on: body.on });
+      }
       return json(await teamPayload(ctx));
     }
 

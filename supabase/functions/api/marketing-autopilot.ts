@@ -93,6 +93,12 @@ export interface AutopilotConfig {
   autoOutreach: boolean;
   /** Replies from creators are answered by AI without approval (money and contracts always go to the founder). */
   creatorReplies: boolean;
+  /**
+   * First emails and follow-ups to creators always wait for the founder's OK, even with autoOutreach or
+   * "run everything by itself" on. The founder gets each one by email with a Send and a Don't send button.
+   * On unless turned off.
+   */
+  checkCreatorEmails: boolean;
   /** "Run everything by itself" is on: set by the switch, which also keeps the earlier settings to go back to. */
   fullAuto: boolean;
   /** Why a safety stop turned something off, newest first (at most 10). */
@@ -169,6 +175,7 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
     reelChannels: cleanReelChannels(raw.reelChannels),
     autoOutreach: raw.autoOutreach === true,
     creatorReplies: raw.creatorReplies === true,
+    checkCreatorEmails: raw.checkCreatorEmails !== false,
     fullAuto: raw.fullAuto === true,
     guardNotes: cleanGuardNotes(raw.guardNotes),
     backup: cleanBackup(raw.backup),
@@ -180,7 +187,7 @@ export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "Send the settings to change" };
   const input = body as Record<string, unknown>;
   const next: AutopilotConfig = { ...current, guardNotes: [...current.guardNotes], topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions], instructions: [...current.instructions], reelChannels: [...current.reelChannels] };
-  for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility", "reels", "autoOutreach", "creatorReplies"] as const) {
+  for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility", "reels", "autoOutreach", "creatorReplies", "checkCreatorEmails"] as const) {
     if (key in input) {
       if (typeof input[key] !== "boolean") return { ok: false, error: `${key} must be true or false` };
       next[key] = input[key] as boolean;
@@ -524,12 +531,16 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
 
   // 4 and 5. Messages to leads: drafts that wait for approval.
   const leadModes = modes.email !== "manual" || modes.influencer !== "manual";
+  const autoSend = config.autoOutreach && !config.checkCreatorEmails;
+  const checkNote = config.checkCreatorEmails
+    ? "Each draft waits for your OK: you get it by email with the creator and the exact text, and a Send and a Don't send button."
+    : "The drafts wait for your approval.";
   if (state.followUps.length) {
     if (!leadModes) skip("follow_ups", "The Email and Creator agents are on Manual.");
     else if (!state.llm) skip("follow_ups", noAi, true);
     else {
       const leads = state.followUps.slice(0, FOLLOW_UPS_PER_RUN);
-      wanted.push({ kind: "follow_ups", agent: "email", leadIds: leads.map((lead) => lead.id), send: config.autoOutreach, reason: `${state.followUps.length === 1 ? "1 follow-up is" : `${state.followUps.length} follow-ups are`} due. ${config.autoOutreach ? "Follow-ups to creators with an email address go out by themselves; the rest wait for your approval." : "The drafts wait for your approval."}`, aiCalls: leads.length });
+      wanted.push({ kind: "follow_ups", agent: "email", leadIds: leads.map((lead) => lead.id), send: autoSend, reason: `${state.followUps.length === 1 ? "1 follow-up is" : `${state.followUps.length} follow-ups are`} due. ${autoSend ? "Follow-ups to creators with an email address go out by themselves; the rest wait for your approval." : checkNote}`, aiCalls: leads.length });
     }
   }
   if (state.newLeads.length) {
@@ -537,7 +548,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     else if (!state.llm) skip("first_messages", noAi, true);
     else {
       const leads = state.newLeads.slice(0, FIRST_MESSAGES_PER_RUN);
-      wanted.push({ kind: "first_messages", agent: "email", leadIds: leads.map((lead) => lead.id), send: config.autoOutreach, reason: `${state.newLeads.length === 1 ? "1 new lead scores" : `${state.newLeads.length} new leads score`} ${FIRST_MESSAGE_MIN_SCORE} or more. ${config.autoOutreach ? "First emails to creators with a public business email go out by themselves; the rest wait for your approval." : "A first message waits for your approval."}`, aiCalls: leads.length });
+      wanted.push({ kind: "first_messages", agent: "email", leadIds: leads.map((lead) => lead.id), send: autoSend, reason: `${state.newLeads.length === 1 ? "1 new lead scores" : `${state.newLeads.length} new leads score`} ${FIRST_MESSAGE_MIN_SCORE} or more. ${autoSend ? "First emails to creators with a public business email go out by themselves; the rest wait for your approval." : checkNote}`, aiCalls: leads.length });
     }
   }
 

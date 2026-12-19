@@ -321,3 +321,110 @@ describe("creator outreach fit", () => {
     expect(person).not.toContain(CREATOR_FIT_RULE);
   });
 });
+
+describe("checking creator emails before they go out", () => {
+  const LEAD_ID = "cccccccc-0000-4000-8000-0000000000c1";
+  function recorder() {
+    const sent: Array<{ url: string; body: any }> = [];
+    const fetch = async (url: string, init?: RequestInit) => {
+      const body = typeof init?.body === "string" && init.body.startsWith("{") ? JSON.parse(init.body) : null;
+      sent.push({ url, body });
+      return /resend/.test(url) ? json({ id: `re_${sent.length}` }) : json({}, { status: 404 });
+    };
+    return { sent, fetch, emails: () => sent.filter((item) => item.url === "https://api.resend.com/emails").map((item) => item.body) };
+  }
+  async function withDraft() {
+    const env = setup();
+    const mail = recorder();
+    env.tables.marketing_leads.push({ id: LEAD_ID, name: "Lisa Budget", kind: "creator", email: "lisa.collabs@example.org", platform: "instagram", handle: "@budgetwithlisa", audience_size: 48200, status: "new", score: 80, topics: ["budget tips"], source: "instagram_api", lawful_basis: "legitimate_interest", created_at: ago(1), updated_at: ago(1) });
+    await env.call("POST", "/marketing/team/full-auto", { on: true });
+    await env.call("POST", "/marketing/autopilot/config", { seoPages: false, aiVisibility: false, reels: false, postsPerWeek: 1 });
+    const run = await env.call("POST", "/marketing/jobs/autopilot", {}, { isJob: true, userId: null, fetch: mail.fetch as any });
+    expect(run.body.status).toBe("done");
+    const draft = env.tables.marketing_actions.find((row: any) => row.action_type === "outreach_message")!;
+    return { ...env, mail, draft, run };
+  }
+  const linkFrom = (text: string, label: string) => new URL(text.match(new RegExp(`${label}: (\\S+)`))![1]);
+
+  it("is on by default: with everything running by itself, the creator email waits and the founder gets it to check", async () => {
+    const { draft, mail, tables, run } = await withDraft();
+    expect(readAutopilotConfig(tables.marketing_config.find((row) => row.key === "autopilot")!.value)).toMatchObject({ autoOutreach: true, checkCreatorEmails: true });
+    expect(draft.status).toBe("pending");
+    const toCreator = mail.emails().filter((item) => JSON.stringify(item.to).includes("lisa.collabs"));
+    expect(toCreator).toHaveLength(0);
+    const check = mail.emails().find((item) => String(item.subject).startsWith("Check 1 email to Lisa Budget"))!;
+    expect(check.to).toEqual(["founder@subveris.example"]);
+    expect(check.text).toContain("To: lisa.collabs@example.org");
+    expect(check.text).toContain("Instagram @budgetwithlisa, 48,200 followers");
+    expect(check.text).toContain("Nothing is sent until you press Send.");
+    expect(check.html).toContain("Send this email");
+    expect(run.body.status).toBe("done");
+    const send = linkFrom(check.text, "Send this email");
+    expect(send.origin + send.pathname).toBe("https://subveris.com/marketing/approve");
+    expect(send.searchParams.get("do")).toBe("send");
+  });
+
+  it("sends the exact email only after the tap on the page, once", async () => {
+    const { draft, mail, call, tables } = await withDraft();
+    const check = mail.emails().find((item) => String(item.subject).startsWith("Check"))!;
+    const token = linkFrom(check.text, "Send this email").searchParams.get("token")!;
+    const anonymous = { userId: null, fetch: mail.fetch as any } as Partial<MarketingContext>;
+    // Opening the link (a mail scanner, or the page loading) sends nothing.
+    const preview = await call("POST", "/marketing/approve/preview", { token }, anonymous);
+    expect(preview.status).toBe(200);
+    expect(preview.body.draft).toMatchObject({ creator: "Lisa Budget", to: "lisa.collabs@example.org", status: "pending", changed: false });
+    expect(mail.emails().filter((item) => JSON.stringify(item.to).includes("lisa.collabs"))).toHaveLength(0);
+    expect((await call("POST", "/marketing/approve", { token: "forged.token" }, anonymous)).status).toBe(400);
+
+    const sent = await call("POST", "/marketing/approve", { token, decision: "send" }, anonymous);
+    expect(sent.status).toBe(200);
+    expect(sent.body.done).toBe("sent");
+    expect(tables.marketing_actions.find((row: any) => row.id === draft.id)!.status).toBe("executed");
+    expect(mail.emails().filter((item) => JSON.stringify(item.to).includes("lisa.collabs"))).toHaveLength(1);
+    const again = await call("POST", "/marketing/approve", { token, decision: "send" }, anonymous);
+    expect(again.status).toBe(409);
+    expect(again.body.error).toContain("already sent");
+    expect(mail.emails().filter((item) => JSON.stringify(item.to).includes("lisa.collabs"))).toHaveLength(1);
+  });
+
+  it("drops it with Don't send, and refuses a link for a draft that was edited since", async () => {
+    const { draft, mail, call, tables } = await withDraft();
+    const check = mail.emails().find((item) => String(item.subject).startsWith("Check"))!;
+    const token = linkFrom(check.text, "Don't send").searchParams.get("token")!;
+    const anonymous = { userId: null, fetch: mail.fetch as any } as Partial<MarketingContext>;
+    const row = tables.marketing_actions.find((item: any) => item.id === draft.id)!;
+    const original = row.body;
+    row.body = `${original}\nEdited.`;
+    const edited = await call("POST", "/marketing/approve", { token, decision: "send" }, anonymous);
+    expect(edited.status).toBe(409);
+    expect(edited.body.error).toContain("edited");
+    row.body = original;
+    const skipped = await call("POST", "/marketing/approve", { token, decision: "skip" }, anonymous);
+    expect(skipped.body.done).toBe("skipped");
+    expect(row.status).toBe("rejected");
+    expect(mail.emails().filter((item) => JSON.stringify(item.to).includes("lisa.collabs"))).toHaveLength(0);
+  });
+
+  it("sends nothing while marketing is stopped, and goes back to sending by itself when turned off", async () => {
+    const { mail, call, tables } = await withDraft();
+    const check = mail.emails().find((item) => String(item.subject).startsWith("Check"))!;
+    const token = linkFrom(check.text, "Send this email").searchParams.get("token")!;
+    await call("POST", "/marketing/autopilot/hold", { hold: true });
+    const held = await call("POST", "/marketing/approve", { token, decision: "send" }, { userId: null, fetch: mail.fetch as any });
+    expect(held.status).toBe(423);
+    await call("POST", "/marketing/autopilot/hold", { hold: false });
+    const noReplyTo = await call("POST", "/marketing/approve", { token, decision: "send" }, { userId: null, fetch: mail.fetch as any, email: { apiKey: "re_test", from: "Subveris <hello@subveris.example>", replyTo: null, senderAddress: "Teststraat, Gent, Belgium" } });
+    expect(noReplyTo.status).toBe(503);
+    expect(noReplyTo.body.error).toContain("MARKETING_REPLY_TO");
+    await call("POST", "/marketing/autopilot/hold", { hold: true });
+    expect(tables.marketing_actions.find((row: any) => row.action_type === "outreach_message")!.status).toBe("pending");
+    expect(mail.emails().filter((item) => JSON.stringify(item.to).includes("lisa.collabs"))).toHaveLength(0);
+
+    const off = await call("POST", "/marketing/team/check-creator-emails", { on: false });
+    expect(off.body.checkCreatorEmails).toBe(false);
+    // Turning "run everything by itself" off and on keeps this choice.
+    await call("POST", "/marketing/team/full-auto", { on: false });
+    expect(readAutopilotConfig(tables.marketing_config.find((row) => row.key === "autopilot")!.value).checkCreatorEmails).toBe(false);
+    expect((await call("POST", "/marketing/team/check-creator-emails", { on: "yes" })).status).toBe(400);
+  });
+});

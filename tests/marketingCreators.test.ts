@@ -365,7 +365,7 @@ describe("Autopilot outreach to creators", () => {
       { id: "aaaa0001-0000-4000-8000-000000000001", name: "Lisa Budget", kind: "creator", email: "lisa.collabs@example.org", platform: "youtube", status: "new", score: 80, next_follow_up_at: null, topics: [] },
       { id: "aaaa0002-0000-4000-8000-000000000002", name: "Paul Person", kind: "person", email: "paul@example.org", status: "new", score: 70, next_follow_up_at: null, topics: [] },
     );
-    await env.call("POST", "/marketing/autopilot/config", { enabled: true, postsPerWeek: 0, autoOutreach: true });
+    await env.call("POST", "/marketing/autopilot/config", { enabled: true, postsPerWeek: 0, autoOutreach: true, checkCreatorEmails: false });
     const run = await env.call("POST", "/marketing/jobs/autopilot", {}, { isJob: true, userId: null });
     expect(run.status).toBe(200);
     const task = (env.tables.marketing_autopilot_runs[0].tasks as any[]).find((item) => item.kind === "first_messages");

@@ -53,6 +53,7 @@ const AffiliateAdminPage = lazy(() => import("./pages/affiliate-admin.js"));
 const MarketingAdminPage = lazy(() => import("./pages/marketing-admin.js"));
 const EmailUnsubscribePage = lazy(() => import("./pages/email-unsubscribe.js"));
 const MarketingStopPage = lazy(() => import("./pages/marketing-stop.js"));
+const MarketingApprovePage = lazy(() => import("./pages/marketing-approve.js"));
 const MarketingOAuthCallbackPage = lazy(() => import("./pages/marketing-admin.js").then((module) => ({ default: module.MarketingOAuthCallbackPage })));
 const Support = lazy(() => import("./pages/support.js"));
 const Files = lazy(() => import("./pages/files.js"));
@@ -145,6 +146,7 @@ function Router({ user }: { user: any }) {
     <Route key="marketing-oauth-callback" path="/marketing/oauth/callback" component={MarketingOAuthCallbackPage} />,
     <Route key="email-unsubscribe" path="/email/unsubscribe" component={EmailUnsubscribePage} />,
     <Route key="marketing-stop" path="/marketing/stop" component={MarketingStopPage} />,
+    <Route key="marketing-approve" path="/marketing/approve" component={MarketingApprovePage} />,
     <Route key="privacy" path="/privacy" component={Privacy} />,
     <Route key="login" path="/login" component={Login} />,
     <Route key="cookies" path="/cookies" component={Cookies} />,
@@ -206,6 +208,7 @@ function Router({ user }: { user: any }) {
     <Route key="marketing-oauth-callback" path="/marketing/oauth/callback" component={MarketingOAuthCallbackPage} />,
     <Route key="email-unsubscribe" path="/email/unsubscribe" component={EmailUnsubscribePage} />,
     <Route key="marketing-stop" path="/marketing/stop" component={MarketingStopPage} />,
+    <Route key="marketing-approve" path="/marketing/approve" component={MarketingApprovePage} />,
     <Route key="support" path="/support" component={Support} />,
     <Route key="login" path="/login" component={Login} />,
     <Route key="privacy" path="/privacy" component={Privacy} />,
@@ -332,7 +335,7 @@ function AppContent() {
   }
 
   // Affiliate pages and the admin-only marketing workspace render without the user dashboard layout.
-  if (location === "/affiliate" || location === "/affiliate/admin" || location === "/marketing" || location === "/marketing/oauth/callback" || location === "/marketing/stop" || location === "/email/unsubscribe") {
+  if (location === "/affiliate" || location === "/affiliate/admin" || location === "/marketing" || location === "/marketing/oauth/callback" || location === "/marketing/stop" || location === "/marketing/approve" || location === "/email/unsubscribe") {
     return (
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>

@@ -113,6 +113,38 @@ export async function verifyMarketingStopToken(token: unknown, secret: string, n
   }
 }
 
+/** A link to send or drop one creator email. It names the draft and a hash of its exact text, so an edited draft needs a new link. */
+export const MARKETING_APPROVAL_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+export async function createApprovalToken(secret: string, actionId: string, contentHash: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<string> {
+  if (!unsubscribeSecretUsable(secret)) throw new Error("UNSUBSCRIBE_TOKEN_SECRET must be at least 32 bytes.");
+  const payload = base64UrlEncode(utf8(JSON.stringify({ v: 1, k: "approve", a: actionId, h: contentHash, exp: nowSeconds + MARKETING_APPROVAL_TTL_SECONDS })));
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(secret), utf8(payload)));
+  return `${payload}.${base64UrlEncode(signature)}`;
+}
+
+export async function verifyApprovalToken(token: unknown, secret: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<{ actionId: string; contentHash: string } | null> {
+  if (typeof token !== "string" || token.length > 1024 || !unsubscribeSecretUsable(secret)) return null;
+  const [payload, signature, extra] = token.split(".");
+  if (!payload || !signature || extra !== undefined) return null;
+  try {
+    const valid = await crypto.subtle.verify("HMAC", await hmacKey(secret), base64UrlDecode(signature), utf8(payload));
+    if (!valid) return null;
+    const claims = JSON.parse(new TextDecoder().decode(base64UrlDecode(payload)));
+    if (claims?.v !== 1 || claims.k !== "approve" || !Number.isSafeInteger(claims.exp) || claims.exp <= nowSeconds) return null;
+    if (typeof claims.a !== "string" || !/^[0-9a-f-]{36}$/i.test(claims.a) || typeof claims.h !== "string" || !/^[0-9a-f]{64}$/.test(claims.h)) return null;
+    return { actionId: claims.a, contentHash: claims.h };
+  } catch {
+    return null;
+  }
+}
+
+/** The exact email a link approves: recipient, subject line and text. */
+export async function approvalContentHash(to: string, title: string, body: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(JSON.stringify([to.toLowerCase(), title, body]))));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export async function unsubscribeLinks(email: string, secret: string, appOrigin: string, apiBaseUrl: string) {
   const token = await createMarketingUnsubscribeToken(email, secret);
   const page = `${appOrigin.replace(/\/+$/, "")}/email/unsubscribe?token=${encodeURIComponent(token)}`;

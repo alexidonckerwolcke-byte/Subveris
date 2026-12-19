@@ -8,6 +8,7 @@
 import type { AutopilotConfig, AutopilotTaskKind, PlannedTask, SkippedTask, TaskOutcome } from "./marketing-autopilot.ts";
 import type { SocialChannel } from "./marketing-social.ts";
 import type { ReelChannel } from "./marketing-reels.ts";
+import { escapeHtml } from "./marketing-email.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -316,3 +317,69 @@ export const ALWAYS_WITH_YOU = [
   "Anything about money, contracts or payments in a creator reply goes to you.",
   "Changes to existing pages (SEO suggestions) are listed for you; new guides are published by themselves.",
 ];
+
+
+// ---------------------------------------------------------------------------
+// Creator emails to check: one email to the founder with each draft and its buttons.
+// ---------------------------------------------------------------------------
+
+export interface CreatorEmailToCheck {
+  creator: string;
+  platform: string | null;
+  handle: string | null;
+  audience: number | null;
+  to: string;
+  followUp: boolean;
+  subject: string;
+  text: string;
+  /** Opens the page that shows the draft; the send happens only after a tap there (link scanners only open links). */
+  sendUrl: string;
+  skipUrl: string;
+}
+
+function audienceText(item: CreatorEmailToCheck): string {
+  const where = item.platform === "instagram" ? "Instagram" : item.platform === "youtube" ? "YouTube" : item.platform ?? "";
+  const size = item.audience ? `${item.audience.toLocaleString("en-US")} ${item.platform === "youtube" ? "subscribers" : "followers"}` : "";
+  return [where && item.handle ? `${where} ${item.handle}` : where || item.handle || "", size].filter(Boolean).join(", ");
+}
+
+export function buildCreatorApprovalEmail(items: CreatorEmailToCheck[], appOrigin: string): { subject: string; text: string; html: string } {
+  const count = items.length;
+  const subject = count === 1 ? `Check 1 email to ${items[0].creator} before it goes out` : `Check ${count} emails to creators before they go out`;
+  const approvals = `${appOrigin.replace(/\/+$/, "")}/marketing?tab=approvals`;
+  const text = [
+    `The marketing team wrote ${count === 1 ? "an email" : `${count} emails`} to creators. Nothing is sent until you press Send.`,
+    "",
+    ...items.flatMap((item, index) => [
+      `${index + 1}. ${item.followUp ? "Follow-up to" : "First email to"} ${item.creator}${audienceText(item) ? ` (${audienceText(item)})` : ""}`,
+      `To: ${item.to}`,
+      `Subject: ${item.subject}`,
+      "",
+      item.text,
+      "",
+      `Send this email: ${item.sendUrl}`,
+      `Don't send: ${item.skipUrl}`,
+      "",
+      "----------",
+      "",
+    ]),
+    `Want to change the text first? Edit it under Approvals: ${approvals}`,
+    "The links work for 7 days. An email you edit needs to be approved in Approvals.",
+  ].join("\n");
+  const button = (href: string, label: string, color: string) => `<a href="${escapeHtml(href)}" style="display:inline-block;padding:10px 16px;margin:0 8px 0 0;border-radius:6px;background:${color};color:#fff;text-decoration:none;font-weight:600;font-size:14px">${label}</a>`;
+  const blocks = items.map((item, index) => `<div style="margin:0 0 20px;padding:16px;border:1px solid #e5e7eb;border-radius:8px;background:#fff">
+<p style="margin:0 0 4px;font-size:15px;font-weight:600">${index + 1}. ${item.followUp ? "Follow-up to" : "First email to"} ${escapeHtml(item.creator)}</p>
+${audienceText(item) ? `<p style="margin:0 0 12px;font-size:13px;color:#6b7280">${escapeHtml(audienceText(item))}</p>` : ""}
+<p style="margin:0 0 4px;font-size:13px"><strong>To:</strong> ${escapeHtml(item.to)}</p>
+<p style="margin:0 0 12px;font-size:13px"><strong>Subject:</strong> ${escapeHtml(item.subject)}</p>
+<div style="margin:0 0 16px;padding:12px;border-left:3px solid #d1d5db;background:#f9fafb;font-size:14px;line-height:1.6;white-space:pre-wrap">${escapeHtml(item.text)}</div>
+${button(item.sendUrl, "Send this email", "#15803d")}${button(item.skipUrl, "Don't send", "#6b7280")}
+</div>`).join("\n");
+  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f6f7f9;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#111827">
+<div style="max-width:640px;margin:0 auto">
+<p style="margin:0 0 20px;font-size:14px;line-height:1.6">The marketing team wrote ${count === 1 ? "an email" : `${count} emails`} to creators. <strong>Nothing is sent until you press Send.</strong></p>
+${blocks}
+<p style="margin:0;font-size:13px;line-height:1.6;color:#6b7280">Want to change the text first? Edit it under <a href="${escapeHtml(approvals)}" style="color:#2563eb">Approvals</a>. The buttons work for 7 days.</p>
+</div></body></html>`;
+  return { subject, text, html };
+}

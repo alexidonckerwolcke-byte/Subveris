@@ -33,6 +33,7 @@ type Member = {
 
 type TeamData = {
   fullAuto: boolean;
+  checkCreatorEmails: boolean;
   enabled: boolean;
   hold: boolean;
   canGoBack: boolean;
@@ -98,6 +99,14 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
     onSuccess: (data: TeamData, on) => {
       update(data);
       say(on ? "Everything now runs by itself. You get one email a day with what the team did." : "Back to your earlier settings.");
+    },
+    onError: (error) => say(errorText(error, "The change was not saved."), "error"),
+  });
+  const checkEmails = useMutation({
+    mutationFn: async (on: boolean) => (await apiRequest("POST", "/api/marketing/team/check-creator-emails", { on })).json(),
+    onSuccess: (data: TeamData, on) => {
+      update(data);
+      say(on ? "Emails to creators now wait for your OK. You get each one by email with a Send button." : "Emails to creators go out by themselves when Autopilot sends them.");
     },
     onError: (error) => say(errorText(error, "The change was not saved."), "error"),
   });
@@ -171,7 +180,7 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
             <div className="space-y-1">
               <label htmlFor="full-auto" className="text-sm font-medium">Run everything by itself</label>
               <p className="text-sm text-muted-foreground">
-                Posts, videos, guides, the newsletter and emails to creators go out without your approval, within the daily limits. Safety stops turn things off if people complain. Turn it off to go back to your earlier settings.
+                Posts, videos, guides, the newsletter and answers to creators go out without your approval, within the daily limits. Safety stops turn things off if people complain. Turn it off to go back to your earlier settings.
               </p>
             </div>
             <Switch
@@ -179,6 +188,21 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
               checked={data.fullAuto}
               disabled={fullAuto.isPending}
               onCheckedChange={(checked) => (checked ? setConfirmOn(true) : fullAuto.mutate(false))}
+            />
+          </div>
+
+          <div className="flex items-start justify-between gap-4 rounded-md border p-4">
+            <div className="space-y-1">
+              <label htmlFor="check-creator-emails" className="text-sm font-medium">Let me check emails to creators first</label>
+              <p className="text-sm text-muted-foreground">
+                First emails and follow-ups to creators wait for your OK, even when everything else runs by itself. Each morning you get one email with the creator, their address and the exact text, and a Send and a Don't send button. They also wait under Approvals.
+              </p>
+            </div>
+            <Switch
+              id="check-creator-emails"
+              checked={data.checkCreatorEmails}
+              disabled={checkEmails.isPending}
+              onCheckedChange={(checked) => checkEmails.mutate(checked)}
             />
           </div>
 
@@ -359,7 +383,7 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
                   <li>posts and videos are published on the connected accounts;</li>
                   <li>new cancellation guides are published when their checks pass;</li>
                   <li>the newsletter goes to users who turned on product news;</li>
-                  <li>creators with a public business email get a first email and one follow-up, and their replies are answered.</li>
+                  <li>{data.checkCreatorEmails ? "emails to creators are written and sent to you to check first; their replies are answered." : "creators with a public business email get a first email and one follow-up, and their replies are answered."}</li>
                 </ul>
                 <p>You get one email a day with a one-click stop link. Turning this off brings back your earlier settings.</p>
                 {missingRequired.length > 0 && <p className="font-medium text-amber-700 dark:text-amber-400">Still missing: {missingRequired.map((item) => item.label).join(", ")}. Those parts wait until it is set up.</p>}
