@@ -310,3 +310,14 @@ describe("team API", () => {
     expect(readAutopilotConfig(tables.marketing_config.find((row) => row.key === "autopilot")!.value).hold).toBe(true);
   });
 });
+
+describe("creator outreach fit", () => {
+  it("tells the AI to tie the mention to money only for creators", async () => {
+    const { buildOutreachPrompt, CREATOR_FIT_RULE } = await import("../supabase/functions/api/marketing");
+    const creator = buildOutreachPrompt({ name: "A channel", kind: "creator", topics: ["is chatgpt plus worth it"] }, { goal: "Ask" });
+    expect(creator).toContain(CREATOR_FIT_RULE);
+    expect(CREATOR_FIT_RULE).toMatch(/Do not suggest it for a video that compares which tool is better/);
+    const person = buildOutreachPrompt({ name: "Someone", kind: "person" }, { goal: "Ask" });
+    expect(person).not.toContain(CREATOR_FIT_RULE);
+  });
+});
