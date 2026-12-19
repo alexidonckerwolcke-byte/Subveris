@@ -41,6 +41,7 @@ import { handleMarketingRequest, INTEGRATIONS as MARKETING_INTEGRATIONS, parseAd
 import { geminiUsage } from "./marketing-reports.ts";
 import { canJudgeLowUse, hasReliableNonUseEvidence } from "../../../shared/intelligence/index.ts";
 import { extractVerifiedBearerUserId } from "./auth.ts";
+import { openGmailToken, sealGmailToken } from "./gmail-token-store.ts";
 
 declare const Deno: {
   env: { get(name: string): string | undefined };
@@ -59,6 +60,9 @@ const GEMINI_SEARCH_MODEL = runtimeDeno?.env?.get("GEMINI_SEARCH_MODEL")?.trim()
 // Optional: the speech model and voice for reel voice-overs.
 const GEMINI_TTS_MODEL = runtimeDeno?.env?.get("GEMINI_TTS_MODEL")?.trim() || "gemini-3.1-flash-tts-preview";
 const GEMINI_TTS_VOICE = runtimeDeno?.env?.get("GEMINI_TTS_VOICE")?.trim() || "Kore";
+// Key that encrypts Gmail OAuth tokens in public.users (32 bytes, base64). Falls back to the
+// marketing token key; without either, tokens are stored as before (plain).
+const GMAIL_TOKEN_KEY = runtimeDeno?.env?.get("GMAIL_TOKEN_KEY")?.trim() || runtimeDeno?.env?.get("MARKETING_TOKEN_KEY")?.trim() || null;
 
 // Google OAuth credentials
 const GOOGLE_CLIENT_ID = (runtimeDeno?.env?.get("GOOGLE_CLIENT_ID") || runtimeDeno?.env?.get("GOOGLE_OAUTH_CLIENT_ID") || "").trim();
@@ -2383,16 +2387,20 @@ runtimeDeno?.serve?.(async (req: Request) => {
         if (error) throw error;
 
         const accessTokenExpiry = userData?.gmail_token_expiry ? new Date(userData.gmail_token_expiry).getTime() : null;
-        const hasUsableAccessToken = Boolean(userData?.gmail_access_token && (!accessTokenExpiry || accessTokenExpiry > Date.now() + 30_000));
+        const storedAccessToken = await openGmailToken(userData?.gmail_access_token, GMAIL_TOKEN_KEY);
+        const storedRefreshToken = await openGmailToken(userData?.gmail_refresh_token, GMAIL_TOKEN_KEY);
+        const hasUsableAccessToken = Boolean(storedAccessToken && (!accessTokenExpiry || accessTokenExpiry > Date.now() + 30_000));
         if (hasUsableAccessToken) {
-          return sendJson({ access_token: userData.gmail_access_token, expires_in: accessTokenExpiry ? Math.floor((accessTokenExpiry - Date.now()) / 1000) : 3600, success: true });
+          return sendJson({ access_token: storedAccessToken, expires_in: accessTokenExpiry ? Math.floor((accessTokenExpiry - Date.now()) / 1000) : 3600, success: true });
         }
-        if (!userData?.gmail_refresh_token) return sendJson({ error: "Gmail reauthorization required" }, { status: 401 });
+        if (!storedRefreshToken) return sendJson({ error: "Gmail reauthorization required" }, { status: 401 });
 
-        const tokenData = await refreshGmailAccessToken(userData.gmail_refresh_token);
+        const tokenData = await refreshGmailAccessToken(storedRefreshToken);
         const { error: updateError } = await supabase.from("users").update({
-          gmail_access_token: tokenData.access_token,
+          gmail_access_token: await sealGmailToken(tokenData.access_token, GMAIL_TOKEN_KEY),
           gmail_token_expiry: new Date(Date.now() + Number(tokenData.expires_in || 3600) * 1000).toISOString(),
+          // Encrypts a refresh token that was still stored plain; Google may also return a new one.
+          gmail_refresh_token: await sealGmailToken(tokenData.refresh_token || storedRefreshToken, GMAIL_TOKEN_KEY),
         }).eq("id", userId);
         if (updateError) throw updateError;
         return sendJson({ access_token: tokenData.access_token, expires_in: tokenData.expires_in, success: true });
@@ -2442,7 +2450,8 @@ runtimeDeno?.serve?.(async (req: Request) => {
           .maybeSingle();
         if (selectError) throw selectError;
 
-        const token = userData?.gmail_refresh_token || userData?.gmail_access_token;
+        const token = (await openGmailToken(userData?.gmail_refresh_token, GMAIL_TOKEN_KEY))
+          || (await openGmailToken(userData?.gmail_access_token, GMAIL_TOKEN_KEY));
         if (token) {
           try {
             const revokeResponse = await fetch("https://oauth2.googleapis.com/revoke", {
@@ -2585,9 +2594,12 @@ runtimeDeno?.serve?.(async (req: Request) => {
           await supabase
             .from("users")
             .update({
-              gmail_access_token: tokenData.access_token,
+              gmail_access_token: await sealGmailToken(tokenData.access_token, GMAIL_TOKEN_KEY),
               gmail_token_expiry: new Date(Date.now() + (tokenData.expires_in * 1000)).toISOString(),
-              gmail_refresh_token: tokenData.refresh_token || existingTokens?.gmail_refresh_token || null,
+              gmail_refresh_token: await sealGmailToken(
+                tokenData.refresh_token || (await openGmailToken(existingTokens?.gmail_refresh_token, GMAIL_TOKEN_KEY)),
+                GMAIL_TOKEN_KEY,
+              ),
             })
             .eq("id", userId)
             .throwOnError();

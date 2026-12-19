@@ -1,0 +1,477 @@
+{
+  "generatedAt": "2026-12-19T14:22:38.248Z",
+  "commit": "8ecd817b",
+  "quick": false,
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Processor",
+    "cores": 4,
+    "node": "v22.23.5"
+  },
+  "detection": {
+    "fixtures": {
+      "total": 54,
+      "subscriptions": 33,
+      "other": 21,
+      "languages": [
+        "en",
+        "nl",
+        "fr"
+      ]
+    },
+    "current": {
+      "confusion": {
+        "truePositives": 33,
+        "falsePositives": 3,
+        "falseNegatives": 0,
+        "trueNegatives": 18
+      },
+      "precisionPct": 91.7,
+      "recallPct": 100,
+      "f1Pct": 95.7,
+      "fieldAccuracyPct": {
+        "service": {
+          "pct": 97,
+          "correct": 32,
+          "total": 33
+        },
+        "amount": {
+          "pct": 100,
+          "correct": 33,
+          "total": 33
+        },
+        "currency": {
+          "pct": 100,
+          "correct": 33,
+          "total": 33
+        },
+        "frequency": {
+          "pct": 100,
+          "correct": 31,
+          "total": 31
+        },
+        "renewalDate": {
+          "pct": 100,
+          "correct": 21,
+          "total": 21
+        }
+      },
+      "recallByLanguagePct": {
+        "en": 100,
+        "nl": 100,
+        "fr": 100
+      },
+      "falsePositivesByLanguage": {
+        "en": "2 of 12",
+        "nl": "1 of 5",
+        "fr": "0 of 4"
+      },
+      "errors": [
+        {
+          "id": "en-icloud",
+          "problem": "service: got \"Apple\", expected \"iCloud\""
+        },
+        {
+          "id": "neg-uber-trip",
+          "problem": "false suggestion \"Uber\""
+        },
+        {
+          "id": "neg-bank-statement",
+          "problem": "false suggestion \"Your Bank\""
+        },
+        {
+          "id": "neg-nl-boete",
+          "problem": "false suggestion \"Stad\""
+        }
+      ]
+    },
+    "baseline": {
+      "ref": "8ecd817b",
+      "confusion": {
+        "truePositives": 17,
+        "falsePositives": 3,
+        "falseNegatives": 16,
+        "trueNegatives": 18
+      },
+      "precisionPct": 85,
+      "recallPct": 51.5,
+      "f1Pct": 64.1,
+      "fieldAccuracyPct": {
+        "service": {
+          "pct": 88.2,
+          "correct": 15,
+          "total": 17
+        },
+        "amount": {
+          "pct": 100,
+          "correct": 17,
+          "total": 17
+        },
+        "currency": {
+          "pct": 82.4,
+          "correct": 14,
+          "total": 17
+        },
+        "frequency": {
+          "pct": 64.7,
+          "correct": 11,
+          "total": 17
+        },
+        "renewalDate": {
+          "pct": 66.7,
+          "correct": 8,
+          "total": 12
+        }
+      },
+      "recallByLanguagePct": {
+        "en": 100,
+        "nl": 0,
+        "fr": 14.3
+      },
+      "falsePositivesByLanguage": {
+        "en": "3 of 12",
+        "nl": "0 of 5",
+        "fr": "0 of 4"
+      },
+      "errors": [
+        {
+          "id": "en-spotify-monthly",
+          "problem": "renewalDate: got null, expected 2027-02-03"
+        },
+        {
+          "id": "en-youtube-premium",
+          "problem": "renewalDate: got null, expected 2027-01-09"
+        },
+        {
+          "id": "en-adobe-annual",
+          "problem": "frequency: got monthly, expected yearly"
+        },
+        {
+          "id": "en-nordvpn-yearly",
+          "problem": "frequency: got monthly, expected yearly"
+        },
+        {
+          "id": "en-disney-uk",
+          "problem": "currency: got USD, expected GBP"
+        },
+        {
+          "id": "en-disney-uk",
+          "problem": "renewalDate: got null, expected 2027-01-21"
+        },
+        {
+          "id": "en-microsoft365",
+          "problem": "frequency: got monthly, expected yearly"
+        },
+        {
+          "id": "en-canva-ca",
+          "problem": "currency: got USD, expected CAD"
+        },
+        {
+          "id": "en-duolingo-trial",
+          "problem": "frequency: got monthly, expected yearly"
+        },
+        {
+          "id": "en-dropbox",
+          "problem": "renewalDate: got null, expected 2027-01-18"
+        },
+        {
+          "id": "en-paramount",
+          "problem": "service: got \"Coursera\", expected \"Paramount\""
+        },
+        {
+          "id": "en-grammarly-quarterly",
+          "problem": "frequency: got monthly, expected quarterly"
+        },
+        {
+          "id": "en-hellofresh-weekly",
+          "problem": "frequency: got monthly, expected weekly"
+        },
+        {
+          "id": "en-icloud",
+          "problem": "service: got \"Apple\", expected \"iCloud\""
+        },
+        {
+          "id": "nl-spotify-jaar",
+          "problem": "missed"
+        },
+        {
+          "id": "nl-netflix",
+          "problem": "missed"
+        },
+        {
+          "id": "nl-streamz",
+          "problem": "missed"
+        },
+        {
+          "id": "nl-disney",
+          "problem": "missed"
+        },
+        {
+          "id": "nl-proximus",
+          "problem": "missed"
+        },
+        {
+          "id": "nl-standaard-krant",
+          "problem": "missed"
+        },
+        {
+          "id": "nl-basic-fit",
+          "problem": "missed"
+        },
+        {
+          "id": "nl-chatgpt",
+          "problem": "missed"
+        },
+        {
+          "id": "nl-youtube",
+          "problem": "missed"
+        },
+        {
+          "id": "nl-telenet",
+          "problem": "missed"
+        },
+        {
+          "id": "fr-netflix",
+          "problem": "missed"
+        },
+        {
+          "id": "fr-spotify",
+          "problem": "missed"
+        },
+        {
+          "id": "fr-canal",
+          "problem": "missed"
+        },
+        {
+          "id": "fr-orange",
+          "problem": "missed"
+        },
+        {
+          "id": "fr-amazon-prime",
+          "problem": "missed"
+        },
+        {
+          "id": "fr-deezer",
+          "problem": "missed"
+        },
+        {
+          "id": "fr-claude",
+          "problem": "currency: got USD, expected EUR"
+        },
+        {
+          "id": "neg-uber-trip",
+          "problem": "false suggestion \"Uber\""
+        },
+        {
+          "id": "neg-bank-statement",
+          "problem": "false suggestion \"Your Bank\""
+        },
+        {
+          "id": "neg-cancelled",
+          "problem": "false suggestion \"Hulu\""
+        }
+      ]
+    },
+    "scanWindow": {
+      "current": "Gmail search: receipts and renewal notices from the last 13 months (EN/NL/FR keywords), up to 50 messages",
+      "baseline": "the 10 newest messages in the inbox, no search"
+    }
+  },
+  "tracker": {
+    "scenarios": [
+      {
+        "id": "video-focused",
+        "description": "Watching a video in a focused window, no input",
+        "truthMinutes": 40,
+        "minutes": 40,
+        "visible": true,
+        "focused": true,
+        "audible": true,
+        "inputEverySeconds": null,
+        "measuredMinutes": 40,
+        "errorMinutes": 0
+      },
+      {
+        "id": "browsing",
+        "description": "Browsing with regular clicks and scrolling",
+        "truthMinutes": 20,
+        "minutes": 20,
+        "visible": true,
+        "focused": true,
+        "audible": false,
+        "inputEverySeconds": 30,
+        "measuredMinutes": 20,
+        "errorMinutes": 0
+      },
+      {
+        "id": "reading-12min",
+        "description": "Reading one page for 12 minutes without input",
+        "truthMinutes": 12,
+        "minutes": 12,
+        "visible": true,
+        "focused": true,
+        "audible": false,
+        "inputEverySeconds": null,
+        "measuredMinutes": 12,
+        "errorMinutes": 0
+      },
+      {
+        "id": "walked-away",
+        "description": "Left the computer with the tab open and focused",
+        "truthMinutes": 0,
+        "minutes": 45,
+        "visible": true,
+        "focused": true,
+        "audible": false,
+        "inputEverySeconds": null,
+        "measuredMinutes": 15,
+        "errorMinutes": 15
+      },
+      {
+        "id": "background-silent",
+        "description": "Tab open in the background, nothing playing",
+        "truthMinutes": 0,
+        "minutes": 30,
+        "visible": false,
+        "focused": true,
+        "audible": false,
+        "inputEverySeconds": null,
+        "measuredMinutes": 0,
+        "errorMinutes": 0
+      },
+      {
+        "id": "music-background",
+        "description": "Music playing in a background tab",
+        "truthMinutes": 30,
+        "minutes": 30,
+        "visible": false,
+        "focused": true,
+        "audible": true,
+        "inputEverySeconds": null,
+        "measuredMinutes": 30,
+        "errorMinutes": 0
+      },
+      {
+        "id": "second-screen",
+        "description": "Reading in a visible but unfocused window, input every 5 minutes",
+        "truthMinutes": 20,
+        "minutes": 20,
+        "visible": true,
+        "focused": false,
+        "audible": false,
+        "inputEverySeconds": 300,
+        "measuredMinutes": 4,
+        "errorMinutes": -16
+      }
+    ],
+    "totalTruthMinutes": 122,
+    "totalMeasuredMinutes": 121,
+    "meanAbsoluteErrorMinutes": 4.4
+  },
+  "latency": [
+    {
+      "subscriptions": 5,
+      "usageRows": 727,
+      "iterations": 40,
+      "medianMs": 3.58,
+      "p95Ms": 5.22
+    },
+    {
+      "subscriptions": 20,
+      "usageRows": 2926,
+      "iterations": 40,
+      "medianMs": 13.28,
+      "p95Ms": 15.84
+    },
+    {
+      "subscriptions": 50,
+      "usageRows": 7303,
+      "iterations": 40,
+      "medianMs": 35.88,
+      "p95Ms": 41.04
+    },
+    {
+      "subscriptions": 200,
+      "usageRows": 29348,
+      "iterations": 40,
+      "medianMs": 199.79,
+      "p95Ms": 221.07
+    }
+  ],
+  "observability": {
+    "assumptions": {
+      "users": 600,
+      "subscriptionsPerUser": 6,
+      "webTrackableServices": [
+        "Netflix",
+        "Disney Plus",
+        "YouTube Premium",
+        "ChatGPT Plus",
+        "Canva Pro"
+      ],
+      "appFirstServices": [
+        "Duolingo"
+      ],
+      "observedDays": 60,
+      "usageProfiles": "30% abandoned (never used in the last 60 days), 20% rare (2-8% of days), 50% regular (15-80% of days)",
+      "truth": "a subscription should be flagged \"not used\" when it had 0 real use days in the last 30 days",
+      "observation": "the extension sees a real use day only when that day's use happened in the browser; each use day is off-browser with the stated share"
+    },
+    "rows": [
+      {
+        "offBrowserSharePct": 0,
+        "notUsedFlags": 1029,
+        "notUsedPrecisionPct": 100,
+        "notUsedRecallPct": 100,
+        "wrongNotUsedFlagsPer100Users": 0,
+        "lowUseFlags": 313,
+        "lowUseFlagsOnRegularUsePct": 0,
+        "appFirstUsageFlags": 0,
+        "appFirstTrulyUnused": 230
+      },
+      {
+        "offBrowserSharePct": 25,
+        "notUsedFlags": 1078,
+        "notUsedPrecisionPct": 95.5,
+        "notUsedRecallPct": 100,
+        "wrongNotUsedFlagsPer100Users": 8.2,
+        "lowUseFlags": 352,
+        "lowUseFlagsOnRegularUsePct": 5.7,
+        "appFirstUsageFlags": 0,
+        "appFirstTrulyUnused": 230
+      },
+      {
+        "offBrowserSharePct": 50,
+        "notUsedFlags": 1172,
+        "notUsedPrecisionPct": 87.8,
+        "notUsedRecallPct": 100,
+        "wrongNotUsedFlagsPer100Users": 23.8,
+        "lowUseFlags": 407,
+        "lowUseFlagsOnRegularUsePct": 28,
+        "appFirstUsageFlags": 0,
+        "appFirstTrulyUnused": 230
+      },
+      {
+        "offBrowserSharePct": 75,
+        "notUsedFlags": 1367,
+        "notUsedPrecisionPct": 75.3,
+        "notUsedRecallPct": 100,
+        "wrongNotUsedFlagsPer100Users": 56.3,
+        "lowUseFlags": 621,
+        "lowUseFlagsOnRegularUsePct": 69.1,
+        "appFirstUsageFlags": 0,
+        "appFirstTrulyUnused": 230
+      },
+      {
+        "offBrowserSharePct": 90,
+        "notUsedFlags": 1783,
+        "notUsedPrecisionPct": 57.7,
+        "notUsedRecallPct": 100,
+        "wrongNotUsedFlagsPer100Users": 125.7,
+        "lowUseFlags": 948,
+        "lowUseFlagsOnRegularUsePct": 91.6,
+        "appFirstUsageFlags": 0,
+        "appFirstTrulyUnused": 230
+      }
+    ]
+  }
+}

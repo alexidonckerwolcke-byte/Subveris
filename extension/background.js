@@ -2111,18 +2111,25 @@ function getGmailMessageAgeDays(msgData) {
   return Math.floor((Date.now() - timestamp) / 86400000);
 }
 
-function extractGmailAmount(text) {
-  if (!text) {
-    return null;
-  }
+const GMAIL_CURRENCY_CODES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'NZD', 'JPY', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK'];
+const GMAIL_CURRENCY_CODE_PATTERN = GMAIL_CURRENCY_CODES.join('|');
 
-  const numberPattern = String.raw`((?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d{1,2})?)`;
-  const leadingCurrencyMatch = text.match(/(?:[$€£¥]\s*|\b(?:USD|EUR|GBP|CAD|AUD|NZD|JPY|CHF)\s*)((?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d{1,2})?)/i);
-  const trailingCurrencyMatch = text.match(/((?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d{1,2})?)\s*(?:[$€£¥]|\b(?:USD|EUR|GBP|CAD|AUD|NZD|JPY|CHF)\b)/i);
-  const labeledMatch = text.match(new RegExp(`(?:amount(?:\\s+(?:due|paid|charged))?|total(?:\\s+(?:due|paid))?|subtotal|price|cost|fee|charged|charge|paid|payment(?:\\s+(?:of|for))?)[^\\d]{0,12}${numberPattern}`, 'i'));
-  const rawValue = leadingCurrencyMatch?.[1] || trailingCurrencyMatch?.[1] || labeledMatch?.[1];
-  if (!rawValue) return null;
+// Currency of a matched symbol or code. "$" alone is US dollars unless prefixed (CA$, A$, NZ$).
+function gmailCurrencyFromToken(token) {
+  const value = String(token || '').trim().toUpperCase();
+  if (!value) return null;
+  if (GMAIL_CURRENCY_CODES.includes(value)) return value;
+  if (value.includes('€')) return 'EUR';
+  if (value.includes('£')) return 'GBP';
+  if (value.includes('¥')) return 'JPY';
+  if (/^(?:CA|C)\$$/.test(value)) return 'CAD';
+  if (/^(?:AU|A)\$$/.test(value)) return 'AUD';
+  if (value === 'NZ$') return 'NZD';
+  if (value === '$' || value === 'US$') return 'USD';
+  return null;
+}
 
+function normalizeGmailNumber(rawValue) {
   let normalized = rawValue;
   if (normalized.includes(',') && normalized.includes('.')) {
     const decimalSeparator = normalized.lastIndexOf(',') > normalized.lastIndexOf('.') ? ',' : '.';
@@ -2141,36 +2148,99 @@ function extractGmailAmount(text) {
   return Number.isFinite(amount) ? amount : null;
 }
 
-function extractGmailRenewalDate(text) {
+// Amount and currency of a receipt, from the first amount that carries a currency
+// (symbol or code before or after it), else from a labelled amount ("Total: 9.99").
+function extractGmailMoney(text) {
   if (!text) {
     return null;
   }
 
-  const datePatterns = [
-    /(\d{1,2}[-/\s]\d{1,2}[-/\s]\d{2,4})/g,
-    /(\d{4}[-/]\d{1,2}[-/]\d{1,2})/g,
-    /(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2}),?\s+(\d{4})/gi,
-    /(renew(?:al|s)?|billing|next charge|expires?)[^\d]{0,20}(\d{1,2}[-/\s]\d{1,2}[-/\s]\d{2,4})/gi,
-  ];
+  const numberPattern = String.raw`((?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d{1,2})?)`;
+  const leadingCurrencyMatch = text.match(new RegExp(String.raw`((?:US|CA|C|AU|A|NZ)?\$|[€£¥]|\b(?:${GMAIL_CURRENCY_CODE_PATTERN})\b)\s*${numberPattern}`, 'i'));
+  const trailingCurrencyMatch = text.match(new RegExp(String.raw`${numberPattern}\s*([€£¥$]|\b(?:${GMAIL_CURRENCY_CODE_PATTERN})\b)`, 'i'));
+  const labeledMatch = text.match(new RegExp(`(?:amount(?:\\s+(?:due|paid|charged))?|total(?:\\s+(?:due|paid))?|subtotal|price|cost|fee|charged|charge|paid|payment(?:\\s+(?:of|for))?|bedrag|totaal|prix|montant)[^\\d]{0,12}${numberPattern}`, 'i'));
 
-  for (const pattern of datePatterns) {
-    const match = text.match(pattern);
-    if (!match || !match[0]) continue;
-
-    const candidateText = match[0];
-    const namedMonthMatch = candidateText.match(/(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2}),?\s+(\d{4})/i);
-    if (namedMonthMatch) {
-      const months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-      const month = String(months.indexOf(namedMonthMatch[1].toLowerCase()) + 1).padStart(2, '0');
-      const day = namedMonthMatch[2].padStart(2, '0');
-      return `${namedMonthMatch[3]}-${month}-${day}`;
-    }
-    const parsed = new Date(candidateText.replace(/\s+/g, ' '));
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed.toISOString().slice(0, 10);
-    }
+  let rawValue = null;
+  let currency = null;
+  if (leadingCurrencyMatch && (!trailingCurrencyMatch || leadingCurrencyMatch.index <= trailingCurrencyMatch.index)) {
+    rawValue = leadingCurrencyMatch[2];
+    currency = gmailCurrencyFromToken(leadingCurrencyMatch[1]);
+  } else if (trailingCurrencyMatch) {
+    rawValue = trailingCurrencyMatch[1];
+    currency = gmailCurrencyFromToken(trailingCurrencyMatch[2]);
+  } else if (labeledMatch) {
+    rawValue = labeledMatch[1];
   }
+  if (!rawValue) return null;
+  const amount = normalizeGmailNumber(rawValue);
+  return amount === null ? null : { amount, currency };
+}
 
+function extractGmailAmount(text) {
+  return extractGmailMoney(text)?.amount ?? null;
+}
+
+// Billing frequency stated in a receipt (English, Dutch, French). Monthly when nothing says otherwise.
+function extractGmailFrequency(text) {
+  const value = String(text || '');
+  if (/\b(?:annual(?:ly)?|yearly|per year|a year|\/\s*(?:yr|year)|12[- ]month|jaarlijks|jaarabonnement|per jaar|annuel(?:le)?|par an)\b/i.test(value)) return 'yearly';
+  if (/\b(?:quarterly|every 3 months|per kwartaal|trimestriel(?:le)?)\b/i.test(value)) return 'quarterly';
+  if (/\b(?:weekly|per week|a week|\/\s*(?:wk|week)|wekelijks|hebdomadaire|par semaine)\b/i.test(value)) return 'weekly';
+  return 'monthly';
+}
+
+const GMAIL_MONTH_NAMES = {
+  january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
+  jan: 1, feb: 2, mar: 3, apr: 4, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
+  januari: 1, februari: 2, maart: 3, mei: 5, juni: 6, juli: 7, augustus: 8, oktober: 10,
+  janvier: 1, 'février': 2, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, 'août': 8, aout: 8, septembre: 9, octobre: 10, novembre: 11, 'décembre': 12, decembre: 12,
+};
+
+function gmailIsoDate(year, month, day) {
+  const y = Number(year) < 100 ? 2000 + Number(year) : Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 2000 && y <= 2100)) return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (date.getUTCMonth() !== m - 1) return null;
+  return date.toISOString().slice(0, 10);
+}
+
+// Next renewal or billing date in a receipt. Prefers a date next to renewal wording,
+// reads "15 January 2027", "January 15, 2027", "15 januari 2027", "15 janvier 2027",
+// ISO dates, and numeric dates (day first for European receipts, unless that is impossible).
+function extractGmailRenewalDate(text) {
+  if (!text) {
+    return null;
+  }
+  const value = String(text);
+  const monthAlternation = Object.keys(GMAIL_MONTH_NAMES).sort((a, b) => b.length - a.length).join('|');
+  const european = /€|\bEUR\b|£|\bGBP\b|\b(?:factuur|abonnement|verlenging|facture|renouvellement|betaling|paiement)\b/i.test(value);
+  const parsers = [
+    [new RegExp(String.raw`\b(\d{4})-(\d{1,2})-(\d{1,2})\b`), (m) => gmailIsoDate(m[1], m[2], m[3])],
+    [new RegExp(String.raw`\b(\d{1,2})\.?\s+(${monthAlternation})\.?,?\s+(\d{4})\b`, 'i'), (m) => gmailIsoDate(m[3], GMAIL_MONTH_NAMES[m[2].toLowerCase()], m[1])],
+    [new RegExp(String.raw`\b(${monthAlternation})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b`, 'i'), (m) => gmailIsoDate(m[3], GMAIL_MONTH_NAMES[m[1].toLowerCase()], m[2])],
+    [new RegExp(String.raw`\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})\b`), (m) => {
+      const first = Number(m[1]);
+      const second = Number(m[2]);
+      const dayFirst = first > 12 || (second <= 12 && european);
+      return dayFirst ? gmailIsoDate(m[3], second, first) : gmailIsoDate(m[3], first, second);
+    }],
+  ];
+  // A date right after renewal wording wins over any other date in the message.
+  const renewalWording = /(?:renew(?:al|s|ed)?|next (?:charge|billing|payment)|billing date|expires?|verleng(?:ing|d)?|vervaldatum|volgende betaling|renouvel(?:lement|é)?|prochain (?:paiement|prélèvement)|expire)/i;
+  const renewalIndex = value.search(renewalWording);
+  const windows = renewalIndex >= 0 ? [value.slice(renewalIndex, renewalIndex + 80), value] : [value];
+  for (const windowText of windows) {
+    let best = null;
+    for (const [pattern, toIso] of parsers) {
+      const match = windowText.match(pattern);
+      if (!match) continue;
+      const iso = toIso(match);
+      if (iso && (!best || match.index < best.index)) best = { iso, index: match.index };
+    }
+    if (best) return best.iso;
+  }
   return null;
 }
 
@@ -2210,6 +2280,10 @@ function extractGmailBody(payload) {
   return [ownBody, childBodies].filter(Boolean).join('\n');
 }
 globalThis.extractGmailBody = extractGmailBody;
+globalThis.extractGmailMoney = extractGmailMoney;
+globalThis.extractGmailFrequency = extractGmailFrequency;
+globalThis.extractGmailRenewalDate = extractGmailRenewalDate;
+globalThis.buildGmailListUrl = buildGmailListUrl;
 
 function inferGmailServiceName(subject, from, messageText = '') {
   const genericSenderNames = /^(?:a|an|account|accounts|billing|customer service|example|help|info|mail|mailer|membership|member services|no[ -]?reply|notification|notifications|noreply|our|payment|payments|receipt|receipts|service|services|support|team|test|test account|test user|the|update|updates|your)$/i;
@@ -2294,6 +2368,18 @@ function getGmailSenderDomain(from) {
   return (emailMatch?.[1] || emailMatch?.[2] || '').toLowerCase();
 }
 
+// Receipts and renewal notices from the last 13 months, in English, Dutch and French.
+// The search runs in Gmail; message content is still read and filtered only here, in the browser.
+const GMAIL_RECEIPT_QUERY = 'newer_than:13m -in:chats -category:social (receipt OR invoice OR subscription OR renewal OR renews OR membership OR "payment confirmation" OR "your plan" OR factuur OR abonnement OR lidmaatschap OR verlenging OR betaling OR facture OR reçu OR renouvellement OR paiement)';
+const GMAIL_SCAN_MAX_MESSAGES = 50;
+
+function buildGmailListUrl() {
+  const url = new URL('https://www.googleapis.com/gmail/v1/users/me/messages');
+  url.searchParams.set('maxResults', String(GMAIL_SCAN_MAX_MESSAGES));
+  url.searchParams.set('q', GMAIL_RECEIPT_QUERY);
+  return url.toString();
+}
+
 function buildGmailMessageFullUrl(messageId) {
   const url = new URL(`https://www.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}`);
   url.searchParams.set('format', 'full');
@@ -2347,10 +2433,10 @@ function buildGmailSubscriptionCandidate(subject, from, snippet, msgData, onReje
     iCloud: ['icloud'],
     'LinkedIn Premium': ['linkedin premium', 'linkedin plus'],
     'Tinder Gold': ['tinder gold', 'tinder'],
-    Uber: ['uber', 'pass'],
+    Uber: ['uber one', 'uber pass'],
     DoorDash: ['doordash'],
     Audible: ['audible', 'audiobook'],
-    Coursera: ['coursera', 'plus'],
+    Coursera: ['coursera'],
     MasterClass: ['masterclass'],
     'Duolingo Plus': ['duolingo'],
     'HelloFresh': ['hellofresh', 'meal plan'],
@@ -2414,10 +2500,18 @@ function buildGmailSubscriptionCandidate(subject, from, snippet, msgData, onReje
     }
   }
 
-  const amount = extractGmailAmount(fullText);
+  // A cancellation notice means the subscription is ending: never suggest adding it.
+  const isCancellationNotice = /\b(?:subscription|membership|plan|abonnement|lidmaatschap)\b.{0,40}\b(?:has been |is |was |a été |est )?(?:cancell?ed|ended|opgezegd|stopgezet|beëindigd|résilié|annulé)(?![\wÀ-ÿ])|\byou will not be charged again\b|\bwe(?:'re| are) sorry to see you go\b|\bje (?:abonnement|lidmaatschap) is (?:opgezegd|stopgezet|beëindigd)\b|\bvotre abonnement (?:a été )?(?:résilié|annulé)(?![\wÀ-ÿ])/i.test(fullText)
+    && !/\b(?:renewed|has renewed|will renew|is verlengd|wordt verlengd|a été renouvelé)(?![\wÀ-ÿ])/i.test(fullText);
+  if (isCancellationNotice) {
+    return reject('cancellation_notice');
+  }
+
+  const money = extractGmailMoney(fullText);
+  const amount = money?.amount ?? null;
   const renewalDate = extractGmailRenewalDate(fullText);
-  const hasSubscriptionLifecycleSignal = /\b(?:subscription|membership|plan)\b.{0,50}\b(?:renew(?:ed|ing|s)?|payment|charge|invoice|receipt|billing|billed|active|expires?|continues|monthly|annual|yearly|trial ends?)\b|\b(?:recurring payment|next billing|renewal (?:notice|confirmation|payment|invoice|completed|complete))\b/i.test(fullText);
-  const hasBillingSignal = /receipt|invoice|renewal|billing|charge|subscription|membership|payment/i.test(fullText)
+  const hasSubscriptionLifecycleSignal = /\b(?:subscription|membership|plan|abonnement|lidmaatschap|abonnement)\b.{0,50}\b(?:renew(?:ed|ing|s)?|payment|charge|invoice|receipt|billing|billed|active|expires?|continues|monthly|annual|yearly|trial ends?|verlengd|verlenging|betaling|factuur|maandelijks|jaarlijks|renouvel(?:é|ement)|paiement|facture|mensuel|annuel)\b|\b(?:recurring payment|next billing|renewal (?:notice|confirmation|payment|invoice|completed|complete)|volgende betaling|prochain paiement|prélèvement automatique)\b/i.test(fullText);
+  const hasBillingSignal = /receipt|invoice|renewal|billing|charge|subscription|membership|payment|factuur|betaling|abonnement|lidmaatschap|verlenging|ontvangstbewijs|facture|paiement|renouvellement|reçu|prélèvement/i.test(fullText)
     || hasSubscriptionLifecycleSignal;
   const senderMatchesService = Boolean(serviceName && matchedPatterns.some((pattern) => senderDomain.includes(pattern.toLowerCase().replace(/\s+/g, ''))));
   const subjectMatchesService = Boolean(serviceName && matchedPatterns.some((pattern) => lowerSubject.includes(pattern.toLowerCase())));
@@ -2441,8 +2535,10 @@ function buildGmailSubscriptionCandidate(subject, from, snippet, msgData, onReje
     serviceName: detectedServiceName,
     domain: null,
     amount,
-    currency: 'USD',
-    frequency: 'monthly',
+    // Unknown currency stays USD, as before; the person reviews every candidate.
+    currency: money?.currency || 'USD',
+    currencyDetected: Boolean(money?.currency),
+    frequency: extractGmailFrequency(fullText),
     status: 'pending',
     detectedRenewalDate: renewalDate,
     requiresReview: true,
@@ -2557,8 +2653,8 @@ function scanGmailForSubscriptions(force = false) {
       return;
     }
 
-    // Read the newest message IDs, then filter message content locally.
-    const scanWithToken = (activeToken, refreshAttempted = false) => fetch('https://www.googleapis.com/gmail/v1/users/me/messages?maxResults=10', {
+    // Search a year of likely receipts, then filter message content locally.
+    const scanWithToken = (activeToken, refreshAttempted = false) => fetch(buildGmailListUrl(), {
       method: 'GET',
       headers: {
         'Authorization': `Bearer ${activeToken}`,
@@ -2703,7 +2799,8 @@ function scanGmailForSubscriptions(force = false) {
                     !sub.markedCancelled
                   );
 
-                  if (ageInDays === null || ageInDays > 90) {
+                  const maxAgeDays = candidate.frequency === 'yearly' ? 380 : 90;
+                  if (ageInDays === null || ageInDays > maxAgeDays) {
                     staleOrDuplicateCount++;
                     console.log('[Background] Gmail candidate skipped as stale or duplicate:', candidate.serviceName, {
                       ageInDays,
