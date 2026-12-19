@@ -44,3 +44,4 @@ test-direct-insert.ts
 
 # Research pilot exports contain participant data: never commit them.
 subveris-pilot-export-*.json
+financial-model-private*.xlsx
