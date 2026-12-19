@@ -149,7 +149,7 @@ export const TEAM: TeamMember[] = [
   { id: "social", title: "Social media manager", what: "Writes and publishes posts on the connected channels on posting days. It brings back topics that got visits and sign-ups, tries new ones, and rests topics that got nothing.", kinds: ["linkedin_post", "facebook_post", "x_post", "tiktok_post"] },
   { id: "reels", title: "Video producer", what: "Writes a short video script with a voice-over. A GitHub workflow renders the video, then it is posted to the connected reel channels.", kinds: ["reel"] },
   { id: "newsletter", title: "Newsletter editor", what: "Writes the product newsletter and sends it only to users who turned on product news. Stops by itself if people complain or unsubscribe more than usual.", kinds: ["newsletter", "newsletter_continue"] },
-  { id: "creators", title: "Creator partnerships", what: "Finds YouTube creators on money and subscriptions, emails those with a public business email, follows up once, and answers replies. Money and contracts always go to you. Stops by itself on a spam complaint or bounces.", kinds: ["creator_scan", "first_messages", "follow_ups"] },
+  { id: "creators", title: "Creator partnerships", what: "Finds YouTube and Instagram creators on money and subscriptions, emails those with a public business email, follows up once, and answers replies. Money and contracts always go to you. Stops by itself on a spam complaint or bounces.", kinds: ["creator_scan", "first_messages", "follow_ups"] },
   { id: "seo_writer", title: "SEO writer", what: "Writes new cancellation guides from official sources. A GitHub workflow publishes a guide only when the type check, the tests and the build pass.", kinds: [] },
   { id: "seo_analyst", title: "SEO analyst", what: "Reads Google Search Console and lists search terms to write about. Those terms also feed the topics of the posts.", kinds: ["seo_scan"] },
   { id: "ai_visibility", title: "AI visibility analyst", what: "Asks Google's AI the questions people ask about subscriptions and records whether subveris.com is cited. It only reads.", kinds: ["ai_visibility"] },
@@ -293,6 +293,7 @@ export function readiness(input: {
   speech: boolean;
   searchConsole: boolean;
   youtube: boolean;
+  instagram?: boolean;
   creatorTopics: number;
   replyTo: boolean;
 }): ReadinessItem[] {
@@ -302,6 +303,7 @@ export function readiness(input: {
     { label: "At least one social account connected", ok: input.social.length > 0, fix: "Connect LinkedIn, a Facebook Page or X under Integrations. Without one, posts wait for you to post them by hand.", required: true },
     { label: "Google Search Console", ok: input.searchConsole, fix: "Connect Google with Search Console access (Integrations), so topics follow what people search for.", required: false },
     { label: "YouTube (creator search)", ok: input.youtube && input.creatorTopics > 0, fix: input.youtube ? "Add creator search topics (Agents tab)." : "Connect Google with YouTube access (Integrations), and add creator search topics.", required: false },
+    { label: "Instagram (creator search)", ok: Boolean(input.instagram) && input.creatorTopics > 0, fix: input.instagram ? "Add creator search topics (Agents tab)." : "Connect Instagram (Integrations) with a business or creator account. The creator search then also finds Instagram creators through Google Search.", required: false },
     { label: "Replies from creators reach the AI", ok: input.replyTo, fix: "Set MARKETING_REPLY_TO to your Resend receiving address and turn on the email.received webhook event.", required: false },
     { label: "Reels (voice and video)", ok: input.speech && input.reels.length > 0, fix: input.speech ? "Connect a reel channel (Instagram, Facebook or YouTube) under Integrations." : "Reels need Gemini speech and Supabase storage.", required: false },
   ];

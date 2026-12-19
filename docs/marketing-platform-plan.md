@@ -386,7 +386,8 @@ X gets no reels. Setup: run the migration (it creates the bucket), deploy the `a
 
 What is possible through official channels only:
 - **YouTube**: the weekly creator scan (Agents) finds channels by topic. When a channel description lists a business email, it is stored on the lead.
-- **Instagram**: no search by topic exists for apps. On the Leads tab, "Instagram creators" looks up usernames you found (up to 10 at a time) through Business Discovery: followers, bio, website, and the business email in the bio. Only business and creator accounts can be looked up.
+- **Instagram**: Instagram has no search by topic for apps. The weekly creator search therefore asks Gemini with Google Search for public Instagram creator profiles on each search topic (up to 6 per topic, 15 per run), then checks every username through Instagram's Business Discovery API: followers, bio, website and the business email in the bio. Only business and creator accounts in the follower range become leads. instagram.com itself is never fetched and nobody gets a DM. Usernames the AI gets wrong simply fail the lookup. Needs Instagram connected (with instagram_manage_insights) and `GEMINI_API_KEY`; Meta may require app review before Business Discovery works for accounts other than your own.
+- On the Leads tab, "Instagram creators" still looks up usernames you found yourself (up to 10 at a time).
 - **TikTok**: there is no creator search or messaging API. Add TikTok creators by hand (Add a lead) with their business email.
 - **DMs**: Instagram, TikTok and X do not allow cold DMs from apps. Creators are contacted by email only.
 

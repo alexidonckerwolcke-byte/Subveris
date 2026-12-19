@@ -213,7 +213,7 @@ describe("influencer agent", () => {
     tables.marketing_leads.push({ id: "00000000-0000-4000-8000-0000000000ff", name: "Known", website: "https://www.youtube.com/channel/c5", status: "new" });
 
     const run = await call("POST", "/marketing/agents/run", { agent: "influencer" });
-    expect(run.body.run.summary).toMatchObject({ created: 2, outOfRange: 2, alreadyLeads: 1 });
+    expect(run.body.run.summary).toMatchObject({ created: 2, youtube: { created: 2, outOfRange: 2, alreadyLeads: 1 } });
     const leads = tables.marketing_leads.filter((row) => row.source === "youtube_api");
     expect(leads.map((row) => row.youtube_channel_id).sort()).toEqual(["c1", "c4"]);
     expect(leads[0]).toMatchObject({ kind: "creator", platform: "youtube", email: null, lawful_basis: "legitimate_interest", status: "new" });

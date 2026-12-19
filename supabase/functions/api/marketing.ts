@@ -155,6 +155,8 @@ import {
   replySubject,
   stripQuotedReply,
   threadHeaders,
+  buildInstagramDiscoveryPrompt,
+  instagramHandlesFromText,
 } from "./marketing-creators.ts";
 import {
   analyzeVisibility,
@@ -278,7 +280,7 @@ export const INTEGRATIONS: IntegrationSpec[] = [
   { provider: "linkedin", label: "LinkedIn (your profile)", canDo: "Publishes approved posts to your own LinkedIn profile.", cannotDo: "No people search and no messaging. Company Page posts need LinkedIn's Community Management approval.", needs: ["LinkedIn developer app with 'Sign In with LinkedIn using OpenID Connect' and 'Share on LinkedIn'"], secrets: ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "linkedin", scope: "w_member_social" },
   { provider: "bing_webmaster", label: "Bing Webmaster Tools", canDo: "Reads Bing search queries and clicks.", cannotDo: "Read only.", needs: ["Bing Webmaster API key"], secrets: ["BING_WEBMASTER_API_KEY"], availability: "built" },
   { provider: "facebook", label: "Facebook Page", canDo: "Publishes approved posts and reels to your Facebook Page.", cannotDo: "No user search, no messages and no posts in groups or on personal profiles. At most 30 reels a day.", needs: ["Meta app with Facebook Login (you need a role on the app; Development mode is enough for your own Page)", "Permissions pages_show_list, pages_read_engagement, pages_manage_posts"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "facebook", scope: "pages_manage_posts" },
-  { provider: "instagram", label: "Instagram", canDo: "Publishes approved reels to your Instagram professional account, and looks up creators by username (followers, bio, website and a business email from their bio) to add them as leads.", cannotDo: "No photo or text posts from Subveris, no search by topic (only by exact username), no personal accounts and no cold DMs.", needs: ["An Instagram business or creator account linked to your Facebook Page", "The same Meta app as Facebook, with instagram_basic, instagram_content_publish and instagram_manage_insights (Development mode is enough for your own account; looking up other accounts for real may need Meta's app review)"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "instagram", scope: "instagram_content_publish" },
+  { provider: "instagram", label: "Instagram", canDo: "Publishes approved reels to your Instagram professional account, and looks up creators by username (followers, bio, website and a business email from their bio) to add them as leads.", cannotDo: "No photo or text posts from Subveris, no personal accounts and no cold DMs. Instagram has no search by topic for apps: the creator search finds profiles through Google Search, then checks each one here by username.", needs: ["An Instagram business or creator account linked to your Facebook Page", "The same Meta app as Facebook, with instagram_basic, instagram_content_publish and instagram_manage_insights (Development mode is enough for your own account; looking up other accounts for real may need Meta's app review)"], secrets: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "instagram", scope: "instagram_content_publish" },
   { provider: "x", label: "X", canDo: "Publishes approved posts from your X account.", cannotDo: "No cold DMs, no following or liking. Each post costs X API credits.", needs: ["X developer app with OAuth 2.0 (type: Web App, confidential client)", "API credits on your X developer account"], secrets: ["X_CLIENT_ID", "X_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "x", scope: "tweet.write" },
   { provider: "tiktok", label: "TikTok", canDo: "Sends photo posts (brand slides and a caption) and reels to your TikTok inbox. You add the caption or a sound and tap Post in the app.", cannotDo: "TikTok leaves the final Post tap to you; no comments, no messages.", needs: ["TikTok developer app with Login Kit and the Content Posting API", "Your site's domain verified in the TikTok developer portal (for the slide images)"], secrets: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "tiktok", scope: "video.upload" },
   { provider: "reddit", label: "Reddit", canDo: "Kept manual: drafts only, you post them yourself.", cannotDo: "Automated promotion breaks subreddit rules; commercial API use needs Reddit's approval.", needs: ["Nothing: by hand only"], secrets: [], availability: "manual" },
@@ -867,6 +869,12 @@ async function integrationRows(db: any): Promise<Map<string, any>> {
   return new Map((data ?? []).map((row: any) => [row.provider, row]));
 }
 
+/** Instagram is connected with the permission to look up other professional accounts. */
+export function instagramLookupReady(rows: Map<string, any>): boolean {
+  const row = rows.get("instagram");
+  return row?.status === "connected" && Array.isArray(row.scopes) && row.scopes.includes("instagram_manage_insights");
+}
+
 function integrationList(ctx: MarketingContext, rows: Map<string, any>) {
   return INTEGRATIONS.map((spec) => integrationStatus(spec, rows.get(spec.connection ?? spec.provider) ?? null, ctx.configuredSecrets ?? []));
 }
@@ -1064,19 +1072,96 @@ export async function runSeoAgent(ctx: MarketingContext, trigger: "admin" | "sch
   return recordRun(ctx, "seo", trigger, "ok", { site: report.site, period: `${report.startDate} to ${report.endDate}`, rowsRead: report.rows.length, opportunities: found, alreadyQueued, created: created.length, aiDrafts, limitReached });
 }
 
+/** At most this many Instagram usernames are checked per creator search (each is one Business Discovery call). */
+export const INSTAGRAM_SCAN_MAX_LOOKUPS = 15;
+const INSTAGRAM_SCAN_PER_TOPIC = 6;
+
 export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin" | "schedule") {
   const now = nowOf(ctx);
   const setting = (await getSettings(ctx.db)).influencer;
   const config = readInfluencerConfig(await getAgentConfig(ctx.db, "influencer"));
   if (trigger === "schedule" && setting.mode === "manual") return recordRun(ctx, "influencer", trigger, "skipped", { reason: "Manual mode: this agent only runs when you press Run now." });
   if (!config.queries.length) return recordRun(ctx, "influencer", trigger, "skipped", { reason: "Add at least one search topic first." });
-  const { data: todayLeads, error: todayError } = await ctx.db.from("marketing_leads").select("id").eq("source", "youtube_api").gte("created_at", startOfUtcDay(now));
+  const { data: todayLeads, error: todayError } = await ctx.db.from("marketing_leads").select("id").in("source", ["youtube_api", "instagram_api"]).gte("created_at", startOfUtcDay(now));
   if (todayError) throw todayError;
-  const remaining = setting.dailyLimit - (todayLeads ?? []).length;
+  let remaining = setting.dailyLimit - (todayLeads ?? []).length;
   if (remaining <= 0) return recordRun(ctx, "influencer", trigger, "skipped", { reason: `The daily limit of ${setting.dailyLimit} new creator leads is reached.` });
-  if (!hasGoogleScope(await integrationRows(ctx.db), GOOGLE_SCOPES.youtube)) {
-    return recordRun(ctx, "influencer", trigger, "skipped", { reason: "Connect Google with YouTube access first (Integrations)." });
+  const rows = await integrationRows(ctx.db);
+  const youtubeReady = hasGoogleScope(rows, GOOGLE_SCOPES.youtube);
+  const instagramReady = instagramLookupReady(rows) && Boolean(ctx.llm?.research);
+  if (!youtubeReady && !instagramReady) {
+    return recordRun(ctx, "influencer", trigger, "skipped", { reason: "Connect Google with YouTube access, or Instagram (Integrations), so creators can be found." });
   }
+  const summary: Record<string, unknown> = { queries: config.queries.length };
+  if (youtubeReady) {
+    const youtube = await youtubeCreatorScan(ctx, config, remaining);
+    summary.youtube = youtube;
+    summary.created = youtube.created;
+    summary.withEmail = youtube.withEmail;
+    remaining -= youtube.created;
+  }
+  if (instagramReady && remaining > 0) {
+    const instagram = await instagramCreatorScan(ctx, config, remaining);
+    summary.instagram = instagram;
+    summary.created = Number(summary.created ?? 0) + instagram.added;
+    summary.withEmail = Number(summary.withEmail ?? 0) + instagram.withEmail;
+  }
+  const youtubeFailed = (summary.youtube as any)?.failed;
+  const instagramFailed = (summary.instagram as any)?.failed;
+  const failed = (!youtubeReady || youtubeFailed) && (!instagramReady || instagramFailed || !summary.instagram);
+  if (failed && !summary.created) return recordRun(ctx, "influencer", trigger, "failed", { ...summary, reason: youtubeFailed || instagramFailed || "The creator search failed." });
+  return recordRun(ctx, "influencer", trigger, "ok", summary);
+}
+
+/** Gemini with Google Search finds public Instagram profiles per topic; each one is checked through Instagram's own API. */
+async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<typeof readInfluencerConfig>, remaining: number) {
+  const topics = new Map<string, string>();
+  const failedTopics: string[] = [];
+  let failed: string | null = null;
+  for (const query of config.queries) {
+    if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS) break;
+    const answer = await generateResearch(ctx, buildInstagramDiscoveryPrompt(query, config.region), { purpose: "instagram_creator_search", agent: "influencer" });
+    if (!answer.ok) {
+      failedTopics.push(query);
+      // No AI left today, or search not available: the next topics fail the same way.
+      if (answer.status === 429 || answer.status === 503) {
+        failed = answer.error;
+        break;
+      }
+      continue;
+    }
+    // Profile links in the answer, and in the search results Google returned for it.
+    const resolved = answer.chunks.length ? await resolveGroundingUrls(answer.chunks, ctx.fetch ?? ((input, init) => fetch(input, init)), 10) : [];
+    const handles = instagramHandlesFromText([answer.text, ...resolved].join("\n"), INSTAGRAM_SCAN_PER_TOPIC);
+    for (const handle of handles) {
+      if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS) break;
+      if (!topics.has(handle)) topics.set(handle, query);
+    }
+  }
+  if (!topics.size) return { found: 0, checked: 0, added: 0, withEmail: 0, outOfRange: 0, notCreatorAccounts: 0, alreadyLeads: 0, failedTopics, failed: failed ?? (failedTopics.length ? "The Instagram search failed." : null) };
+  const results = await lookupInstagramCreators(ctx, Array.from(topics.keys()), {
+    range: { min: config.minSubscribers, max: config.maxSubscribers },
+    topics,
+    maxAdded: remaining,
+    agent: "influencer",
+  });
+  const count = (status: string) => results.filter((item) => item.status === status).length;
+  const lookupError = results.find((item) => item.status === "error")?.error ?? null;
+  return {
+    found: topics.size,
+    checked: results.length,
+    added: count("added"),
+    withEmail: results.filter((item) => item.status === "added" && item.email).length,
+    outOfRange: count("out_of_range"),
+    notCreatorAccounts: count("not_found"),
+    alreadyLeads: count("exists"),
+    failedTopics,
+    failed: lookupError && !count("added") ? lookupError : failed,
+  };
+}
+
+/** The YouTube Data API search by topic. */
+async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<typeof readInfluencerConfig>, remaining: number) {
   const candidates: any[] = [];
   const failedQueries: string[] = [];
   for (const query of config.queries) {
@@ -1086,7 +1171,7 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
     } catch (error) {
       if (!(error instanceof ConnectionError)) throw error;
       // Quota or expiry: stop instead of burning more quota.
-      if (!candidates.length) return recordRun(ctx, "influencer", trigger, "failed", { reason: error.message });
+      if (!candidates.length) return { channelsSeen: 0, outOfRange: 0, alreadyLeads: 0, created: 0, withEmail: 0, failedQueries: [query], failed: error.message };
       failedQueries.push(query);
       break;
     }
@@ -1132,7 +1217,7 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
     }
     await audit(ctx, "lead.created", "lead", data.id, { source: "youtube_api", agent: "influencer" });
   }
-  return recordRun(ctx, "influencer", trigger, "ok", { queries: config.queries.length, channelsSeen: new Set(candidates.map((item) => item.channelId)).size, outOfRange, alreadyLeads, created, withEmail, failedQueries });
+  return { channelsSeen: new Set(candidates.map((item) => item.channelId)).size, outOfRange, alreadyLeads, created, withEmail, failedQueries, failed: null as string | null };
 }
 
 function runAgent(ctx: MarketingContext, agent: RunnableAgent, trigger: "admin" | "schedule") {
@@ -1521,8 +1606,13 @@ async function retryInboundMessages(ctx: MarketingContext): Promise<number> {
 }
 
 /** Instagram usernames to creator leads, through Business Discovery. */
-async function lookupInstagramCreators(ctx: MarketingContext, handles: string[]) {
-  const results: Array<{ handle: string; status: "added" | "exists" | "not_found" | "error"; leadId?: string; email?: boolean; error?: string }> = [];
+async function lookupInstagramCreators(
+  ctx: MarketingContext,
+  handles: string[],
+  options: { range?: { min: number; max: number }; topics?: Map<string, string>; maxAdded?: number; agent?: string } = {},
+) {
+  const results: Array<{ handle: string; status: "added" | "exists" | "not_found" | "out_of_range" | "error"; leadId?: string; email?: boolean; error?: string }> = [];
+  let added = 0;
   const { data: known, error } = await ctx.db.from("marketing_leads").select("id, platform, handle, email");
   if (error) throw error;
   const byHandle = new Map<string, string>((known ?? []).filter((row: any) => row.platform === "instagram" && row.handle).map((row: any): [string, string] => [String(row.handle).replace(/^@/, "").toLowerCase(), String(row.id)]));
@@ -1532,6 +1622,7 @@ async function lookupInstagramCreators(ctx: MarketingContext, handles: string[])
       results.push({ handle, status: "exists", leadId: byHandle.get(handle) });
       continue;
     }
+    if (options.maxAdded !== undefined && added >= options.maxAdded) break;
     let found;
     try {
       found = await lookupInstagramCreator(connectionContext(ctx), handle);
@@ -1545,6 +1636,12 @@ async function lookupInstagramCreators(ctx: MarketingContext, handles: string[])
       results.push({ handle, status: "not_found" });
       continue;
     }
+    // The automatic search keeps the same follower range as the YouTube search; unknown counts are left out.
+    if (options.range && (found.followers === null || found.followers < options.range.min || found.followers > options.range.max)) {
+      results.push({ handle, status: "out_of_range" });
+      continue;
+    }
+    const topic = options.topics?.get(handle) ?? null;
     let email = findBusinessEmail(found.biography);
     if (email && (usedEmails.has(email) || (await suppressedSet(ctx.db, [email])).has(email))) email = null;
     const lead: LeadInput = {
@@ -1556,10 +1653,10 @@ async function lookupInstagramCreators(ctx: MarketingContext, handles: string[])
       handle: `@${found.username}`,
       audienceSize: found.followers,
       country: null,
-      topics: [],
+      topics: topic ? [topic.toLowerCase().slice(0, 60)] : [],
       source: "instagram_api",
       lawfulBasis: "legitimate_interest",
-      notes: `Looked up on Instagram (@${found.username}${found.mediaCount !== null ? `, ${found.mediaCount} posts` : ""}).${email ? " The email is the one in their public bio." : " No email in their bio: Instagram does not allow cold DMs from apps, so reach out by hand or find a business email."}${found.biography ? `\n\nBio: ${found.biography}` : ""}`.slice(0, 4000),
+      notes: `${topic ? `Found by the creator search on Google for "${topic}", then checked on Instagram. ` : ""}Looked up on Instagram (@${found.username}${found.mediaCount !== null ? `, ${found.mediaCount} posts` : ""}).${email ? " The email is the one in their public bio." : " No email in their bio: Instagram does not allow cold DMs from apps, so reach out by hand or find a business email."}${found.biography ? `\n\nBio: ${found.biography}` : ""}`.slice(0, 4000),
     };
     const { data: inserted, error: insertError } = await ctx.db.from("marketing_leads").insert({ ...leadRow(lead), created_by: ctx.userId }).select("id").single();
     if (insertError) {
@@ -1571,7 +1668,8 @@ async function lookupInstagramCreators(ctx: MarketingContext, handles: string[])
     }
     if (email) usedEmails.add(email);
     byHandle.set(handle, inserted.id);
-    await audit(ctx, "lead.created", "lead", inserted.id, { source: "instagram_api" });
+    added++;
+    await audit(ctx, "lead.created", "lead", inserted.id, { source: "instagram_api", ...(options.agent ? { agent: options.agent } : {}) });
     results.push({ handle, status: "added", leadId: inserted.id, email: Boolean(email) });
   }
   return results;
@@ -1971,6 +2069,7 @@ async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): P
     connectedChannels: connectedPublishers(rows).filter(isSocialChannel),
     searchConsole: hasGoogleScope(rows, GOOGLE_SCOPES.searchConsole),
     youtube: hasGoogleScope(rows, GOOGLE_SCOPES.youtube),
+    instagramCreators: instagramLookupReady(rows) && Boolean(ctx.llm?.research),
     influencerQueries: readInfluencerConfig(influencerConfig).queries.length,
     newsletterSetupMissing: [...emailSetupMissing(ctx, "newsletter"), ...(ctx.getUserEmail ? [] : ["(user emails cannot be read on this server)"])],
     subscribers: (subscribers.data ?? []).length,
@@ -2805,6 +2904,7 @@ async function teamPayload(ctx: MarketingContext) {
       speech: Boolean(ctx.llm?.speak) && Boolean(ctx.storage),
       searchConsole: state.searchConsole,
       youtube: state.youtube,
+      instagram: Boolean(state.instagramCreators),
       creatorTopics: state.influencerQueries,
       replyTo: Boolean(ctx.email?.replyTo),
     }),

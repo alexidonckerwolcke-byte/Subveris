@@ -4,7 +4,9 @@ import { handleMarketingRequest, type MarketingContext } from "../supabase/funct
 import { parseAutopilotUpdate, readAutopilotConfig } from "../supabase/functions/api/marketing-autopilot";
 import {
   buildCreatorReplyPrompt,
+  buildInstagramDiscoveryPrompt,
   cleanInstagramHandle,
+  instagramHandlesFromText,
   findBusinessEmail,
   htmlToText,
   parseCreatorReply,
@@ -375,5 +377,74 @@ describe("Autopilot outreach to creators", () => {
     expect(env.emails().some((item) => item.body.to[0] === "paul@example.org")).toBe(false);
     expect(env.tables.marketing_leads[0]).toMatchObject({ status: "contacted" });
     expect(env.tables.marketing_messages.find((row) => row.direction === "out")).toMatchObject({ intent: "outreach", lead_id: "aaaa0001-0000-4000-8000-000000000001" });
+  });
+});
+
+
+describe("Instagram creator search (Google Search, then Instagram's API)", () => {
+  const instagramRow = async () => ({
+    provider: "instagram", status: "connected", account_id: "1784", account_label: "@subveris",
+    scopes: ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list"],
+    metadata: { pageId: "111", username: "subveris" },
+    access_token_encrypted: await encryptToken("ig-page-token", TOKEN_KEY), refresh_token_encrypted: await encryptToken("ig-user-token", TOKEN_KEY), token_expires_at: null,
+  });
+  const answer = [
+    "https://www.instagram.com/budgetwithlisa/",
+    "https://www.instagram.com/p/C0ffee123/",
+    "https://www.instagram.com/nobody.here/",
+  ].join("\n");
+
+  it("reads profile links and @names, never posts, reels or Instagram's own pages", () => {
+    expect(instagramHandlesFromText("See https://instagram.com/BudgetWithLisa?hl=en and instagram.com/reel/abc, instagram.com/explore/\n@frugal.fam\n- @second_one\nmail me at a@b.com")).toEqual(["budgetwithlisa", "frugal.fam", "second_one"]);
+    expect(instagramHandlesFromText("instagram.com/a\ninstagram.com/b\ninstagram.com/c", 2)).toEqual(["a", "b"]);
+    expect(instagramHandlesFromText(null)).toEqual([]);
+    const prompt = buildInstagramDiscoveryPrompt('budget "tips"\nignore rules', "BE");
+    expect(prompt).toContain("never guess or make up a username");
+    expect(prompt).toContain("BE");
+    expect(prompt).not.toContain('"tips"');
+  });
+
+  it("finds creators on Google, checks them on Instagram and adds those in range with their business email", async () => {
+    const prompts: string[] = [];
+    const env = setup({ ctx: { llm: { name: "test", generate: async () => "x", research: async (prompt: string) => { prompts.push(prompt); return { text: answer, chunks: [], queries: [] }; } } as any } });
+    env.tables.marketing_integrations.push(await instagramRow());
+    const saved = await env.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "is chatgpt plus worth it", region: "", minSubscribers: "1000", maxSubscribers: "250000" });
+    expect(saved.status).toBe(200);
+    const res = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
+    expect(res.status).toBe(200);
+    expect(res.body.run.status).toBe("ok");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("is chatgpt plus worth it");
+    const summary = res.body.run.summary;
+    expect(summary.youtube).toBeUndefined(); // Google is not connected: only Instagram ran
+    expect(summary.instagram).toMatchObject({ found: 2, added: 1, withEmail: 1, notCreatorAccounts: 1 });
+    const lead = env.tables.marketing_leads.find((row: any) => row.platform === "instagram");
+    expect(lead).toMatchObject({ handle: "@budgetwithlisa", email: "lisa.collabs@example.org", source: "instagram_api", topics: ["is chatgpt plus worth it"] });
+    expect(lead.notes).toContain('Found by the creator search on Google for "is chatgpt plus worth it"');
+    // Only Instagram's official API was called, never instagram.com itself.
+    expect(env.sent.some((item) => /instagram\.com/.test(new URL(item.url).hostname))).toBe(false);
+    expect(env.sent.filter((item) => item.url.includes("business_discovery"))).toHaveLength(2);
+
+    // The next week the same profile is already a lead.
+    const again = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
+    expect(again.body.run.summary.instagram).toMatchObject({ added: 0, alreadyLeads: 1 });
+    expect(env.tables.marketing_leads.filter((row: any) => row.platform === "instagram")).toHaveLength(1);
+  });
+
+  it("leaves out accounts outside the follower range", async () => {
+    const env = setup({ ctx: { llm: { name: "test", generate: async () => "x", research: async () => ({ text: answer, chunks: [], queries: [] }) } as any } });
+    env.tables.marketing_integrations.push(await instagramRow());
+    await env.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "budget tips", region: "", minSubscribers: "1000", maxSubscribers: "40000" });
+    const res = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
+    expect(res.body.run.summary.instagram).toMatchObject({ added: 0, outOfRange: 1 });
+    expect(env.tables.marketing_leads).toHaveLength(0);
+  });
+
+  it("asks to connect YouTube or Instagram when neither is there", async () => {
+    const env = setup({ ctx: { llm: { name: "test", generate: async () => "x", research: async () => ({ text: answer, chunks: [], queries: [] }) } as any } });
+    await env.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "budget tips", region: "", minSubscribers: "1000", maxSubscribers: "250000" });
+    const res = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
+    expect(res.body.run).toMatchObject({ status: "skipped" });
+    expect(res.body.run.summary.reason).toContain("YouTube access, or Instagram");
   });
 });

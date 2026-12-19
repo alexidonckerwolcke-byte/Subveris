@@ -1495,7 +1495,17 @@ function runSummary(run: { status: string; summary: Record<string, any> }, agent
   const summary = run.summary ?? {};
   if (run.status !== "ok") return summary.reason ?? "";
   if (agent === "seo") return `${summary.created ?? 0} new suggestions from ${summary.opportunities ?? 0} opportunities (${summary.alreadyQueued ?? 0} already in the queue)${summary.aiDrafts ? `, ${summary.aiDrafts} with an AI rewrite` : ""}.`;
-  return `${summary.created ?? 0} new creator leads; ${summary.alreadyLeads ?? 0} already known, ${summary.outOfRange ?? 0} outside the subscriber range or with hidden counts.${summary.failedQueries?.length ? ` Stopped early at "${summary.failedQueries[0]}" (YouTube refused).` : ""}`;
+  // Older runs kept the YouTube numbers at the top level; newer runs have a youtube and an instagram part.
+  const youtube = summary.youtube ?? (summary.channelsSeen !== undefined ? summary : null);
+  const instagram = summary.instagram ?? null;
+  const parts: string[] = [];
+  if (youtube) {
+    parts.push(`YouTube: ${youtube.created ?? 0} new, ${youtube.alreadyLeads ?? 0} already known, ${youtube.outOfRange ?? 0} outside the subscriber range or hidden.${youtube.failed ? ` ${youtube.failed}` : youtube.failedQueries?.length ? ` Stopped early at "${youtube.failedQueries[0]}" (YouTube refused).` : ""}`);
+  }
+  if (instagram) {
+    parts.push(`Instagram: ${instagram.found ?? 0} profiles found on Google, ${instagram.added ?? 0} new (${instagram.withEmail ?? 0} with a business email), ${instagram.outOfRange ?? 0} outside the follower range, ${instagram.notCreatorAccounts ?? 0} not a business or creator account, ${instagram.alreadyLeads ?? 0} already known.${instagram.failed ? ` ${instagram.failed}` : ""}`);
+  }
+  return parts.length ? parts.join(" ") : `${summary.created ?? 0} new creator leads.`;
 }
 
 function Agents({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
@@ -1555,24 +1565,24 @@ function Agents({ userId, say, refreshAll }: { userId: string; say: (text: strin
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="text-base"><Bot className="mr-2 inline h-4 w-4" />Creator agent (YouTube)</CardTitle>
+            <CardTitle className="text-base"><Bot className="mr-2 inline h-4 w-4" />Creator agent (YouTube and Instagram)</CardTitle>
             <Button size="sm" disabled={run.isPending} onClick={() => run.mutate("influencer")}><Play className="mr-2 h-4 w-4" />{run.isPending && run.variables === "influencer" ? "Running…" : "Run now"}</Button>
           </div>
           <CardDescription>
-            Searches YouTube for channels on your topics and adds new ones in the subscriber range to Leads, scored. It never contacts anyone: the API gives no email addresses.
+            Searches YouTube for channels on your topics and, when Instagram is connected, finds Instagram creators on the same topics through Google Search and checks each one on Instagram. New creators in the follower range go to Leads, scored, with the business email from their channel description or bio. This search sends nothing; emails go out from Autopilot or your approvals.
             Mode: {MODE_LABELS[data.influencer.mode]}, up to {data.influencer.dailyLimit} new leads a day.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); saveConfig.mutate(); }}>
             <div className="space-y-1 sm:col-span-2">
-              <Label htmlFor="agent-topics">Search topics, one per line (at most 5; each costs YouTube quota)</Label>
+              <Label htmlFor="agent-topics">Search topics, one per line (at most 5; used for YouTube and Instagram)</Label>
               <Textarea id="agent-topics" rows={4} placeholder={"budget tips\ngeld besparen\nfrugal living"} value={topics ?? config.queries.join("\n")} onChange={(event) => setTopics(event.target.value)} />
             </div>
             <Field label="Country (2 letters, optional)" value={region ?? (config.region ?? "")} onChange={setRegion} />
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Min subscribers" inputMode="numeric" value={minSubs ?? String(config.minSubscribers)} onChange={setMinSubs} />
-              <Field label="Max subscribers" inputMode="numeric" value={maxSubs ?? String(config.maxSubscribers)} onChange={setMaxSubs} />
+              <Field label="Min subscribers / followers" inputMode="numeric" value={minSubs ?? String(config.minSubscribers)} onChange={setMinSubs} />
+              <Field label="Max subscribers / followers" inputMode="numeric" value={maxSubs ?? String(config.maxSubscribers)} onChange={setMaxSubs} />
             </div>
             <div className="sm:col-span-2">
               <Button type="submit" variant="outline" size="sm" disabled={saveConfig.isPending || (topics === null && region === null && minSubs === null && maxSubs === null)}>{saveConfig.isPending ? "Saving…" : "Save search"}</Button>
