@@ -22,6 +22,7 @@ import type { LimitAdvice } from "./marketing-reports.ts";
 import { CHANNEL_LABELS, cleanChannels, SOCIAL_CHANNELS, type SocialChannel } from "./marketing-social.ts";
 import { cleanPageTopics, cleanQuestions, DEFAULT_VISIBILITY_QUESTIONS, SEO_PAGE_LIMITS, VISIBILITY_LIMITS } from "./marketing-seo-pages.ts";
 import { cleanInstructions, VOICE_LIMITS } from "./marketing-voice.ts";
+import { pickLearnedTopic, type PostStat, type TopicStat } from "./marketing-learning.ts";
 import { cleanReelChannels, REEL_CHANNEL_LABELS, REEL_CHANNELS, type ReelChannel } from "./marketing-reels.ts";
 
 export const AUTOPILOT_DEFAULT_TOPICS = [
@@ -92,6 +93,34 @@ export interface AutopilotConfig {
   autoOutreach: boolean;
   /** Replies from creators are answered by AI without approval (money and contracts always go to the founder). */
   creatorReplies: boolean;
+  /** "Run everything by itself" is on: set by the switch, which also keeps the earlier settings to go back to. */
+  fullAuto: boolean;
+  /** Why a safety stop turned something off, newest first (at most 10). */
+  guardNotes: Array<{ key: "outreach" | "newsletter"; reason: string; at: string }>;
+  /** The settings from before "run everything by itself" was turned on, to go back to. */
+  backup: { config: Record<string, unknown>; modes: Record<string, string> } | null;
+}
+
+function cleanBackup(value: unknown): AutopilotConfig["backup"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (!raw.config || typeof raw.config !== "object" || Array.isArray(raw.config)) return null;
+  if (!raw.modes || typeof raw.modes !== "object" || Array.isArray(raw.modes)) return null;
+  const modes: Record<string, string> = {};
+  for (const [agent, mode] of Object.entries(raw.modes as Record<string, unknown>)) {
+    if (mode === "manual" || mode === "approval" || mode === "automatic") modes[agent] = mode;
+  }
+  // The earlier settings never carry their own backup.
+  const { backup: _ignored, ...config } = raw.config as Record<string, unknown>;
+  return { config, modes };
+}
+
+function cleanGuardNotes(value: unknown): AutopilotConfig["guardNotes"] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item: any) => item && (item.key === "outreach" || item.key === "newsletter") && typeof item.reason === "string" && typeof item.at === "string")
+    .slice(0, 10)
+    .map((item: any) => ({ key: item.key, reason: String(item.reason).slice(0, 300), at: String(item.at).slice(0, 40) }));
 }
 
 function intIn(value: unknown, range: { min: number; max: number; default: number }): number {
@@ -140,6 +169,9 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
     reelChannels: cleanReelChannels(raw.reelChannels),
     autoOutreach: raw.autoOutreach === true,
     creatorReplies: raw.creatorReplies === true,
+    fullAuto: raw.fullAuto === true,
+    guardNotes: cleanGuardNotes(raw.guardNotes),
+    backup: cleanBackup(raw.backup),
   };
 }
 
@@ -147,7 +179,7 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
 export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): { ok: true; value: AutopilotConfig } | { ok: false; error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "Send the settings to change" };
   const input = body as Record<string, unknown>;
-  const next: AutopilotConfig = { ...current, topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions], instructions: [...current.instructions], reelChannels: [...current.reelChannels] };
+  const next: AutopilotConfig = { ...current, guardNotes: [...current.guardNotes], topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions], instructions: [...current.instructions], reelChannels: [...current.reelChannels] };
   for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility", "reels", "autoOutreach", "creatorReplies"] as const) {
     if (key in input) {
       if (typeof input[key] !== "boolean") return { ok: false, error: `${key} must be true or false` };
@@ -290,6 +322,12 @@ export interface AutopilotState {
   unrenderedReels: number;
   /** Reel channels whose account is connected. */
   connectedReelChannels: ReelChannel[];
+  /** Measured results per topic of earlier posts (empty: no learning yet). */
+  topicStats?: TopicStat[];
+  /** How the topics of earlier Autopilot posts were picked, newest first. */
+  recentPicks?: Array<string | null>;
+  /** Earlier Autopilot posts with their measured visits and sign-ups. */
+  posts?: PostStat[];
 }
 
 export type AutopilotTaskKind =
@@ -322,6 +360,9 @@ export interface PlannedTask {
   questions?: string[];
   /** AI calls the task may use. */
   aiCalls: number;
+  /** How the topic was picked (learning), and why. */
+  pick?: string;
+  pickWhy?: string;
 }
 
 export interface SkippedTask {
@@ -358,6 +399,18 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
   const { config, now, modes } = state;
   const wanted: PlannedTask[] = [];
   const skipped: SkippedTask[] = [];
+  const picked: { value: { topic: string; pick: string; why: string } | null } = { value: null };
+  const chooseTopic = () => {
+    picked.value ??= pickLearnedTopic({
+      topics: config.topics.length ? config.topics : AUTOPILOT_DEFAULT_TOPICS,
+      searchQueries: state.searchQueries,
+      stats: state.topicStats ?? [],
+      recentTopics: state.recentTopics,
+      recentPicks: state.recentPicks ?? [],
+      now,
+    });
+    return picked.value;
+  };
   const skip = (kind: AutopilotTaskKind, reason: string, blocker = false) => skipped.push({ kind, reason, blocker });
   const noAi = "AI drafts are off: set the GEMINI_API_KEY secret in Supabase.";
 
@@ -385,7 +438,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
         ? `${waiting} earlier ${label} posts still wait for your approval. Approve or reject them, or set the Social agent to Automatic.`
         : `${waiting} ${label} posts wait for you to post them by hand. Connect ${label} (Integrations) so Autopilot can ${channel === "tiktok" ? "send them to your TikTok inbox" : "publish them itself"}.`, true);
     } else {
-      topic ??= pickTopic(config.topics, state.searchQueries, state.recentTopics);
+      topic ??= chooseTopic().topic;
       const publish = connected && modes.social === "automatic";
       const week = `Posting day (${config.postsPerWeek} a week).`;
       wanted.push({
@@ -394,6 +447,8 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
         channel,
         topic,
         publish,
+        pick: chooseTopic().pick,
+        pickWhy: chooseTopic().why,
         reason: publish
           ? channel === "tiktok"
             ? `${week} TikTok is connected and the Social agent is on Automatic, so the slides and caption go to your TikTok inbox. You add a sound and tap Post in the app.`
@@ -419,7 +474,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
   else if (reelsThisWeek >= config.reelsPerWeek) skip("reel", `This week's ${config.reelsPerWeek === 1 ? "reel is" : `${config.reelsPerWeek} reels are`} done.`);
   else if (sinceReel !== null && sinceReel < reelGap - 0.25) skip("reel", `The last reel was made ${Math.floor(sinceReel)} ${Math.floor(sinceReel) === 1 ? "day" : "days"} ago; reels are spread over the week.`);
   else {
-    topic ??= pickTopic(config.topics, state.searchQueries, state.recentTopics);
+    topic ??= chooseTopic().topic;
     const connected = config.reelChannels.filter((channel) => state.connectedReelChannels.includes(channel));
     const publish = connected.length > 0 && modes.social === "automatic";
     const where = config.reelChannels.map((channel) => REEL_CHANNEL_LABELS[channel]).join(", ");
@@ -428,6 +483,8 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
       agent: "social",
       topic,
       publish,
+      pick: chooseTopic().pick,
+      pickWhy: chooseTopic().why,
       reason: publish
         ? `${config.reelsPerWeek} ${config.reelsPerWeek === 1 ? "reel" : "reels"} a week. Once the video is rendered it goes to ${connected.map((channel) => REEL_CHANNEL_LABELS[channel]).join(", ")} by itself${connected.length < config.reelChannels.length ? "; the other channels are not connected, so you post it there by hand" : ""}.`
         : `${config.reelsPerWeek} ${config.reelsPerWeek === 1 ? "reel" : "reels"} a week for ${where}. ${connected.length ? "The Social agent is on Approval, so the video waits for you." : "No reel channel is connected, so you download the video and post it yourself."}`,
@@ -447,14 +504,15 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     skip("newsletter", `The last newsletter went out ${Math.floor(sinceNewsletter)} days ago. Next one from ${next}.`);
   } else if (!state.llm) skip("newsletter", noAi, true);
   else {
-    const send = config.autoNewsletter && state.newsletterEverSent;
+    // "Run everything by itself" also sends the first newsletter (only to people who opted in).
+    const send = config.autoNewsletter && (state.newsletterEverSent || config.fullAuto);
     wanted.push({
       kind: "newsletter",
       agent: "email",
       topic: pickTopic(config.topics, [], state.recentTopics),
       send,
       reason: send
-        ? `${state.subscribers} subscribers and the last newsletter is ${sinceNewsletter === null ? "long" : Math.floor(sinceNewsletter) + " days"} ago. You sent one before, so this one goes out by itself.`
+        ? `${state.subscribers} subscribers and the last newsletter is ${sinceNewsletter === null ? "long" : Math.floor(sinceNewsletter) + " days"} ago. ${state.newsletterEverSent ? "You sent one before" : "Everything runs by itself"}, so this one goes out by itself.`
         : state.newsletterEverSent
           ? "Time for a newsletter. Sending without you is off, so it waits for your approval."
           : "Time for a newsletter. The first one always waits for you: approve it and send it yourself once.",
@@ -565,7 +623,7 @@ export function needsYouTotal(needs: NeedsYou): number {
 }
 
 /** The daily email: what Autopilot did and what waits for the admin. */
-export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome[]; blockers: SkippedTask[]; needs: NeedsYou }, appOrigin: string): { subject: string; text: string; html: string } {
+export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome[]; blockers: SkippedTask[]; needs: NeedsYou; stops?: string[]; pauseUrl?: string | null }, appOrigin: string): { subject: string; text: string; html: string } {
   const origin = appOrigin.replace(/\/+$/, "");
   const done = input.outcomes.filter((item) => item.status === "done");
   const waiting = input.outcomes.filter((item) => item.status === "waiting");
@@ -573,6 +631,12 @@ export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome
   const needCount = needsYouTotal(input.needs);
   const subject = `Subveris Autopilot ${input.day}: ${done.length} done, ${needCount} ${needCount === 1 ? "item needs" : "items need"} you`;
   const lines: string[] = [];
+  if (input.stops?.length) {
+    lines.push("Safety stops today:");
+    for (const stop of input.stops) lines.push(`- ${stop}`);
+    lines.push("Turn it back on under Marketing > Team when you have checked it.");
+    lines.push("");
+  }
   lines.push(`What Autopilot did on ${input.day}:`);
   if (!done.length && !waiting.length && !failed.length) lines.push("- Nothing was due today.");
   for (const item of done) lines.push(`- ${TASK_LABELS[item.kind]}: ${item.note}${item.url ? ` (${item.url})` : ""}`);
@@ -602,6 +666,10 @@ export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome
   lines.push("");
   lines.push(`Open the approvals: ${origin}/marketing?tab=approvals`);
   lines.push("");
+  if (input.pauseUrl) {
+    lines.push(`Something looks wrong? Stop all marketing with one click: ${input.pauseUrl}`);
+    lines.push("");
+  }
   lines.push("You get this email because Autopilot is on and you are a Subveris marketing admin. Turn the daily email off, or stop Autopilot, under Marketing > Autopilot.");
   const text = lines.join("\n");
   const link = `${origin}/marketing?tab=approvals`;
@@ -609,7 +677,11 @@ export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome
 <div style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;padding:24px">
 ${text
   .split("\n\n")
-  .map((block) => `<p style="margin:0 0 16px;font-size:14px;line-height:1.6">${escapeHtml(block).replace(/\n/g, "<br>").replace(escapeHtml(link), `<a href="${escapeHtml(link)}" style="color:#2563eb">${escapeHtml(link)}</a>`)}</p>`)
+  .map((block) => {
+    let html = escapeHtml(block).replace(/\n/g, "<br>").replace(escapeHtml(link), `<a href="${escapeHtml(link)}" style="color:#2563eb">${escapeHtml(link)}</a>`);
+    if (input.pauseUrl) html = html.replace(escapeHtml(input.pauseUrl), `<a href="${escapeHtml(input.pauseUrl)}" style="color:#b91c1c">${escapeHtml(input.pauseUrl)}</a>`);
+    return `<p style="margin:0 0 16px;font-size:14px;line-height:1.6">${html}</p>`;
+  })
   .join("\n")}
 </div></body></html>`;
   return { subject: subject.slice(0, 200), text, html };

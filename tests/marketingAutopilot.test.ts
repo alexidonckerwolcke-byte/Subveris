@@ -73,6 +73,7 @@ describe("Autopilot settings", () => {
       postsPerWeek: 3, newsletterEveryDays: 28, aiCallsPerRun: 8, language: "en", topics: [], channels: ["linkedin"],
       seoPages: false, seoPagesPerWeek: 2, pageTopics: [], aiVisibility: false, visibilityQuestions: [], instructions: [],
       reels: false, reelsPerWeek: 2, reelChannels: ["tiktok", "youtube"], autoOutreach: false, creatorReplies: false,
+      fullAuto: false, guardNotes: [], backup: null,
     });
     // Out-of-range stored values fall back to the defaults.
     expect(readAutopilotConfig({ postsPerWeek: 50, newsletterEveryDays: 2, language: "de" })).toMatchObject({ postsPerWeek: 3, newsletterEveryDays: 28, language: "en" });

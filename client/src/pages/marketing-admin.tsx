@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth-context";
 import { usePageMeta } from "@/lib/usePageMeta";
+import { TeamPanel } from "@/components/marketing/team-panel";
 
 const AGENTS = ["content", "social", "seo", "leads", "influencer", "email"] as const;
 const AGENT_LABELS: Record<string, string> = {
@@ -94,7 +95,7 @@ export default function MarketingAdminPage() {
   const queryClient = useQueryClient();
   const [initialTab] = useState(() => {
     const tab = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
-    return tab && ["overview", "autopilot", "phone", "results", "leads", "approvals", "content", "agents", "email", "analytics", "integrations", "settings", "audit"].includes(tab) ? tab : "overview";
+    return tab && ["team", "overview", "autopilot", "phone", "results", "leads", "approvals", "content", "agents", "email", "analytics", "integrations", "settings", "audit", "pilot"].includes(tab) ? tab : "team";
   });
   const [tab, setTab] = useState(initialTab);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(() => {
@@ -164,6 +165,7 @@ export default function MarketingAdminPage() {
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
         <TabsList className="flex h-auto flex-wrap justify-start">
+          <TabsTrigger value="team">Team</TabsTrigger>
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="autopilot">Autopilot</TabsTrigger>
           <TabsTrigger value="phone">Phone</TabsTrigger>
@@ -180,6 +182,7 @@ export default function MarketingAdminPage() {
           <TabsTrigger value="pilot">Research pilot</TabsTrigger>
         </TabsList>
 
+        <TabsContent value="team"><TeamPanel userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
         <TabsContent value="overview"><Overview data={data} loading={overview.isLoading} /></TabsContent>
         <TabsContent value="autopilot"><AutopilotPanel userId={user.id} say={say} refreshAll={refreshAll} openTab={(next) => { setTab(next); window.scrollTo({ top: 0 }); }} /></TabsContent>
         <TabsContent value="phone"><PhonePanel userId={user.id} say={say} /></TabsContent>

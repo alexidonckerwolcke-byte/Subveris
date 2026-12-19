@@ -2142,7 +2142,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
       // marketing.ts checks each of them.
       const isAdminRenewalRoute = pathname === "/admin/renewal-checks" || pathname === "/admin/intelligence-alerts" ||
         pathname === "/marketing/jobs/publish-due" || pathname === "/marketing/jobs/agents" ||
-        pathname === "/marketing/unsubscribe" || pathname === "/marketing/webhooks/resend" ||
+        pathname === "/marketing/unsubscribe" || pathname === "/marketing/stop" || pathname === "/marketing/webhooks/resend" ||
         pathname === "/marketing/jobs/weekly-report" || pathname === "/marketing/jobs/autopilot" || pathname === "/marketing/visit" ||
         pathname === "/marketing/jobs/seo-pages/next" || pathname === "/marketing/jobs/seo-pages/report";
       if (!userId && !isPublicSecurityRoute && !isExtensionSessionRoute && !isAdminRenewalRoute) {

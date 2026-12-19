@@ -407,3 +407,23 @@ Setup:
 4. On the Resend webhook that already points to `.../marketing/webhooks/resend`, also tick the `email.received` event. If you make a new webhook instead, put its signing secret in `RESEND_WEBHOOK_SECRET`.
 5. Deploy the `api` function and turn on the two settings under Autopilot when you are ready.
 
+
+## 17. The Team tab: everything by itself
+
+`/marketing` now opens on **Team**. It shows each agent as a member of a team (head of marketing, social media manager, video producer, newsletter editor, creator partnerships, SEO writer, SEO analyst, AI visibility analyst, analyst): what it does, when it runs, what it is doing now, what it did last, its results over 30 days, and what to fix when it is blocked. Code: `marketing-team.ts` (roster, switch, safety stops; pure), `marketing-learning.ts` (learning; pure), the Team part of `marketing.ts`, and `client/src/components/marketing/team-panel.tsx`.
+
+**One switch: "Run everything by itself".** Turning it on stores your current Autopilot settings and agent modes, then turns on Autopilot with posts (at least 3 a week on every connected channel), the newsletter (also the first one), new guide pages, the AI visibility check, reels when possible, creator emails and creator replies. The Social agent goes to Automatic when a channel is connected; the others leave Manual. Turning it off brings back the stored settings. Nothing else is needed: the scheduled GitHub workflows run the work every day.
+
+**Learning from earlier posts.** Each post carries its own tracking tag, so visits and sign-ups are counted per post (90 days). Topics are scored by sign-ups and visits per post:
+- a topic with at least 5 visits or a sign-up comes back after 14 days, at most one post in three;
+- a topic with no visits after 3 posts is rested;
+- otherwise new search terms and new topics are tried, oldest first.
+The prompt gets a short note of what worked and what did not, plus the best earlier post on that channel as an example not to copy. The newsletter gets the same notes. The Team tab shows the table "What the team learned". Only measured visits and sign-ups count; nothing is guessed.
+
+**Safety stops** (checked before every run): creator emails stop after one spam complaint in 14 days or three bounces in 7 days; the newsletter stops after two complaints in 14 days, or when unsubscribes since the last newsletter reach 3 or 5% of the recipients. A stop turns off only that part, is logged, sent as a decision, and listed in the daily email.
+
+**Stop link.** The daily email has a signed link (valid 45 days) to `/marketing/stop`, a page with one button that sets Stop everything. No login needed; the link only stops, it never starts anything.
+
+**What stays with you:** the final Post tap on TikTok (platform rule), creators without a public business email, money and contract questions, and suggestions for existing pages.
+
+No migration is needed: the switch, the stored settings and the safety notes live inside the existing `autopilot` config row.

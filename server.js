@@ -48,7 +48,7 @@ const APP_SHELL_ROUTES = new Set([
   // Research pilot: invitation link for participants (noindex shell; the API checks consent).
   '/pilot',
   // Admin-only marketing workspace (noindex shell; the API checks MARKETING_ADMIN_USER_IDS).
-  '/marketing', '/marketing/oauth/callback',
+  '/marketing', '/marketing/oauth/callback', '/marketing/stop',
   // Unsubscribe page linked from marketing emails (noindex shell; the token is checked by the API).
   '/email/unsubscribe',
 ]);

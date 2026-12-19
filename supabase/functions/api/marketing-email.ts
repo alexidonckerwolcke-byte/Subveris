@@ -87,6 +87,32 @@ export async function verifyMarketingUnsubscribeToken(token: unknown, secret: st
   }
 }
 
+// Stop-marketing links in the admin's daily email: HMAC over {v, k: "stop", exp}.
+// The link opens a confirm page; only its button stops anything, so mail
+// scanners that open links cannot stop marketing by accident.
+export const MARKETING_STOP_TTL_SECONDS = 45 * 24 * 60 * 60;
+
+export async function createMarketingStopToken(secret: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<string> {
+  if (!unsubscribeSecretUsable(secret)) throw new Error("UNSUBSCRIBE_TOKEN_SECRET must be at least 32 bytes.");
+  const payload = base64UrlEncode(utf8(JSON.stringify({ v: 1, k: "stop", exp: nowSeconds + MARKETING_STOP_TTL_SECONDS })));
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(secret), utf8(payload)));
+  return `${payload}.${base64UrlEncode(signature)}`;
+}
+
+export async function verifyMarketingStopToken(token: unknown, secret: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<boolean> {
+  if (typeof token !== "string" || token.length > 1024 || !unsubscribeSecretUsable(secret)) return false;
+  const [payload, signature, extra] = token.split(".");
+  if (!payload || !signature || extra !== undefined) return false;
+  try {
+    const valid = await crypto.subtle.verify("HMAC", await hmacKey(secret), base64UrlDecode(signature), utf8(payload));
+    if (!valid) return false;
+    const claims = JSON.parse(new TextDecoder().decode(base64UrlDecode(payload)));
+    return claims?.v === 1 && claims.k === "stop" && Number.isSafeInteger(claims.exp) && claims.exp > nowSeconds;
+  } catch {
+    return false;
+  }
+}
+
 export async function unsubscribeLinks(email: string, secret: string, appOrigin: string, apiBaseUrl: string) {
   const token = await createMarketingUnsubscribeToken(email, secret);
   const page = `${appOrigin.replace(/\/+$/, "")}/email/unsubscribe?token=${encodeURIComponent(token)}`;

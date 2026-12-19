@@ -1,0 +1,377 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, CheckCircle2, CircleDashed, CirclePause, Play, RotateCw, ShieldAlert, XCircle } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
+import { apiRequest } from "@/lib/queryClient";
+
+type MemberState = "working" | "waiting" | "blocked" | "off" | "problem";
+
+type Member = {
+  id: string;
+  title: string;
+  what: string;
+  when: string;
+  state: MemberState;
+  status: string;
+  last: { note: string; at: string } | null;
+  fix: string[];
+  results: { created: number; published: number; visits: number; signups: number; emails: number };
+};
+
+type TeamData = {
+  fullAuto: boolean;
+  enabled: boolean;
+  hold: boolean;
+  canGoBack: boolean;
+  team: Member[];
+  readiness: Array<{ label: string; ok: boolean; fix: string; required: boolean }>;
+  learning: {
+    posts: number;
+    measured: number;
+    topics: Array<{ topic: string; posts: number; visits: number; signups: number; lastUsedAt: string; channels: string[] }>;
+    notes: string | null;
+  };
+  safety: { stops: Array<{ key: string; reason: string; at: string }>; alwaysWithYou: string[] };
+  activity: Array<{ at: string; member: string; status: string; note: string }>;
+  lastRun: { at: string; status: string; error: string | null } | null;
+  schedule: string;
+};
+
+const STATE_STYLE: Record<MemberState, { label: string; tone: string }> = {
+  working: { label: "Working today", tone: "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300" },
+  waiting: { label: "Not due today", tone: "border-border bg-muted text-muted-foreground" },
+  blocked: { label: "Needs a setup step", tone: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300" },
+  off: { label: "Off", tone: "border-border bg-muted text-muted-foreground" },
+  problem: { label: "Problem", tone: "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-300" },
+};
+
+const ACTIVITY_STYLE: Record<string, string> = {
+  done: "text-emerald-700 dark:text-emerald-400",
+  waiting: "text-muted-foreground",
+  failed: "text-red-700 dark:text-red-400",
+  stopped: "text-amber-700 dark:text-amber-400",
+};
+
+function when(value: string | null | undefined) {
+  if (!value) return "-";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "-" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
+function errorText(error: unknown, fallback: string) {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+function topicLabel(topic: { posts: number; visits: number; signups: number }) {
+  if (topic.signups > 0 || topic.visits >= 5) return { text: "Works: comes back", tone: "text-emerald-700 dark:text-emerald-400" };
+  if (topic.posts >= 3 && topic.visits === 0) return { text: "Rested: no visits", tone: "text-muted-foreground" };
+  return { text: "Still testing", tone: "text-muted-foreground" };
+}
+
+export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
+  const queryClient = useQueryClient();
+  const [confirmOn, setConfirmOn] = useState(false);
+  const team = useQuery<TeamData>({
+    queryKey: ["/api/marketing/team", userId],
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/team")).json(),
+    retry: false,
+  });
+  const update = (data: TeamData) => {
+    queryClient.setQueryData(["/api/marketing/team", userId], data);
+    refreshAll();
+  };
+  const fullAuto = useMutation({
+    mutationFn: async (on: boolean) => (await apiRequest("POST", "/api/marketing/team/full-auto", { on })).json(),
+    onSuccess: (data: TeamData, on) => {
+      update(data);
+      say(on ? "Everything now runs by itself. You get one email a day with what the team did." : "Back to your earlier settings.");
+    },
+    onError: (error) => say(errorText(error, "The change was not saved."), "error"),
+  });
+  const hold = useMutation({
+    mutationFn: async (value: boolean) => (await apiRequest("POST", "/api/marketing/autopilot/hold", { hold: value })).json(),
+    onSuccess: (_data, value) => {
+      team.refetch();
+      refreshAll();
+      say(value ? "Everything is stopped. Nothing is published or sent until you resume." : "Resumed. The team continues on the next run.");
+    },
+    onError: (error) => say(errorText(error, "The change was not saved."), "error"),
+  });
+  const runNow = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/autopilot/run", {})).json(),
+    onSuccess: (data: any) => {
+      team.refetch();
+      refreshAll();
+      say(data?.status === "skipped" ? data.reason : "Today's work ran. See the activity below.");
+    },
+    onError: (error) => say(errorText(error, "The run failed."), "error"),
+  });
+
+  if (team.isLoading) return <Card><CardContent className="py-8 text-sm text-muted-foreground">Loading the team…</CardContent></Card>;
+  if (team.isError || !team.data) {
+    return (
+      <Card>
+        <CardHeader><CardTitle>The team overview did not load</CardTitle><CardDescription>{errorText(team.error, "The marketing API did not answer.")}</CardDescription></CardHeader>
+        <CardContent><Button variant="outline" onClick={() => team.refetch()}><RotateCw className="mr-2 h-4 w-4" />Try again</Button></CardContent>
+      </Card>
+    );
+  }
+
+  const data = team.data;
+  const missingRequired = data.readiness.filter((item) => item.required && !item.ok);
+  const running = data.enabled && !data.hold;
+  const headline = data.hold
+    ? { icon: CirclePause, text: "Stopped: nothing is published or sent", tone: "text-amber-700 dark:text-amber-400" }
+    : !data.enabled
+      ? { icon: CircleDashed, text: "Off: the team does nothing on its own", tone: "text-muted-foreground" }
+      : data.fullAuto
+        ? missingRequired.length
+          ? { icon: AlertTriangle, text: "Runs by itself, but a setup step is missing", tone: "text-amber-700 dark:text-amber-400" }
+          : { icon: CheckCircle2, text: "Runs by itself", tone: "text-emerald-700 dark:text-emerald-400" }
+        : { icon: CircleDashed, text: "On, but some work waits for your approval", tone: "text-foreground" };
+  const Headline = headline.icon;
+
+  return (
+    <div className="space-y-5">
+      <Card>
+        <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between sm:space-y-0">
+          <div className="space-y-1.5">
+            <CardTitle className="text-xl">Your marketing team</CardTitle>
+            <p className={`flex items-center gap-2 text-sm font-medium ${headline.tone}`}><Headline className="h-4 w-4 shrink-0" aria-hidden="true" />{headline.text}</p>
+            <CardDescription>
+              The team works {data.schedule}. Last run: {data.lastRun ? `${when(data.lastRun.at)} (${data.lastRun.status})` : "none yet"}. You get one email a day with what it did, with a link to stop everything.
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => runNow.mutate()} disabled={!running || runNow.isPending}>
+              <Play className="mr-2 h-4 w-4" />{runNow.isPending ? "Running…" : "Run today's work now"}
+            </Button>
+            {data.hold ? (
+              <Button size="sm" onClick={() => hold.mutate(false)} disabled={hold.isPending}>Resume</Button>
+            ) : (
+              <Button variant="destructive" size="sm" onClick={() => hold.mutate(true)} disabled={hold.isPending}>Stop everything</Button>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-start justify-between gap-4 rounded-md border p-4">
+            <div className="space-y-1">
+              <label htmlFor="full-auto" className="text-sm font-medium">Run everything by itself</label>
+              <p className="text-sm text-muted-foreground">
+                Posts, videos, guides, the newsletter and emails to creators go out without your approval, within the daily limits. Safety stops turn things off if people complain. Turn it off to go back to your earlier settings.
+              </p>
+            </div>
+            <Switch
+              id="full-auto"
+              checked={data.fullAuto}
+              disabled={fullAuto.isPending}
+              onCheckedChange={(checked) => (checked ? setConfirmOn(true) : fullAuto.mutate(false))}
+            />
+          </div>
+
+          <div>
+            <h2 className="mb-2 text-sm font-semibold">Before you leave it alone</h2>
+            <ul className="divide-y rounded-md border">
+              {data.readiness.map((item) => (
+                <li key={item.label} className="flex items-start gap-3 px-3 py-2.5 text-sm">
+                  {item.ok
+                    ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-label="Ready" />
+                    : item.required
+                      ? <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-label="Missing" />
+                      : <CircleDashed className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-label="Optional, missing" />}
+                  <div className="min-w-0">
+                    <p className="font-medium">{item.label}{!item.required && <span className="font-normal text-muted-foreground"> (optional)</span>}</p>
+                    {!item.ok && <p className="text-muted-foreground">{item.fix}</p>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </CardContent>
+      </Card>
+
+      <section aria-labelledby="team-members" className="space-y-3">
+        <h2 id="team-members" className="text-lg font-semibold">Who does what</h2>
+        <div className="grid gap-4 md:grid-cols-2">
+          {data.team.map((member) => {
+            const style = STATE_STYLE[member.state];
+            const r = member.results;
+            const hasResults = r.published + r.visits + r.signups + r.emails > 0;
+            return (
+              <Card key={member.id} data-testid={`team-member-${member.id}`}>
+                <CardHeader className="space-y-2 pb-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <CardTitle className="text-base">{member.title}</CardTitle>
+                    <Badge variant="outline" className={`shrink-0 ${style.tone}`}>{style.label}</Badge>
+                  </div>
+                  <CardDescription>{member.what}</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2 text-sm">
+                  <p><span className="text-muted-foreground">When: </span>{member.when}</p>
+                  <p><span className="text-muted-foreground">Now: </span>{member.status}</p>
+                  <p><span className="text-muted-foreground">Last: </span>{member.last ? `${member.last.note} (${when(member.last.at)})` : "Nothing yet."}</p>
+                  {hasResults && (
+                    <p className="text-muted-foreground">
+                      Last 30 days: {[
+                        r.published ? `${r.published} published` : null,
+                        r.emails ? `${r.emails} emails` : null,
+                        `${r.visits} visits`,
+                        `${r.signups} sign-ups`,
+                      ].filter(Boolean).join(" · ")}
+                    </p>
+                  )}
+                  {member.fix.length > 0 && (
+                    <ul className="space-y-1 rounded-md border border-amber-200 bg-amber-50 p-2 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                      {member.fix.map((item) => <li key={item}>To fix: {item}</li>)}
+                    </ul>
+                  )}
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      </section>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">What the team learned</CardTitle>
+          <CardDescription>
+            Only measured results count: visits and sign-ups that came through the links in each post. Topics that work come back about once every three posts; topics with no visits after three posts are rested; the rest is new topics and what people search for.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {data.learning.topics.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing to learn from yet. After the first posts bring visits, the team starts choosing topics from the results.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-left text-muted-foreground">
+                    <th className="py-2 pr-3 font-medium">Topic</th>
+                    <th className="py-2 pr-3 text-right font-medium">Posts</th>
+                    <th className="py-2 pr-3 text-right font-medium">Visits</th>
+                    <th className="py-2 pr-3 text-right font-medium">Sign-ups</th>
+                    <th className="py-2 font-medium">What happens</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.learning.topics.map((topic) => {
+                    const label = topicLabel(topic);
+                    return (
+                      <tr key={topic.topic} className="border-b last:border-0">
+                        <td className="py-2 pr-3">{topic.topic}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{topic.posts}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{topic.visits}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{topic.signups}</td>
+                        <td className={`py-2 ${label.tone}`}>{label.text}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <p className="mt-2 text-xs text-muted-foreground">{data.learning.posts} posts in the last 120 days, {data.learning.measured} with measured visits or sign-ups.</p>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-lg"><ShieldAlert className="h-5 w-5" aria-hidden="true" />Safety stops</CardTitle>
+            <CardDescription>Checked before every run. A stop turns off only what tripped; you turn it back on in the Autopilot tab.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+              <li>Emails to creators stop after one spam complaint, or three bounces in a week.</li>
+              <li>The newsletter stops after two spam complaints, or when unsubscribes after it are well above normal.</li>
+              <li>Every email has an unsubscribe link; people who unsubscribed or bounced are never emailed again.</li>
+            </ul>
+            {data.safety.stops.length > 0 ? (
+              <ul className="space-y-2">
+                {data.safety.stops.map((stop) => (
+                  <li key={`${stop.key}-${stop.at}`} className="rounded-md border border-amber-200 bg-amber-50 p-2 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                    {when(stop.at)}: {stop.reason}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No safety stop so far.</p>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-lg">What always stays with you</CardTitle>
+            <CardDescription>Platform rules, or kept for you on purpose.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+              {data.safety.alwaysWithYou.map((item) => <li key={item}>{item}</li>)}
+            </ul>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">Recent activity</CardTitle>
+          <CardDescription>What the team did on the last runs.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {data.activity.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing yet. The first run is {data.schedule}, or press Run today's work now.</p>
+          ) : (
+            <ul className="divide-y text-sm">
+              {data.activity.map((item, index) => (
+                <li key={`${item.at}-${index}`} className="grid gap-1 py-2 sm:grid-cols-[10rem_12rem_1fr]">
+                  <span className="text-muted-foreground">{when(item.at)}</span>
+                  <span className="font-medium">{item.member}</span>
+                  <span className={ACTIVITY_STYLE[item.status] ?? ""}>{item.note}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <AlertDialog open={confirmOn} onOpenChange={setConfirmOn}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Let the team run everything by itself?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>From the next run, without asking you:</p>
+                <ul className="list-disc space-y-1 pl-5">
+                  <li>posts and videos are published on the connected accounts;</li>
+                  <li>new cancellation guides are published when their checks pass;</li>
+                  <li>the newsletter goes to users who turned on product news;</li>
+                  <li>creators with a public business email get a first email and one follow-up, and their replies are answered.</li>
+                </ul>
+                <p>You get one email a day with a one-click stop link. Turning this off brings back your earlier settings.</p>
+                {missingRequired.length > 0 && <p className="font-medium text-amber-700 dark:text-amber-400">Still missing: {missingRequired.map((item) => item.label).join(", ")}. Those parts wait until it is set up.</p>}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => fullAuto.mutate(true)}>Run everything by itself</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
