@@ -13,6 +13,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth-context";
 import { usePageMeta } from "@/lib/usePageMeta";
 import { TeamPanel } from "@/components/marketing/team-panel";
+import { finishMarketingOAuthReturn, MARKETING_OAUTH_CALLBACK_PATH, rememberMarketingOAuthStart } from "@/lib/marketing-oauth-return";
 
 const AGENTS = ["content", "social", "seo", "leads", "influencer", "email"] as const;
 const AGENT_LABELS: Record<string, string> = {
@@ -1238,7 +1239,7 @@ function Integrations({ userId, say, refreshAll }: { userId: string; say: (text:
   });
   const connect = useMutation({
     mutationFn: async (provider: string) => (await apiRequest("POST", "/api/marketing/oauth/start", { provider })).json(),
-    onSuccess: (result) => { window.location.assign(result.url); },
+    onSuccess: (result) => { rememberMarketingOAuthStart(result.url); window.location.assign(result.url); },
     onError: (error) => say(errorMessage(error, "Could not start the connection."), "error"),
   });
   const disconnectMutation = useMutation({
@@ -2591,6 +2592,8 @@ export function MarketingOAuthCallbackPage() {
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
   const [params] = useState(() => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search));
+  // The page the platform's answer first landed on, when it was not this one (see marketing-oauth-return.ts).
+  const [landedOn] = useState(() => finishMarketingOAuthReturn());
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const sent = useRef(false);
 
@@ -2614,8 +2617,13 @@ export function MarketingOAuthCallbackPage() {
         void queryClient.invalidateQueries({ predicate: (query) => String(query.queryKey[0] ?? "").startsWith("/api/marketing") });
         navigate("/marketing?tab=integrations", { replace: true });
       })
-      .catch((error) => setResult({ ok: false, text: errorMessage(error, "The connection failed.") }));
-  }, [user, params, navigate, queryClient]);
+      .catch((error) => {
+        const wrongPage = landedOn
+          ? ` The platform sent you back to ${landedOn} instead of ${MARKETING_OAUTH_CALLBACK_PATH}: check that ${window.location.origin}${MARKETING_OAUTH_CALLBACK_PATH} is an authorized redirect URI of the OAuth client the api function uses.`
+          : "";
+        setResult({ ok: false, text: `${errorMessage(error, "The connection failed.")}${wrongPage}` });
+      });
+  }, [user, params, navigate, queryClient, landedOn]);
 
   return (
     <Shell back={{ href: "/marketing?tab=integrations", label: "Back to Marketing" }}>

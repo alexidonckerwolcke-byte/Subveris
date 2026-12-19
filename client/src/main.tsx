@@ -1,6 +1,7 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { forwardStrayMarketingOAuthReturn } from "./lib/marketing-oauth-return";
 import { initAnalytics } from "./lib/analytics";
 import "./index.css";
 import "./pages/home.css";
@@ -54,6 +55,10 @@ try {
 	console.warn("[react-debug] diagnostics failed", e);
 }
 
+// A Marketing connect answer that landed on the wrong page goes to its
+// callback page before anything else renders (or redirects).
+const forwardingOAuthReturn = forwardStrayMarketingOAuthReturn();
+
 const appRoot = document.getElementById("root")!;
 const prerenderedContent = document.getElementById("seo-prerender");
 const root = createRoot(appRoot);
@@ -69,7 +74,7 @@ if (prerenderedContent?.hasChildNodes()) {
 	removePrerenderAfterPageMount();
 }
 
-root.render(<App />);
+if (!forwardingOAuthReturn) root.render(<App />);
 
 // Loads PostHog after the first render; it stays opted out until the visitor
 // allows Analytics in the cookie banner.

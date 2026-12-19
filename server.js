@@ -2391,11 +2391,18 @@ const server = http.createServer(async (req, res) => {
 
     // robots.txt, sitemap.xml, llms.txt and llms-full.txt change with each deploy: crawlers must see the new copy.
     const isCrawlerFile = ext === '.txt' || ext === '.xml';
-    const cacheControl = isHtmlResponse || isVersionedAsset
+    // Only Vite's build output (/assets/name-<hash>.ext) can be cached forever: its name changes
+    // with its content. Scripts and styles with a fixed name (init.js) must be checked again, or a
+    // browser keeps running a year-old copy after a deploy.
+    const isHashedBuildAsset = /^\/assets\/.+-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$/i.test(urlPath);
+    const isFixedNameCode = ['.js', '.mjs', '.css', '.json', '.webmanifest', '.zip'].includes(ext);
+    const cacheControl = isHtmlResponse || isVersionedAsset || (isFixedNameCode && !isHashedBuildAsset)
       ? 'no-cache, must-revalidate'
       : isCrawlerFile
         ? 'public, max-age=3600'
-        : 'public, max-age=31536000, immutable';
+        : isHashedBuildAsset
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=86400';
 
     let responseBody = data;
     if (isHtmlResponse && ext === '.html') {
