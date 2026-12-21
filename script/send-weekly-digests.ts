@@ -34,6 +34,14 @@ const anonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_
 const initialKey = serviceKey || anonKey;
 const testUserEmail = process.env.TEST_USER_EMAIL?.trim();
 const testRun = process.env.TEST_RUN === 'true';
+
+// This job runs in public GitHub Actions logs: never log an email address, a
+// user id or a raw error (it can contain personal data). Counts and a short
+// reason only.
+function reason(err: unknown): string {
+  const text = err instanceof Error ? err.message : typeof err === 'object' && err && 'message' in err ? String((err as any).message) : String(err ?? 'unknown');
+  return text.replace(/[^\s@]+@[^\s@]+/g, '[email]').replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, '[id]').slice(0, 120);
+}
 let usingServiceKey = Boolean(serviceKey);
 
 console.log('[Weekly Digest] Supabase URL loaded:', supabaseUrl ? 'YES' : 'NO');
@@ -78,7 +86,7 @@ async function getUserEmail(userId: string): Promise<string | null> {
     return data.email;
   }
 
-  console.warn(`[Weekly Digest] Could not load email for user ${userId}:`, error?.message ?? 'unknown');
+  console.warn('[Weekly Digest] Could not load an email address for one user:', reason(error ?? 'not found'));
   return null;
 }
 
@@ -92,14 +100,15 @@ async function getUserCurrency(userId: string): Promise<string> {
       .single();
     return data?.currency || 'USD';
   } catch (err) {
-    console.warn(`[Weekly Digest] Error getting currency for user ${userId}:`, err);
+    console.warn('[Weekly Digest] Could not read the currency for one user; using USD:', reason(err));
     return 'USD';
   }
 }
 
 async function sendSingleTestDigest() {
   if (!testUserEmail || testUserEmail.length === 0) {
-    console.warn('[Weekly Digest] TEST_USER_EMAIL is not set; skipping test digest');
+    console.error('[Weekly Digest] TEST_USER_EMAIL is not set; nothing was sent.');
+    process.exitCode = 1;
     return;
   }
 
@@ -109,11 +118,12 @@ async function sendSingleTestDigest() {
     .eq('email', testUserEmail)
     .maybeSingle();
   if (testUserError || !testUser?.id) {
-    console.error('[Weekly Digest] Could not find an account for TEST_USER_EMAIL:', testUserError?.message ?? 'not found');
+    console.error('[Weekly Digest] No Subveris account uses the test address; nothing was sent.', testUserError ? reason(testUserError) : '');
+    process.exitCode = 1;
     return;
   }
 
-  console.log(`[Weekly Digest] TEST_RUN enabled. Sending digest directly to ${testUserEmail}`);
+  console.log('[Weekly Digest] TEST_RUN enabled. Sending one test digest to the test address.');
 
   const digestData = {
     totalSubscriptions: 0,
@@ -126,11 +136,12 @@ async function sendSingleTestDigest() {
   const result = await emailService.sendWeeklyDigest(testUser.id, testUserEmail, digestData);
 
   if (result.success) {
-    console.log(`[Weekly Digest] Sent test digest to ${testUserEmail}`);
+    console.log('[Weekly Digest] Sent the test digest.');
     return;
   }
 
-  console.error(`[Weekly Digest] Failed to send test digest to ${testUserEmail}:`, result.error);
+  console.error('[Weekly Digest] The test digest was not sent:', reason(result.error));
+  process.exitCode = 1;
 }
 
 async function sendWeeklyDigests() {
@@ -153,7 +164,8 @@ async function sendWeeklyDigests() {
     const { data: preferenceRows, error: preferenceRowsError } = prefRowResult;
 
     if (preferenceRowsError) {
-      console.error('[Weekly Digest] Error fetching preference rows:', preferenceRowsError);
+      console.error('[Weekly Digest] Error fetching preference rows:', reason(preferenceRowsError));
+      process.exitCode = 1;
       return;
     }
 
@@ -179,7 +191,8 @@ async function sendWeeklyDigests() {
     const { data: allUsers, error: userError } = userResult;
 
     if (userError || !allUsers) {
-      console.error('[Weekly Digest] Error fetching users:', userError);
+      console.error('[Weekly Digest] Error fetching users:', reason(userError));
+      process.exitCode = 1;
       return;
     }
 
@@ -200,7 +213,7 @@ async function sendWeeklyDigests() {
         );
 
       if (backfillError) {
-        console.warn('[Weekly Digest] Failed to backfill default preference rows:', backfillError);
+        console.warn('[Weekly Digest] Failed to backfill default preference rows:', reason(backfillError));
       } else {
         console.log(`[Weekly Digest] Backfilled ${defaultEnabledUserIds.length} default preference rows`);
       }
@@ -219,6 +232,7 @@ async function sendWeeklyDigests() {
 
     let successCount = 0;
     let errorCount = 0;
+    let skippedCount = 0;
 
     for (const userId of allEnabledUserIds) {
       try {
@@ -227,7 +241,7 @@ async function sendWeeklyDigests() {
         const { data: userData, error: userError } = await supabase.auth.admin.getUserById(userId);
 
         if (userError || !userData?.user?.email) {
-          console.warn(`[Weekly Digest] Could not get email for user ${userId}:`, userError);
+          console.warn('[Weekly Digest] Could not get the email address of one user:', reason(userError ?? 'no email'));
           errorCount++;
           continue;
         }
@@ -242,13 +256,13 @@ async function sendWeeklyDigests() {
           .neq('status', 'deleted');
 
         if (subError) {
-          console.error(`[Weekly Digest] Error fetching subscriptions for user ${userId}:`, subError);
+          console.error('[Weekly Digest] Error fetching subscriptions for one user:', reason(subError));
           errorCount++;
           continue;
         }
 
         if (!subscriptions || subscriptions.length === 0) {
-          console.log(`[Weekly Digest] User ${userId} has no subscriptions, skipping`);
+          skippedCount++;
           continue;
         }
 
@@ -297,25 +311,30 @@ async function sendWeeklyDigests() {
         const result = await emailService.sendWeeklyDigest(userId, userEmail, digestData);
 
         if (result.success) {
-          console.log(`[Weekly Digest] Sent digest to ${userEmail}`);
           successCount++;
         } else {
-          console.error(`[Weekly Digest] Failed to send digest to ${userEmail}:`, result.error);
+          console.error('[Weekly Digest] One digest was not sent:', reason(result.error));
           errorCount++;
         }
 
       } catch (err) {
-        console.error(`[Weekly Digest] Error processing user ${userId}:`, err);
+        console.error('[Weekly Digest] Error processing one user:', reason(err));
         errorCount++;
       }
     }
 
-    console.log(`[Weekly Digest] Job completed. Success: ${successCount}, Errors: ${errorCount}`);
+    console.log(`[Weekly Digest] Job completed. Sent: ${successCount}, no subscriptions: ${skippedCount}, errors: ${errorCount}`);
+    // A run where digests failed shows as failed on GitHub, so it is noticed.
+    if (errorCount > 0) process.exitCode = 1;
 
   } catch (err) {
-    console.error('[Weekly Digest] Fatal error in weekly digest job:', err);
+    console.error('[Weekly Digest] Fatal error in weekly digest job:', reason(err));
+    process.exitCode = 1;
   }
 }
 
 // Run the job
-sendWeeklyDigests().catch(console.error);
+sendWeeklyDigests().catch((err) => {
+  console.error('[Weekly Digest] The job stopped:', reason(err));
+  process.exitCode = 1;
+});
