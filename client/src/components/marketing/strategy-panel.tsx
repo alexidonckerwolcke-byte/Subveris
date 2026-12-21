@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { ArrowRight, Check, CheckCircle2, CircleDashed, RotateCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -44,14 +45,30 @@ function stageName(label: string) {
   return label.replace(/^\d+\.\s*/, "");
 }
 
-export function StrategyPanel({ strategy, onUpdated, say }: { strategy: StrategyData; onUpdated: (data: any) => void; say: (text: string, tone?: "ok" | "error") => void }) {
+/** The API's error text without the status code apiRequest puts in front. */
+function errorMessage(error: unknown): string {
+  const raw = error instanceof Error && error.message ? error.message : "";
+  const body = raw.replace(/^\d{3}:\s*/, "");
+  try {
+    const parsed = JSON.parse(body);
+    if (typeof parsed?.error === "string") return parsed.error;
+  } catch {
+    // not JSON
+  }
+  return body || "The plan was not made. Try again in a minute.";
+}
+
+export function StrategyPanel({ strategy, onUpdated }: { strategy: StrategyData; onUpdated: (data: any) => void }) {
+  // The result is shown next to the button: the page's own message bar is far above it.
+  const [result, setResult] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const newPlan = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/marketing/strategy/plan", {})).json(),
+    onMutate: () => setResult(null),
     onSuccess: (data: any) => {
       onUpdated(data);
-      say(data?.note ?? "A new plan is made.");
+      setResult({ tone: "ok", text: data?.note ?? "A new plan is made." });
     },
-    onError: (error) => say(error instanceof Error && error.message ? error.message : "The plan was not made.", "error"),
+    onError: (error) => setResult({ tone: "error", text: errorMessage(error) }),
   });
   const currentIndex = strategy.stages.findIndex((item) => item.id === strategy.stage);
   const nextLabel = strategy.next ? strategy.stages.find((item) => item.id === strategy.next!.stage)?.label : null;
@@ -141,8 +158,16 @@ export function StrategyPanel({ strategy, onUpdated, say }: { strategy: Strategy
               )}
             </div>
             <Button variant="outline" size="sm" onClick={() => newPlan.mutate()} disabled={newPlan.isPending}>
-              <RotateCw className="mr-2 h-4 w-4" />{newPlan.isPending ? "Planning…" : "Make a new plan now"}
+              <RotateCw className={`mr-2 h-4 w-4 ${newPlan.isPending ? "animate-spin" : ""}`} />{newPlan.isPending ? "Planning…" : "Make a new plan now"}
             </Button>
+          </div>
+          <div aria-live="polite">
+            {newPlan.isPending && <p className="mt-3 text-sm text-muted-foreground">The strategist is reading what the team knows and planning the week. This can take up to a minute.</p>}
+            {result && (
+              <p data-testid="strategy-plan-result" className={`mt-3 rounded-md border px-3 py-2 text-sm ${result.tone === "error" ? "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-300" : "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300"}`}>
+                {result.text}
+              </p>
+            )}
           </div>
           {plan && (
             <div className="mt-3 space-y-3 text-sm">

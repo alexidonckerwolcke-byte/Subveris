@@ -229,7 +229,7 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
         </CardContent>
       </Card>
 
-      {data.strategy && <StrategyPanel strategy={data.strategy} onUpdated={(next) => update(next)} say={say} />}
+      {data.strategy && <StrategyPanel strategy={data.strategy} onUpdated={(next) => update(next)} />}
 
       <section aria-labelledby="team-members" className="space-y-3">
         <h2 id="team-members" className="text-lg font-semibold">Who does what</h2>
