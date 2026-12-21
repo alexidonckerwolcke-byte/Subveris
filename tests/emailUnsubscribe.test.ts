@@ -20,18 +20,20 @@ describe("weekly digest unsubscribe email", () => {
     vi.resetModules();
 
     const { emailService } = await import("../server/email.js");
-    const result = await emailService.sendWeeklyDigest("user-42", "user@example.com", {
-      monthlySpending: 12,
-      currency: "USD",
-      topSubscriptions: [],
-    });
+    const result = await emailService.sendWeeklyDigest("user-42", "user@example.com", (unsubscribeUrl: string) => ({
+      subject: "Your digest",
+      html: `<a href="${unsubscribeUrl}">Unsubscribe from the weekly digest</a>`,
+      text: `Unsubscribe from the weekly digest: ${unsubscribeUrl}`,
+    }));
 
     expect(result).toEqual({ success: true });
     const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
     const headers = payload.personalizations[0].headers;
     expect(headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
     expect(headers["List-Unsubscribe"]).toMatch(/^<https:\/\/project\.supabase\.co\/functions\/v1\/email-unsubscribe\?token=/);
-    expect(payload.content[0].value).toContain("Unsubscribe from the weekly digest");
+    expect(payload.content.map((part: any) => part.type)).toEqual(["text/plain", "text/html"]);
+    expect(payload.content[1].value).toContain("Unsubscribe from the weekly digest");
+    expect(payload.from).toEqual({ email: "noreply@subveris.com", name: "Subveris" });
 
     const unsubscribeUrl = headers["List-Unsubscribe"].slice(1, -1);
     const token = new URL(unsubscribeUrl).searchParams.get("token");
@@ -62,11 +64,11 @@ describe("weekly digest unsubscribe email", () => {
     })).rejects.toThrow("at least 32 bytes");
 
     const { emailService } = await import("../server/email.js");
-    const result = await emailService.sendWeeklyDigest("user-42", "user@example.com", {
-      monthlySpending: 12,
-      currency: "USD",
-      topSubscriptions: [],
-    });
+    const result = await emailService.sendWeeklyDigest("user-42", "user@example.com", (unsubscribeUrl: string) => ({
+      subject: "Your digest",
+      html: `<a href="${unsubscribeUrl}">Unsubscribe from the weekly digest</a>`,
+      text: `Unsubscribe from the weekly digest: ${unsubscribeUrl}`,
+    }));
 
     expect(result.success).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();

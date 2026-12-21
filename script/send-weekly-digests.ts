@@ -14,6 +14,10 @@ if (fs.existsSync(envPathLocal)) {
 import { createClient } from '@supabase/supabase-js';
 import { emailService } from '../server/email.js';
 import { shouldSendWeeklyDigest } from '../supabase/functions/api/notification-preferences.ts';
+import { buildWeeklyDigest, renderWeeklyDigestEmail, type WeeklyDigest } from './weekly-digest-email.ts';
+import { getZonedDateKey } from '../shared/renewal-date.js';
+
+const APP_ORIGIN = 'https://subveris.com';
 
 // Fix env names: allow Vite-style settings to provide Supabase runtime config
 if (!process.env.SUPABASE_URL && process.env.VITE_SUPABASE_URL) {
@@ -90,23 +94,52 @@ async function getUserEmail(userId: string): Promise<string | null> {
   return null;
 }
 
-// Helper to get user's preferred currency
-async function getUserCurrency(userId: string): Promise<string> {
+// The user's chosen currency, or null so the digest uses the currency most of
+// their subscriptions are in.
+async function getUserCurrency(userId: string): Promise<string | null> {
   try {
     const { data } = await supabase
       .from('users')
       .select('currency')
       .eq('id', userId)
-      .single();
-    return data?.currency || 'USD';
+      .maybeSingle();
+    return data?.currency || null;
   } catch (err) {
-    console.warn('[Weekly Digest] Could not read the currency for one user; using USD:', reason(err));
-    return 'USD';
+    console.warn('[Weekly Digest] Could not read the currency for one user:', reason(err));
+    return null;
   }
 }
 
+/** Today's date (YYYY-MM-DD) in the user's own time zone, if they saved one. */
+function todayKeyFor(timezone: unknown): string {
+  const tz = typeof timezone === 'string' && timezone ? timezone : 'UTC';
+  try {
+    return getZonedDateKey(new Date(), tz);
+  } catch {
+    return getZonedDateKey(new Date(), 'UTC');
+  }
+}
+
+/** Reads one user's subscriptions and builds their digest (null: nothing to show). */
+async function loadDigest(userId: string, timezone: unknown): Promise<{ digest: WeeklyDigest | null; error: unknown }> {
+  const { data: subscriptions, error } = await supabase
+    .from('subscriptions')
+    .select('*')
+    .eq('user_id', userId)
+    .neq('status', 'deleted');
+  if (error) return { digest: null, error };
+  const preferredCurrency = await getUserCurrency(userId);
+  const digest = buildWeeklyDigest(subscriptions ?? [], { preferredCurrency, todayKey: todayKeyFor(timezone) });
+  return { digest, error: null };
+}
+
+function sendDigest(userId: string, email: string, digest: WeeklyDigest) {
+  return emailService.sendWeeklyDigest(userId, email, (unsubscribeUrl: string) =>
+    renderWeeklyDigestEmail(digest, { appOrigin: APP_ORIGIN, unsubscribeUrl }));
+}
+
 /** The Supabase Auth account with this email address (case-insensitive). */
-async function findAuthUserIdByEmail(email: string): Promise<{ id: string | null; error: unknown }> {
+async function findAuthUserIdByEmail(email: string): Promise<{ id: string | null; timezone?: unknown; error: unknown }> {
   if (!usingServiceKey) return { id: null, error: 'The service role key is needed to look up the test account.' };
   const wanted = email.trim().toLowerCase();
   const perPage = 1000;
@@ -115,7 +148,7 @@ async function findAuthUserIdByEmail(email: string): Promise<{ id: string | null
     if (error) return { id: null, error };
     const users = data?.users ?? [];
     const match = users.find((user) => user.email?.toLowerCase() === wanted);
-    if (match) return { id: match.id, error: null };
+    if (match) return { id: match.id, timezone: match.user_metadata?.timezone, error: null };
     if (users.length < perPage) break;
   }
   return { id: null, error: null };
@@ -130,7 +163,7 @@ async function sendSingleTestDigest() {
 
   // Email addresses live in Supabase Auth, not in public.users (that table
   // only keeps the id and currency), so the account is looked up there.
-  const { id: testUserId, error: testUserError } = await findAuthUserIdByEmail(testUserEmail);
+  const { id: testUserId, timezone: testTimezone, error: testUserError } = await findAuthUserIdByEmail(testUserEmail);
   const testUser = testUserId ? { id: testUserId } : null;
   if (testUserError || !testUser?.id) {
     console.error('[Weekly Digest] No Subveris account uses the test address; nothing was sent.', testUserError ? reason(testUserError) : '');
@@ -140,15 +173,20 @@ async function sendSingleTestDigest() {
 
   console.log('[Weekly Digest] TEST_RUN enabled. Sending one test digest to the test address.');
 
-  const digestData = {
-    totalSubscriptions: 0,
-    monthlySpending: 0,
-    weeklySavings: 0,
-    currency: 'USD',
-    topSubscriptions: [],
-  };
+  // The test shows the account's real subscriptions, exactly as Monday's email would.
+  const { digest, error: digestError } = await loadDigest(testUser.id, testTimezone);
+  if (digestError) {
+    console.error('[Weekly Digest] Could not read the test account\'s subscriptions; nothing was sent.', reason(digestError));
+    process.exitCode = 1;
+    return;
+  }
+  if (!digest) {
+    console.error('[Weekly Digest] The test account has no confirmed or detected subscriptions, so there is nothing to put in a digest; nothing was sent.');
+    process.exitCode = 1;
+    return;
+  }
 
-  const result = await emailService.sendWeeklyDigest(testUser.id, testUserEmail, digestData);
+  const result = await sendDigest(testUser.id, testUserEmail, digest);
 
   if (result.success) {
     console.log('[Weekly Digest] Sent the test digest.');
@@ -263,67 +301,20 @@ async function sendWeeklyDigests() {
 
         const userEmail = userData.user.email;
 
-        // Get user's subscriptions for the digest
-        const { data: subscriptions, error: subError } = await supabase
-          .from('subscriptions')
-          .select('*')
-          .eq('user_id', userId)
-          .neq('status', 'deleted');
+        const { digest, error: digestError } = await loadDigest(userId, userData.user.user_metadata?.timezone);
 
-        if (subError) {
-          console.error('[Weekly Digest] Error fetching subscriptions for one user:', reason(subError));
+        if (digestError) {
+          console.error('[Weekly Digest] Error fetching subscriptions for one user:', reason(digestError));
           errorCount++;
           continue;
         }
 
-        if (!subscriptions || subscriptions.length === 0) {
+        if (!digest) {
           skippedCount++;
           continue;
         }
 
-        // Calculate metrics
-        const activeSubscriptions = subscriptions.filter(s => s.status === 'active' || s.status === 'unused').length;
-        const totalMonthlySpend = subscriptions
-          .filter(s => s.status !== 'deleted' && s.status !== 'to-cancel')
-          .reduce((total, sub) => {
-            const amount = sub.amount;
-            switch (sub.frequency) {
-              case 'yearly': return total + amount / 12;
-              case 'quarterly': return total + amount / 3;
-              case 'weekly': return total + amount * 4.33; // ~4.33 weeks per month
-              default: return total + amount;
-            }
-          }, 0);
-
-        // Get top subscriptions by monthly cost
-        const topSubscriptions = subscriptions
-          .filter(s => s.status !== 'deleted' && s.status !== 'to-cancel')
-          .map(sub => {
-            const monthlyAmount = sub.frequency === 'yearly' ? sub.amount / 12 :
-                                sub.frequency === 'quarterly' ? sub.amount / 3 :
-                                sub.frequency === 'weekly' ? sub.amount * 4.33 : sub.amount;
-            return {
-              name: sub.name,
-              amount: monthlyAmount,
-            };
-          })
-          .sort((a, b) => b.amount - a.amount)
-          .slice(0, 5);
-
-        // Get user currency
-        const userCurrency = await getUserCurrency(userId);
-
-        // Prepare digest data
-        const digestData = {
-          totalSubscriptions: subscriptions.length,
-          monthlySpending: totalMonthlySpend,
-          weeklySavings: 0,
-          currency: userCurrency,
-          topSubscriptions
-        };
-
-        // Send the digest
-        const result = await emailService.sendWeeklyDigest(userId, userEmail, digestData);
+        const result = await sendDigest(userId, userEmail, digest);
 
         if (result.success) {
           successCount++;

@@ -4,13 +4,14 @@ import { createEmailUnsubscribeDetails } from '../shared/unsubscribe-token.js';
 const RESEND_API_KEY = process.env.RESEND_API_KEY?.trim();
 const SENDGRID_API_KEY = process.env.SENDGRID_API_KEY?.trim();
 
-async function sendWithResend({ to, subject, html, headers }) {
+async function sendWithResend({ to, subject, html, text, headers }) {
   const resend = new Resend(RESEND_API_KEY);
   const response = await resend.emails.send({
-    from: 'noreply@subveris.com',
+    from: 'Subveris <noreply@subveris.com>',
     to,
     subject,
     html,
+    ...(text ? { text } : {}),
     ...(headers ? { headers } : {}),
   });
 
@@ -22,12 +23,12 @@ async function sendWithResend({ to, subject, html, headers }) {
   return { success: false, error: `Resend email failed: ${errorMsg}` };
 }
 
-async function sendWithSendGrid({ to, subject, html, headers }) {
+async function sendWithSendGrid({ to, subject, html, text, headers }) {
   const payload = {
     personalizations: [{ to: [{ email: to }], ...(headers ? { headers } : {}) }],
-    from: { email: 'noreply@subveris.com' },
+    from: { email: 'noreply@subveris.com', name: 'Subveris' },
     subject,
-    content: [{ type: 'text/html', value: html }],
+    content: [...(text ? [{ type: 'text/plain', value: text }] : []), { type: 'text/html', value: html }],
   };
 
   const response = await fetch('https://api.sendgrid.com/v3/mail/send', {
@@ -47,10 +48,10 @@ async function sendWithSendGrid({ to, subject, html, headers }) {
   return { success: false, error: `SendGrid error: ${errorText}` };
 }
 
-async function sendEmail({ to, subject, html, headers }) {
+async function sendEmail({ to, subject, html, text, headers }) {
   if (RESEND_API_KEY) {
     try {
-      return await sendWithResend({ to, subject, html, headers });
+      return await sendWithResend({ to, subject, html, text, headers });
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -58,7 +59,7 @@ async function sendEmail({ to, subject, html, headers }) {
 
   if (SENDGRID_API_KEY) {
     try {
-      return await sendWithSendGrid({ to, subject, html, headers });
+      return await sendWithSendGrid({ to, subject, html, text, headers });
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -67,43 +68,11 @@ async function sendEmail({ to, subject, html, headers }) {
   return { success: false, error: 'No email provider configured. Set RESEND_API_KEY or SENDGRID_API_KEY.' };
 }
 
-function buildWeeklyDigestHtml({ monthlySpending, currency, topSubscriptions }, unsubscribeUrl) {
-  const rows = topSubscriptions
-    .map(
-      (item) => `
-        <tr>
-          <td style="padding: 8px; border: 1px solid #ddd;">${item.name}</td>
-          <td style="padding: 8px; border: 1px solid #ddd; text-align: right;">${currency} ${item.amount.toFixed(2)}</td>
-        </tr>
-      `
-    )
-    .join('');
-
-  return `
-    <div style="font-family: Arial, sans-serif; color: #111; line-height: 1.5;">
-      <h1 style="font-size: 24px;">Your weekly Subveris digest</h1>
-      <p>Here’s your latest subscription summary.</p>
-      <p><strong>Total monthly spending:</strong> ${currency} ${monthlySpending.toFixed(2)}</p>
-      <h2 style="font-size: 18px;">Top subscriptions</h2>
-      <table style="border-collapse: collapse; width: 100%; max-width: 600px;">
-        <thead>
-          <tr>
-            <th style="padding: 8px; border: 1px solid #ddd; text-align: left;">Subscription</th>
-            <th style="padding: 8px; border: 1px solid #ddd; text-align: right;">Monthly cost</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rows}
-        </tbody>
-      </table>
-      <p style="margin-top: 24px;">Thanks for using Subveris.</p>
-      <p><a href="${unsubscribeUrl}">Unsubscribe from the weekly digest</a></p>
-    </div>
-  `;
-}
-
-async function sendWeeklyDigest(userId, email, data) {
-  const subject = 'Your weekly Subveris digest';
+/**
+ * Sends one weekly digest. `render(unsubscribeUrl)` returns { subject, html, text }
+ * (script/weekly-digest-email.ts); the unsubscribe link is signed here.
+ */
+async function sendWeeklyDigest(userId, email, render) {
   try {
     const unsubscribe = await createEmailUnsubscribeDetails({
       userId,
@@ -111,8 +80,8 @@ async function sendWeeklyDigest(userId, email, data) {
       supabaseUrl: process.env.SUPABASE_URL,
       secret: process.env.UNSUBSCRIBE_TOKEN_SECRET,
     });
-    const html = buildWeeklyDigestHtml(data, unsubscribe.url);
-    return sendEmail({ to: email, subject, html, headers: unsubscribe.headers });
+    const { subject, html, text } = render(unsubscribe.url);
+    return sendEmail({ to: email, subject, html, text, headers: unsubscribe.headers });
   } catch (err) {
     return {
       success: false,
