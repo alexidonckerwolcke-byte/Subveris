@@ -105,6 +105,22 @@ async function getUserCurrency(userId: string): Promise<string> {
   }
 }
 
+/** The Supabase Auth account with this email address (case-insensitive). */
+async function findAuthUserIdByEmail(email: string): Promise<{ id: string | null; error: unknown }> {
+  if (!usingServiceKey) return { id: null, error: 'The service role key is needed to look up the test account.' };
+  const wanted = email.trim().toLowerCase();
+  const perPage = 1000;
+  for (let page = 1; page <= 50; page++) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage });
+    if (error) return { id: null, error };
+    const users = data?.users ?? [];
+    const match = users.find((user) => user.email?.toLowerCase() === wanted);
+    if (match) return { id: match.id, error: null };
+    if (users.length < perPage) break;
+  }
+  return { id: null, error: null };
+}
+
 async function sendSingleTestDigest() {
   if (!testUserEmail || testUserEmail.length === 0) {
     console.error('[Weekly Digest] TEST_USER_EMAIL is not set; nothing was sent.');
@@ -112,11 +128,10 @@ async function sendSingleTestDigest() {
     return;
   }
 
-  const { data: testUser, error: testUserError } = await supabase
-    .from('users')
-    .select('id')
-    .eq('email', testUserEmail)
-    .maybeSingle();
+  // Email addresses live in Supabase Auth, not in public.users (that table
+  // only keeps the id and currency), so the account is looked up there.
+  const { id: testUserId, error: testUserError } = await findAuthUserIdByEmail(testUserEmail);
+  const testUser = testUserId ? { id: testUserId } : null;
   if (testUserError || !testUser?.id) {
     console.error('[Weekly Digest] No Subveris account uses the test address; nothing was sent.', testUserError ? reason(testUserError) : '');
     process.exitCode = 1;
