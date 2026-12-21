@@ -146,7 +146,7 @@ export interface TeamMember {
 }
 
 export const TEAM: TeamMember[] = [
-  { id: "manager", title: "Head of marketing", what: "Every morning it checks what is connected, what is waiting and what worked, plans the day for the others, adjusts the daily limits from the results, and sends you one email.", kinds: ["limits"] },
+  { id: "manager", title: "Head of marketing", what: "Decides the growth stage from measured numbers (followers, reactions, visits, sign-ups), makes the week's plan from what every agent learned, gives each post its topic and kind, adjusts the daily limits from the results, and sends you one email.", kinds: ["strategy", "limits"] },
   { id: "social", title: "Social media manager", what: "Writes and publishes posts on the connected channels on posting days. It brings back topics that got visits and sign-ups, tries new ones, and rests topics that got nothing.", kinds: ["linkedin_post", "facebook_post", "x_post", "tiktok_post"] },
   { id: "reels", title: "Video producer", what: "Writes a short video script with a voice-over. A GitHub workflow renders the video, then it is posted to the connected reel channels.", kinds: ["reel"] },
   { id: "newsletter", title: "Newsletter editor", what: "Writes the product newsletter and sends it only to users who turned on product news. Stops by itself if people complain or unsubscribe more than usual.", kinds: ["newsletter", "newsletter_continue"] },

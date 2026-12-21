@@ -1250,3 +1250,123 @@ export async function bingQueryReport(ctx: ConnectionContext, apiKey: string, si
     queries: queries.slice(0, 50),
   };
 }
+
+// ---------------------------------------------------------------------------
+// The team's own audience: followers of the connected accounts, and reactions
+// and comments on the posts Subveris published. Read once a week; a number
+// that cannot be read stays unknown (it is never guessed).
+// ---------------------------------------------------------------------------
+
+export interface PublishedPostRef {
+  /** The marketing action id. */
+  id: string;
+  platform: string;
+  resultUrl: string;
+}
+
+export interface OwnAudience {
+  followers: Record<string, number>;
+  engagement: Record<string, { reactions: number; comments: number; shares: number }>;
+  problems: string[];
+}
+
+const wholeNumber = (value: unknown) => {
+  const number = typeof value === "string" ? Number(value) : value;
+  return typeof number === "number" && Number.isFinite(number) && number >= 0 ? Math.round(number) : null;
+};
+
+/** The post id in a published post's link, for the platforms whose numbers can be read. */
+export function publishedPostId(platform: string, url: string): string | null {
+  if (platform === "facebook") return url.match(/^https:\/\/www\.facebook\.com\/(\d+_\d+|\d+)\/?$/)?.[1] ?? null;
+  if (platform === "x") return url.match(/\/status\/(\d{5,25})/)?.[1] ?? null;
+  return null;
+}
+
+export async function readOwnAudience(ctx: ConnectionContext, input: { connected: string[]; youtube: boolean; posts: PublishedPostRef[] }): Promise<OwnAudience> {
+  const followers: Record<string, number> = {};
+  const engagement: OwnAudience["engagement"] = {};
+  const problems: string[] = [];
+  const attempt = async (label: string, run: () => Promise<void>) => {
+    try {
+      await run();
+    } catch (error: any) {
+      problems.push(`${label}: ${String(error?.message || error).slice(0, 200)}`);
+    }
+  };
+
+  if (input.connected.includes("facebook")) {
+    await attempt("Facebook", async () => {
+      const { token, row } = await getAccessToken(ctx, "facebook");
+      if (!row.account_id) throw new ConnectionError("no Page is connected", 409);
+      const response = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(row.account_id))}?${new URLSearchParams({ fields: "followers_count,fan_count", access_token: token })}`, { headers: { Accept: "application/json" } });
+      const body = await readJson(response);
+      if (!response.ok) throw new ConnectionError(platformError(body, `HTTP ${response.status}`));
+      const value = wholeNumber(body?.followers_count) ?? wholeNumber(body?.fan_count);
+      if (value !== null) followers.facebook = value;
+      for (const post of input.posts.filter((item) => item.platform === "facebook").slice(0, 20)) {
+        const postId = publishedPostId("facebook", post.resultUrl);
+        if (!postId) continue;
+        const fields = "reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0),shares";
+        const res = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(postId))}?${new URLSearchParams({ fields, access_token: token })}`, { headers: { Accept: "application/json" } });
+        const data = await readJson(res);
+        if (!res.ok) continue;
+        const reactions = wholeNumber(data?.reactions?.summary?.total_count);
+        const comments = wholeNumber(data?.comments?.summary?.total_count);
+        if (reactions === null || comments === null) continue;
+        engagement[post.id] = { reactions, comments, shares: wholeNumber(data?.shares?.count) ?? 0 };
+      }
+    });
+  }
+
+  if (input.connected.includes("instagram")) {
+    await attempt("Instagram", async () => {
+      const { token, row } = await getAccessToken(ctx, "instagram");
+      if (!row.account_id) throw new ConnectionError("no account is connected", 409);
+      const response = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(row.account_id))}?${new URLSearchParams({ fields: "followers_count", access_token: token })}`, { headers: { Accept: "application/json" } });
+      const body = await readJson(response);
+      if (!response.ok) throw new ConnectionError(platformError(body, `HTTP ${response.status}`));
+      const value = wholeNumber(body?.followers_count);
+      if (value !== null) followers.instagram = value;
+    });
+  }
+
+  if (input.connected.includes("x")) {
+    await attempt("X", async () => {
+      const { token } = await getAccessToken(ctx, "x");
+      const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+      const response = await ctx.fetch("https://api.x.com/2/users/me?user.fields=public_metrics", { headers });
+      const body = await readJson(response);
+      if (!response.ok) throw new ConnectionError(platformError(body, `HTTP ${response.status}`));
+      const value = wholeNumber(body?.data?.public_metrics?.followers_count);
+      if (value !== null) followers.x = value;
+      const posts = input.posts.filter((item) => item.platform === "x").map((item) => ({ id: item.id, postId: publishedPostId("x", item.resultUrl) })).filter((item) => item.postId).slice(0, 20);
+      if (!posts.length) return;
+      const res = await ctx.fetch(`https://api.x.com/2/tweets?${new URLSearchParams({ ids: posts.map((item) => item.postId).join(","), "tweet.fields": "public_metrics" })}`, { headers });
+      const data = await readJson(res);
+      if (!res.ok) throw new ConnectionError(`post numbers: ${platformError(data, `HTTP ${res.status}`)}`);
+      for (const tweet of Array.isArray(data?.data) ? data.data : []) {
+        const post = posts.find((item) => item.postId === tweet?.id);
+        const metrics = tweet?.public_metrics;
+        if (!post || !metrics) continue;
+        engagement[post.id] = {
+          reactions: wholeNumber(metrics.like_count) ?? 0,
+          comments: (wholeNumber(metrics.reply_count) ?? 0) + (wholeNumber(metrics.quote_count) ?? 0),
+          shares: wholeNumber(metrics.retweet_count) ?? 0,
+        };
+      }
+    });
+  }
+
+  if (input.youtube) {
+    await attempt("YouTube", async () => {
+      const { token } = await getAccessToken(ctx, "google");
+      const body = await googleGet(ctx, "https://www.googleapis.com/youtube/v3/channels?part=statistics&mine=true", token);
+      const stats = body?.items?.[0]?.statistics;
+      if (!stats || stats.hiddenSubscriberCount === true) return;
+      const value = wholeNumber(stats.subscriberCount);
+      if (value !== null) followers.youtube = value;
+    });
+  }
+
+  return { followers, engagement, problems };
+}

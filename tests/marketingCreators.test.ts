@@ -465,6 +465,8 @@ describe("staying inside Supabase's time limit", () => {
         { id: "aaaa0002-0000-4000-8000-000000000002", name: "Tom Saves", kind: "creator", email: "tom.collabs@example.org", platform: "youtube", status: "new", score: 79, next_follow_up_at: null, topics: [] },
       );
       await env.call("POST", "/marketing/autopilot/config", { enabled: true, postsPerWeek: 0, autoOutreach: true, checkCreatorEmails: false });
+      // This week's plan is already made, so the run spends its time on the creator emails only.
+      env.tables.marketing_config.push({ key: "strategy", value: { plan: { createdAt: new Date().toISOString(), stage: "foundation", focus: "Get found.", why: "", posts: [{ topic: "Free trials that renew", format: "value", why: "" }], avoid: [], creatorAngle: null, source: "rules" } } });
       const run = await env.call("POST", "/marketing/jobs/autopilot", {}, { isJob: true, userId: null });
       expect(run.status).toBe(200);
       const tasks = env.tables.marketing_autopilot_runs[0].tasks as any[];

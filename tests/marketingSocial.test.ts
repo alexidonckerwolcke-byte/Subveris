@@ -453,6 +453,7 @@ describe("TikTok", () => {
     const run = await call("POST", "/marketing/jobs/autopilot", {}, { isJob: true, userId: null });
     expect(run.status).toBe(200);
     expect(run.body.tasks).toEqual([
+      { kind: "strategy", status: "done" },
       { kind: "facebook_post", status: "done" },
       { kind: "x_post", status: "done" },
       { kind: "tiktok_post", status: "waiting" },

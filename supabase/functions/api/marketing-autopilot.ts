@@ -23,6 +23,7 @@ import { CHANNEL_LABELS, cleanChannels, SOCIAL_CHANNELS, type SocialChannel } fr
 import { cleanPageTopics, cleanQuestions, DEFAULT_VISIBILITY_QUESTIONS, SEO_PAGE_LIMITS, VISIBILITY_LIMITS } from "./marketing-seo-pages.ts";
 import { cleanInstructions, VOICE_LIMITS } from "./marketing-voice.ts";
 import { pickLearnedTopic, type PostStat, type TopicStat } from "./marketing-learning.ts";
+import { type GrowthStage, nextPlannedPost, pickFormat, type PostFormat, type StrategyPlan } from "./marketing-strategy.ts";
 import { cleanReelChannels, REEL_CHANNEL_LABELS, REEL_CHANNELS, type ReelChannel } from "./marketing-reels.ts";
 
 export const AUTOPILOT_DEFAULT_TOPICS = [
@@ -337,9 +338,21 @@ export interface AutopilotState {
   recentPicks?: Array<string | null>;
   /** Earlier Autopilot posts with their measured visits and sign-ups. */
   posts?: PostStat[];
+  /** The team's strategy (marketing-strategy.ts): the stage, this week's plan and the recent post kinds. */
+  strategy?: {
+    stage: GrowthStage;
+    plan: StrategyPlan | null;
+    /** Topics of Autopilot posts written since the plan was made. */
+    writtenSincePlan: string[];
+    /** Kinds of earlier Autopilot posts, newest first. */
+    recentFormats: Array<string | null>;
+    /** Questions Google's AI answers without citing Subveris. */
+    aiQuestions: string[];
+  };
 }
 
 export type AutopilotTaskKind =
+  | "strategy"
   | "newsletter_continue"
   | "linkedin_post"
   | "facebook_post"
@@ -372,6 +385,10 @@ export interface PlannedTask {
   /** How the topic was picked (learning), and why. */
   pick?: string;
   pickWhy?: string;
+  /** The kind of post the stage calls for (marketing-strategy.ts). */
+  format?: PostFormat;
+  /** How creators could mention Subveris this week (from the plan). */
+  angle?: string | null;
 }
 
 export interface SkippedTask {
@@ -382,6 +399,7 @@ export interface SkippedTask {
 }
 
 export const TASK_LABELS: Record<AutopilotTaskKind, string> = {
+  strategy: "Weekly plan",
   newsletter_continue: "Finish sending the newsletter",
   linkedin_post: "LinkedIn post",
   facebook_post: "Facebook post",
@@ -403,21 +421,42 @@ function daysSince(value: string | null, now: Date): number | null {
   return Number.isFinite(time) ? (now.getTime() - time) / 86_400_000 : null;
 }
 
+/**
+ * The newsletter goes to people who already use Subveris: the topic that brought the
+ * most visits and sign-ups lately, else a topic from the list.
+ */
+export function newsletterTopic(state: AutopilotState): string {
+  const best = (state.topicStats ?? [])
+    .filter((stat) => (stat.signups > 0 || stat.visits >= 5) && !/^(What people search for|A question people ask AI): /.test(stat.topic))
+    .sort((a, b) => (b.signups * 20 + b.visits) - (a.signups * 20 + a.visits))[0];
+  return best?.topic ?? pickTopic(state.config.topics, [], state.recentTopics);
+}
+
 /** Decides the day's work. Tasks come in priority order and fit the AI budget of one run. */
 export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; skipped: SkippedTask[] } {
   const { config, now, modes } = state;
   const wanted: PlannedTask[] = [];
   const skipped: SkippedTask[] = [];
-  const picked: { value: { topic: string; pick: string; why: string } | null } = { value: null };
+  const picked: { value: { topic: string; pick: string; why: string; format?: PostFormat } | null } = { value: null };
+  const strategy = state.strategy;
   const chooseTopic = () => {
-    picked.value ??= pickLearnedTopic({
+    if (picked.value) return picked.value;
+    // This week's plan first: the strategist chose the topic and the kind together.
+    const planned = strategy ? nextPlannedPost(strategy.plan, strategy.writtenSincePlan) : null;
+    if (planned) {
+      picked.value = { topic: planned.topic, pick: planned.pick ?? "plan", why: planned.why || "This week's plan.", format: planned.format };
+      return picked.value;
+    }
+    const learned = pickLearnedTopic({
       topics: config.topics.length ? config.topics : AUTOPILOT_DEFAULT_TOPICS,
       searchQueries: state.searchQueries,
+      aiQuestions: strategy?.aiQuestions ?? [],
       stats: state.topicStats ?? [],
       recentTopics: state.recentTopics,
       recentPicks: state.recentPicks ?? [],
       now,
     });
+    picked.value = { ...learned, format: strategy ? pickFormat(strategy.stage, strategy.recentFormats) : undefined };
     return picked.value;
   };
   const skip = (kind: AutopilotTaskKind, reason: string, blocker = false) => skipped.push({ kind, reason, blocker });
@@ -458,6 +497,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
         publish,
         pick: chooseTopic().pick,
         pickWhy: chooseTopic().why,
+        format: chooseTopic().format,
         reason: publish
           ? channel === "tiktok"
             ? `${week} TikTok is connected and the Social agent is on Automatic, so the slides and caption go to your TikTok inbox. You add a sound and tap Post in the app.`
@@ -494,6 +534,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
       publish,
       pick: chooseTopic().pick,
       pickWhy: chooseTopic().why,
+      format: chooseTopic().format,
       reason: publish
         ? `${config.reelsPerWeek} ${config.reelsPerWeek === 1 ? "reel" : "reels"} a week. Once the video is rendered it goes to ${connected.map((channel) => REEL_CHANNEL_LABELS[channel]).join(", ")} by itself${connected.length < config.reelChannels.length ? "; the other channels are not connected, so you post it there by hand" : ""}.`
         : `${config.reelsPerWeek} ${config.reelsPerWeek === 1 ? "reel" : "reels"} a week for ${where}. ${connected.length ? "The Social agent is on Approval, so the video waits for you." : "No reel channel is connected, so you download the video and post it yourself."}`,
@@ -518,7 +559,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     wanted.push({
       kind: "newsletter",
       agent: "email",
-      topic: pickTopic(config.topics, [], state.recentTopics),
+      topic: newsletterTopic(state),
       send,
       reason: send
         ? `${state.subscribers} subscribers and the last newsletter is ${sinceNewsletter === null ? "long" : Math.floor(sinceNewsletter) + " days"} ago. ${state.newsletterEverSent ? "You sent one before" : "Everything runs by itself"}, so this one goes out by itself.`
@@ -540,7 +581,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     else if (!state.llm) skip("follow_ups", noAi, true);
     else {
       const leads = state.followUps.slice(0, FOLLOW_UPS_PER_RUN);
-      wanted.push({ kind: "follow_ups", agent: "email", leadIds: leads.map((lead) => lead.id), send: autoSend, reason: `${state.followUps.length === 1 ? "1 follow-up is" : `${state.followUps.length} follow-ups are`} due. ${autoSend ? "Follow-ups to creators with an email address go out by themselves; the rest wait for your approval." : checkNote}`, aiCalls: leads.length });
+      wanted.push({ kind: "follow_ups", agent: "email", leadIds: leads.map((lead) => lead.id), send: autoSend, angle: strategy?.plan?.creatorAngle ?? null, reason: `${state.followUps.length === 1 ? "1 follow-up is" : `${state.followUps.length} follow-ups are`} due. ${autoSend ? "Follow-ups to creators with an email address go out by themselves; the rest wait for your approval." : checkNote}`, aiCalls: leads.length });
     }
   }
   if (state.newLeads.length) {
@@ -548,7 +589,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     else if (!state.llm) skip("first_messages", noAi, true);
     else {
       const leads = state.newLeads.slice(0, FIRST_MESSAGES_PER_RUN);
-      wanted.push({ kind: "first_messages", agent: "email", leadIds: leads.map((lead) => lead.id), send: autoSend, reason: `${state.newLeads.length === 1 ? "1 new lead scores" : `${state.newLeads.length} new leads score`} ${FIRST_MESSAGE_MIN_SCORE} or more. ${autoSend ? "First emails to creators with a public business email go out by themselves; the rest wait for your approval." : checkNote}`, aiCalls: leads.length });
+      wanted.push({ kind: "first_messages", agent: "email", leadIds: leads.map((lead) => lead.id), send: autoSend, angle: strategy?.plan?.creatorAngle ?? null, reason: `${state.newLeads.length === 1 ? "1 new lead scores" : `${state.newLeads.length} new leads score`} ${FIRST_MESSAGE_MIN_SCORE} or more. ${autoSend ? "First emails to creators with a public business email go out by themselves; the rest wait for your approval." : checkNote}`, aiCalls: leads.length });
     }
   }
 

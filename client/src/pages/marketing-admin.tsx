@@ -1911,6 +1911,7 @@ function Results({ userId, say, refreshAll }: { userId: string; say: (text: stri
 }
 
 const TASK_LABELS: Record<string, string> = {
+  strategy: "Weekly plan",
   newsletter_continue: "Finish sending the newsletter",
   linkedin_post: "LinkedIn post",
   facebook_post: "Facebook post",

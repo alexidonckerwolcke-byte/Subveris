@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { apiRequest } from "@/lib/queryClient";
+import { StrategyPanel, type StrategyData } from "./strategy-panel";
 
 type MemberState = "working" | "waiting" | "blocked" | "off" | "problem";
 
@@ -32,6 +33,7 @@ type Member = {
 };
 
 type TeamData = {
+  strategy?: StrategyData;
   fullAuto: boolean;
   checkCreatorEmails: boolean;
   enabled: boolean;
@@ -226,6 +228,8 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
           </div>
         </CardContent>
       </Card>
+
+      {data.strategy && <StrategyPanel strategy={data.strategy} onUpdated={(next) => update(next)} say={say} />}
 
       <section aria-labelledby="team-members" className="space-y-3">
         <h2 id="team-members" className="text-lg font-semibold">Who does what</h2>

@@ -98,7 +98,7 @@ export function isLoser(stat: TopicStat): boolean {
 
 export interface TopicChoice {
   topic: string;
-  pick: "winner" | "search" | "new" | "oldest";
+  pick: "winner" | "search" | "ai_question" | "new" | "oldest";
   why: string;
 }
 
@@ -117,6 +117,8 @@ export function pickLearnedTopic(input: {
   /** How earlier topics were picked, newest first. */
   recentPicks: Array<string | null | undefined>;
   now: Date;
+  /** Questions Google's AI answers without citing Subveris (AI visibility check). */
+  aiQuestions?: string[];
 }): TopicChoice {
   const lower = (value: string) => value.toLowerCase();
   const rested = new Set(input.stats.filter(isLoser).map((stat) => lower(stat.topic)));
@@ -133,12 +135,16 @@ export function pickLearnedTopic(input: {
   for (const topic of fromSearch) {
     if (!used.has(lower(topic)) && !rested.has(lower(topic))) return { topic, pick: "search", why: "People find Subveris with this search term (Search Console)." };
   }
+  const fromAi = (input.aiQuestions ?? []).slice(0, 3).map((question) => `A question people ask AI: ${question}`);
+  for (const topic of fromAi) {
+    if (!used.has(lower(topic)) && !rested.has(lower(topic))) return { topic, pick: "ai_question", why: "Google's AI answers this question without linking to Subveris (AI visibility check)." };
+  }
   const list = input.topics;
   for (const topic of list) {
     if (!used.has(lower(topic)) && !rested.has(lower(topic))) return { topic, pick: "new", why: "A topic that was not used recently." };
   }
   // Everything was used: the one used longest ago that is not rested.
-  const all = [...fromSearch, ...list];
+  const all = [...fromSearch, ...fromAi, ...list];
   const order = input.recentTopics.map(lower);
   const candidates = all.filter((topic) => !rested.has(lower(topic)));
   const pool = candidates.length ? candidates : all;

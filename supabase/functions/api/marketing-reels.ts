@@ -57,7 +57,7 @@ const SHOT_GUIDE: Record<Exclude<ReelShot, "end">, string> = {
   assistant: "the AI assistant answering questions about your subscriptions",
 };
 
-export function buildReelPrompt(input: { topic: string; language: string; instructions?: string[] }): string {
+export function buildReelPrompt(input: { topic: string; language: string; instructions?: string[]; context?: string[] }): string {
   const language = input.language === "nl" ? "Dutch (Flemish, natural spoken language)" : input.language === "fr" ? "French" : "English";
   return [
     "You write a short vertical video (a reel of 20 to 40 seconds) for Subveris, a subscription tracker for individuals and families (subveris.com).",
@@ -66,6 +66,7 @@ export function buildReelPrompt(input: { topic: string; language: string; instru
     `Language: ${language}, for both captions and the voice-over.`,
     `Topic: ${input.topic}`,
     input.instructions?.length ? `Instructions from the founder: ${input.instructions.join(" ")}` : "",
+    ...(input.context ?? []),
     `Write ${REEL_LIMITS.scenes.min} to ${REEL_LIMITS.scenes.max} scenes. The first scene is a hook (a question or a surprising, true point). The last scene uses the shot "end" and says to try Subveris for free at subveris.com.`,
     `Each scene: "caption" (on-screen text, at most ${REEL_LIMITS.caption} characters), "voice" (what the narrator says, one or two short sentences, at most ${REEL_LIMITS.voice} characters, natural speech, no emoji, no hashtags) and "shot" (which screen to show).`,
     `Shots: ${Object.entries(SHOT_GUIDE).map(([key, about]) => `"${key}" = ${about}`).join("; ")}; "end" = the closing card with the logo and subveris.com.`,

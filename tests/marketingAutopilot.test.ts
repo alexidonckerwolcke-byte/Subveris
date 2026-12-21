@@ -312,10 +312,17 @@ describe("Autopilot job", () => {
     const result = await job();
     expect(result.status).toBe(200);
     expect(result.body.status).toBe("done");
-    expect(result.body.tasks).toEqual([{ kind: "linkedin_post", status: "done" }]);
+    // The head of marketing makes the week's plan first; the post follows it.
+    expect(result.body.tasks).toEqual([{ kind: "strategy", status: "done" }, { kind: "linkedin_post", status: "done" }]);
     const post = storedTasks().find((task: any) => task.kind === "linkedin_post");
     expect(post).toMatchObject({ status: "done", url: "https://www.linkedin.com/feed/update/urn:li:share:7000/" });
-    expect(prompts[0]).toContain("Topic: Free trials that renew");
+    // The strategist saw the founder's topic; the AI answer here is not a plan, so the rules made it.
+    expect(prompts[0]).toContain("You are the marketing manager of Subveris");
+    expect(prompts[0]).toContain('"Free trials that renew"');
+    const postPrompt = prompts.find((prompt) => prompt.includes("Topic: "))!;
+    expect(postPrompt).toContain("Topic: Free trials that renew");
+    expect(postPrompt).toContain("Where Subveris stands: 1. Foundation");
+    expect(postPrompt).toContain("Kind of post: A useful tip");
 
     const action = tables.marketing_actions.find((row) => row.platform === "linkedin")!;
     expect(action).toMatchObject({ agent: "social", status: "executed", execution: "connected", decision_note: "Approved by Autopilot", metadata: expect.objectContaining({ autopilot: true, topic: "Free trials that renew" }) });
