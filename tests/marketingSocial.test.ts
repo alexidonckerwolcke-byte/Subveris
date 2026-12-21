@@ -197,7 +197,7 @@ describe("connecting Facebook, X and TikTok", () => {
 
     const facebook = new URL((await call("POST", "/marketing/oauth/start", { provider: "facebook" })).body.url);
     expect(facebook.origin + facebook.pathname).toBe("https://www.facebook.com/v26.0/dialog/oauth");
-    expect(facebook.searchParams.get("scope")).toBe("pages_show_list,pages_read_engagement,pages_manage_posts");
+    expect(facebook.searchParams.get("scope")).toBe("pages_show_list,pages_read_engagement,pages_manage_posts,business_management");
 
     const business = new URL((await call("POST", "/marketing/oauth/start", { provider: "facebook" }, { facebook: { graphVersion: "v27.0", configId: "cfg-1" } })).body.url);
     expect(business.pathname).toBe("/v27.0/dialog/oauth");
@@ -268,6 +268,39 @@ describe("connecting Facebook, X and TikTok", () => {
     expect(await decryptToken(stored.refresh_token_encrypted, TOKEN_KEY)).toBe("fb-long-user");
     expect(stored).toMatchObject({ account_id: "111", token_expires_at: null, scopes: ["pages_show_list", "pages_manage_posts"] });
     expect(stored.metadata.pages).toEqual([{ id: "111", name: "Subveris" }]);
+  });
+
+  it("Facebook: finds a Page owned by a business portfolio when /me/accounts is empty", async () => {
+    const { result, calls, tables } = await startAndComplete("facebook", [
+      [/fb_exchange_token/, () => jsonResponse({ access_token: "fb-long-user" })],
+      [/oauth\/access_token/, () => jsonResponse({ access_token: "fb-short-user" })],
+      [/me\/permissions/, () => jsonResponse({ data: ["pages_show_list", "pages_manage_posts", "business_management"].map((permission) => ({ permission, status: "granted" })) })],
+      [/me\/accounts/, () => jsonResponse({ data: [] })],
+      [/me\/businesses/, () => jsonResponse({ data: [{ id: "5001" }, { id: "not-a-number" }] })],
+      [/5001\/owned_pages/, () => jsonResponse({ data: [{ id: "111", name: "Subveris", access_token: "p-111" }, { id: "777", name: "No token" }] })],
+      [/5001\/client_pages/, () => jsonResponse({ data: [{ id: "111", name: "Subveris", access_token: "p-111" }] })],
+    ]);
+    expect(result.body).toMatchObject({ connected: true, provider: "facebook", accountLabel: "Subveris" });
+    const owned = new URL(calls.find((item) => /owned_pages/.test(item.url))!.url);
+    expect(owned.searchParams.get("fields")).toBe("id,name,access_token");
+    expect(calls.some((item) => /not-a-number/.test(item.url))).toBe(false);
+    const stored = tables.marketing_integrations.find((item) => item.provider === "facebook")!;
+    expect(await decryptToken(stored.access_token_encrypted, TOKEN_KEY)).toBe("p-111");
+    expect(stored.metadata.pages).toEqual([{ id: "111", name: "Subveris" }]);
+  });
+
+  it("Facebook: says how to pick the Page when none is found", async () => {
+    const { result, calls, tables } = await startAndComplete("facebook", [
+      [/fb_exchange_token/, () => jsonResponse({ access_token: "fb-long-user" })],
+      [/oauth\/access_token/, () => jsonResponse({ access_token: "fb-short-user" })],
+      [/me\/permissions/, () => jsonResponse({ data: [{ permission: "pages_manage_posts", status: "granted" }] })],
+      [/me\/accounts/, () => jsonResponse({ data: [] })],
+    ]);
+    expect(result.status).toBe(400);
+    expect(result.body.error).toContain("Edit access");
+    expect(result.body.error).toContain("business_management");
+    expect(calls.some((item) => /me\/businesses/.test(item.url))).toBe(false);
+    expect(tables.marketing_integrations).toHaveLength(0);
   });
 
   it("Facebook: refuses when posting to Pages was not allowed", async () => {

@@ -50,10 +50,14 @@ export class PublishPending extends Error {
 
 export const PROVIDER_LABELS: Record<OAuthProvider, string> = { google: "Google", linkedin: "LinkedIn", facebook: "Facebook", instagram: "Instagram", x: "X", tiktok: "TikTok" };
 export const FACEBOOK_GRAPH_VERSION = "v26.0";
-export const FACEBOOK_SCOPES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts"];
+/**
+ * business_management: a Page owned by a business portfolio is often missing
+ * from /me/accounts without it; the Page lookup then reads the portfolio's Pages.
+ */
+export const FACEBOOK_SCOPES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management"];
 /** Instagram API with Facebook Login: the Instagram professional account linked to a Facebook Page. */
 /** instagram_manage_insights is needed for Business Discovery (looking up other professional accounts by name). */
-export const INSTAGRAM_SCOPES = ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list", "pages_read_engagement"];
+export const INSTAGRAM_SCOPES = ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list", "pages_read_engagement", "business_management"];
 /** Permissions only one of the two Meta connections uses: disconnecting one keeps the other working. */
 const META_OWN_PERMISSIONS: Record<"facebook" | "instagram", string[]> = { facebook: ["pages_manage_posts"], instagram: ["instagram_content_publish", "instagram_basic", "instagram_manage_insights"] };
 /** Videos the server downloads to upload them (TikTok, YouTube). Reels are far smaller. */
@@ -329,19 +333,63 @@ async function metaUserToken(ctx: ConnectionContext, client: OAuthClient, shortT
   return { userToken, scopes };
 }
 
+/** At most this many business portfolios are read when /me/accounts has no usable Page. */
+const META_MAX_BUSINESSES = 10;
+
+/**
+ * The Pages the person can use: /me/accounts first. A Page owned by a business
+ * portfolio is often missing there, so with business_management the portfolio's
+ * own and client Pages are read too. Duplicates are dropped; order is kept.
+ */
+async function metaPages(ctx: ConnectionContext, userToken: string, scopes: string[], fields: string, usable: (page: any) => boolean): Promise<any[]> {
+  const get = async (path: string, extra: Record<string, string>) => {
+    const response = await ctx.fetch(`${graphUrl(ctx, path)}?${new URLSearchParams({ ...extra, limit: "100", access_token: userToken })}`, { headers: { Accept: "application/json" } });
+    return { response, body: await readJson(response) };
+  };
+  const mine = await get("me/accounts", { fields });
+  if (!mine.response.ok) throw new ConnectionError(`Facebook did not list your Pages: ${platformError(mine.body, `HTTP ${mine.response.status}`)}`, 502);
+  const found: any[] = (Array.isArray(mine.body?.data) ? mine.body.data : []).filter(usable);
+  if (found.length || !scopes.includes("business_management")) return found;
+
+  const businesses = await get("me/businesses", { fields: "id" });
+  if (!businesses.response.ok) return found;
+  const ids = (Array.isArray(businesses.body?.data) ? businesses.body.data : [])
+    .map((item: any) => item?.id).filter((id: unknown): id is string => typeof id === "string" && /^\d+$/.test(id)).slice(0, META_MAX_BUSINESSES);
+  // The Page token is only returned to someone with a task on the Page; "tasks"
+  // is not a field of a portfolio's Page list, so it is not asked for there.
+  const pageFields = fields.split(",").filter((field) => field !== "tasks").join(",");
+  const seen = new Set<string>();
+  for (const id of ids) {
+    for (const edge of ["owned_pages", "client_pages"]) {
+      const list = await get(`${id}/${edge}`, { fields: pageFields });
+      if (!list.response.ok) continue;
+      for (const page of Array.isArray(list.body?.data) ? list.body.data : []) {
+        if (usable(page) && !seen.has(page.id)) {
+          seen.add(page.id);
+          found.push(page);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+function noPageMessage(scopes: string[], start: string): string {
+  const portfolio = scopes.includes("business_management")
+    ? ""
+    : " If the Page belongs to a business portfolio, also allow access to your business (business_management) when Facebook asks.";
+  return `${start} Connect again, choose "Edit access" (Toegang bewerken) in the Facebook window and tick your Page.${portfolio} You need a role on the Page that can create content.`;
+}
+
 async function facebookAccount(ctx: ConnectionContext, client: OAuthClient, shortToken: string, previous: any): Promise<ConnectedAccount> {
   const { userToken, scopes } = await metaUserToken(ctx, client, shortToken);
   if (!scopes.includes("pages_manage_posts")) {
     throw new ConnectionError("Facebook did not grant permission to post to your Pages (pages_manage_posts). Connect again and allow it for your Page.", 400);
   }
 
-  const pagesResponse = await ctx.fetch(`${graphUrl(ctx, "me/accounts")}?${new URLSearchParams({ fields: "id,name,access_token,tasks", limit: "100", access_token: userToken })}`, { headers: { Accept: "application/json" } });
-  const pagesBody = await readJson(pagesResponse);
-  if (!pagesResponse.ok) throw new ConnectionError(`Facebook did not list your Pages: ${platformError(pagesBody, `HTTP ${pagesResponse.status}`)}`, 502);
-  const pages = (Array.isArray(pagesBody?.data) ? pagesBody.data : [])
-    .filter((page: any) => typeof page?.id === "string" && typeof page?.access_token === "string")
-    .filter((page: any) => !Array.isArray(page.tasks) || page.tasks.includes("CREATE_CONTENT"));
-  if (!pages.length) throw new ConnectionError("No Facebook Page found that this account can post to. Pick your Page during the Facebook sign-in, or ask the Page owner for a role that can create content.", 400);
+  const canPost = (page: any) => typeof page?.id === "string" && typeof page?.access_token === "string" && (!Array.isArray(page.tasks) || page.tasks.includes("CREATE_CONTENT"));
+  const pages = await metaPages(ctx, userToken, scopes, "id,name,access_token,tasks", canPost);
+  if (!pages.length) throw new ConnectionError(noPageMessage(scopes, "No Facebook Page found that this account can post to."), 400);
   const wanted = [ctx.facebookPageId, previous?.metadata?.pageId].find((id) => id && pages.some((page: any) => page.id === id));
   const page = pages.find((item: any) => item.id === wanted) ?? pages[0];
   return {
@@ -363,11 +411,8 @@ async function instagramAccount(ctx: ConnectionContext, client: OAuthClient, sho
   if (!scopes.includes("instagram_content_publish")) {
     throw new ConnectionError("Instagram did not grant permission to publish (instagram_content_publish). Connect again and allow it.", 400);
   }
-  const pagesResponse = await ctx.fetch(`${graphUrl(ctx, "me/accounts")}?${new URLSearchParams({ fields: "id,name,access_token,instagram_business_account{id,username}", limit: "100", access_token: userToken })}`, { headers: { Accept: "application/json" } });
-  const pagesBody = await readJson(pagesResponse);
-  if (!pagesResponse.ok) throw new ConnectionError(`Facebook did not list your Pages: ${platformError(pagesBody, `HTTP ${pagesResponse.status}`)}`, 502);
-  const pages = (Array.isArray(pagesBody?.data) ? pagesBody.data : [])
-    .filter((page: any) => typeof page?.id === "string" && typeof page?.access_token === "string" && typeof page?.instagram_business_account?.id === "string");
+  const hasInstagram = (page: any) => typeof page?.id === "string" && typeof page?.access_token === "string" && typeof page?.instagram_business_account?.id === "string";
+  const pages = await metaPages(ctx, userToken, scopes, "id,name,access_token,instagram_business_account{id,username}", hasInstagram);
   if (!pages.length) {
     throw new ConnectionError("No Instagram professional account was found. In the Instagram app, switch to a business or creator account and link it to your Facebook Page, then connect again and pick that Page.", 400);
   }

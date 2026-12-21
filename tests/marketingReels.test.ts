@@ -500,7 +500,7 @@ describe("connecting Instagram", () => {
       }],
     ]);
     expect(consent.origin + consent.pathname).toBe("https://www.facebook.com/v26.0/dialog/oauth");
-    expect(consent.searchParams.get("scope")).toBe("instagram_basic,instagram_content_publish,instagram_manage_insights,pages_show_list,pages_read_engagement");
+    expect(consent.searchParams.get("scope")).toBe("instagram_basic,instagram_content_publish,instagram_manage_insights,pages_show_list,pages_read_engagement,business_management");
     expect(result.body).toMatchObject({ connected: true, provider: "instagram", accountLabel: "@subveris" });
     const stored = tables.marketing_integrations.find((item) => item.provider === "instagram")!;
     expect(stored).toMatchObject({ account_id: "1784", token_expires_at: null, metadata: { pageId: "111", username: "subveris" } });
