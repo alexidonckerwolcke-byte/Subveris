@@ -207,6 +207,11 @@ export interface LlmProvider {
 
 export interface MarketingContext {
   db: any;
+  /**
+   * Epoch ms after which long jobs start no new step (set by the Autopilot run).
+   * Supabase stops a function after about 150 s; this keeps every run inside it.
+   */
+  deadline?: number | null;
   userId: string | null;
   adminUserIds: string[];
   json: Json;
@@ -1103,7 +1108,8 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
     summary.withEmail = youtube.withEmail;
     remaining -= youtube.created;
   }
-  if (instagramReady && remaining > 0) {
+  if (instagramReady && remaining > 0 && outOfTime(ctx)) summary.instagram = { skipped: OUT_OF_TIME_NOTE };
+  else if (instagramReady && remaining > 0) {
     const instagram = await instagramCreatorScan(ctx, config, remaining);
     summary.instagram = instagram;
     summary.created = Number(summary.created ?? 0) + instagram.added;
@@ -1122,7 +1128,7 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
   const failedTopics: string[] = [];
   let failed: string | null = null;
   for (const query of config.queries) {
-    if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS) break;
+    if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS || outOfTime(ctx)) break;
     const answer = await generateResearch(ctx, buildInstagramDiscoveryPrompt(query, config.region), { purpose: "instagram_creator_search", agent: "influencer" });
     if (!answer.ok) {
       failedTopics.push(query);
@@ -1168,6 +1174,7 @@ async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<type
   const candidates: any[] = [];
   const failedQueries: string[] = [];
   for (const query of config.queries) {
+    if (outOfTime(ctx)) break;
     try {
       const channels = await searchYouTubeChannels(connectionContext(ctx), query, config.region);
       candidates.push(...channels.map((channel) => ({ ...channel, query })));
@@ -1626,6 +1633,7 @@ async function lookupInstagramCreators(
       continue;
     }
     if (options.maxAdded !== undefined && added >= options.maxAdded) break;
+    if (outOfTime(ctx)) break;
     let found;
     try {
       found = await lookupInstagramCreator(connectionContext(ctx), handle);
@@ -1967,7 +1975,16 @@ export const HELD_MESSAGE = "Marketing is stopped: nothing is published or sent.
 export const SEO_PAGES_SCHEDULE = "every day at 06:17 UTC";
 export const AUTOPILOT_SCHEDULE = "every day at 07:41 UTC";
 /** Tasks that would start after this much time wait for the next run (edge function time limit). */
-const AUTOPILOT_TIME_BUDGET_MS = 110_000;
+// New tasks and new steps inside a task start only in the first 70 s. One step
+// can still take an AI call (40 s limit) and link checks (8 s); with the daily
+// email the whole run stays well under Supabase's limit of about 150 s.
+const AUTOPILOT_TIME_BUDGET_MS = 70_000;
+const OUT_OF_TIME_NOTE = "Out of time for this run. The rest is done on the next run.";
+
+/** True once the run's deadline has passed: start no new step. */
+function outOfTime(ctx: MarketingContext): boolean {
+  return typeof ctx.deadline === "number" && Date.now() > ctx.deadline;
+}
 const AUTOPILOT_STALE_MS = 30 * 60 * 1000;
 const FOLLOW_UP_GOAL = "Follow up once, politely, on the earlier message they did not answer. Keep it very short, refer to the earlier message, and make it easy to say no.";
 const FIRST_MESSAGE_GOAL = "Ask whether they would like to try Subveris and, if it fits their audience, join the creator program.";
@@ -2255,7 +2272,12 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
     const names: string[] = [];
     const sentNames: string[] = [];
     const problems: string[] = [];
+    let stoppedForTime = false;
     for (const leadId of task.leadIds ?? []) {
+      if (outOfTime(ctx)) {
+        stoppedForTime = true;
+        break;
+      }
       const { data: lead, error } = await db.from("marketing_leads").select("*").eq("id", leadId).maybeSingle();
       if (error) throw error;
       if (!lead || lead.status === "do_not_contact") continue;
@@ -2291,12 +2313,13 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
       }
       names.push(lead.name);
     }
-    if (!created.length) return { ...base, status: problems.length ? "failed" : "skipped", note: problems[0] ?? "No lead needed a message after all." };
+    if (!created.length) return { ...base, status: problems.length ? "failed" : "skipped", note: problems[0] ?? (stoppedForTime ? OUT_OF_TIME_NOTE : "No lead needed a message after all.") };
     const what = followUp ? "follow-up" : "first message";
     const parts = [
       sentNames.length ? `Sent ${sentNames.length} ${what}${sentNames.length === 1 ? "" : "s"} by email: ${sentNames.join(", ")}.` : null,
       names.length ? `${names.length} ${what}${names.length === 1 ? " waits" : "s wait"} for your approval: ${names.join(", ")}.` : null,
       problems.length ? problems[0] : null,
+      stoppedForTime ? "The other leads get their message on the next run." : null,
     ].filter(Boolean);
     return { ...base, status: names.length ? "waiting" : "done", note: parts.join(" "), actionIds: created };
   }
@@ -2799,14 +2822,14 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
     const learning: Learning = { notes: learningNotes(state.topicStats ?? []), posts: state.posts ?? [] };
     const plan = planAutopilot(state);
     const outcomes: TaskOutcome[] = [];
-    const started = Date.now();
+    const runCtx: MarketingContext = { ...ctx, deadline: Date.now() + AUTOPILOT_TIME_BUDGET_MS };
     for (const task of plan.tasks) {
-      if (Date.now() - started > AUTOPILOT_TIME_BUDGET_MS) {
+      if (outOfTime(runCtx)) {
         outcomes.push({ kind: task.kind, agent: task.agent, reason: task.reason, status: "skipped", note: "Out of time for this run. It is planned again on the next run." });
         continue;
       }
       try {
-        outcomes.push(await runAutopilotTask(ctx, task, config, learning));
+        outcomes.push(await runAutopilotTask(runCtx, task, config, learning));
       } catch (error: any) {
         console.error(`[Marketing] Autopilot task ${task.kind} failed:`, error?.message || error);
         outcomes.push({ kind: task.kind, agent: task.agent, reason: task.reason, status: "failed", note: "Unexpected error. See the Supabase function logs." });

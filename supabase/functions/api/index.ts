@@ -44,6 +44,18 @@ import { canJudgeLowUse, hasReliableNonUseEvidence } from "../../../shared/intel
 import { extractVerifiedBearerUserId } from "./auth.ts";
 import { openGmailToken, sealGmailToken } from "./gmail-token-store.ts";
 
+// A marketing AI call that takes longer is given up (the run then reports it as
+// failed), so one slow answer cannot push a job past Supabase's time limit.
+const GEMINI_CALL_TIMEOUT_MS = 40_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} took longer than ${Math.round(ms / 1000)} s.`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 declare const Deno: {
   env: { get(name: string): string | undefined };
   serve?: (handler: (req: Request) => Promise<Response>) => void;
@@ -2145,7 +2157,10 @@ runtimeDeno?.serve?.(async (req: Request) => {
         pathname === "/marketing/unsubscribe" || pathname === "/marketing/stop" || pathname === "/marketing/webhooks/resend" ||
         pathname === "/marketing/approve" || pathname === "/marketing/approve/preview" ||
         pathname === "/marketing/jobs/weekly-report" || pathname === "/marketing/jobs/autopilot" || pathname === "/marketing/visit" ||
-        pathname === "/marketing/jobs/seo-pages/next" || pathname === "/marketing/jobs/seo-pages/report";
+        pathname === "/marketing/jobs/seo-pages/next" || pathname === "/marketing/jobs/seo-pages/report" ||
+        // Reels job (x-api-key), Twilio webhooks (signed by Twilio) and the call relay (signed call token).
+        pathname === "/marketing/jobs/reels/next" || pathname === "/marketing/jobs/reels/report" ||
+        pathname === "/marketing/voice/incoming" || pathname === "/marketing/voice/status" || pathname === "/marketing/voice/turn";
       if (!userId && !isPublicSecurityRoute && !isExtensionSessionRoute && !isAdminRenewalRoute) {
         return sendJson({ error: "Unauthorized" }, { status: 401 });
       }
@@ -2285,11 +2300,11 @@ runtimeDeno?.serve?.(async (req: Request) => {
             name: "gemini",
             generate: async (prompt: string) => {
               const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-              const interaction = await (client as any).interactions.create({
+              const interaction: any = await withTimeout<any>((client as any).interactions.create({
                 model: GEMINI_MODEL,
                 input: prompt,
                 store: false,
-              });
+              }), GEMINI_CALL_TIMEOUT_MS, "The AI");
               // Token counts feed the AI cost overview (Marketing > Results).
               return {
                 text: typeof interaction?.output_text === "string" ? interaction.output_text : null,
@@ -2330,11 +2345,11 @@ runtimeDeno?.serve?.(async (req: Request) => {
             // Google Search grounding: the answer plus the pages Google returned.
             research: async (prompt: string) => {
               const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-              const response: any = await client.models.generateContent({
+              const response: any = await withTimeout(client.models.generateContent({
                 model: GEMINI_SEARCH_MODEL,
                 contents: prompt,
                 config: { tools: [{ googleSearch: {} }] },
-              });
+              }), GEMINI_CALL_TIMEOUT_MS, "The AI search");
               const metadata = response?.candidates?.[0]?.groundingMetadata;
               return {
                 text: typeof response?.text === "string" ? response.text : null,

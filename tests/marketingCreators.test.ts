@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { handleMarketingRequest, type MarketingContext } from "../supabase/functions/api/marketing";
 import { parseAutopilotUpdate, readAutopilotConfig } from "../supabase/functions/api/marketing-autopilot";
 import {
@@ -446,5 +446,53 @@ describe("Instagram creator search (Google Search, then Instagram's API)", () =>
     const res = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
     expect(res.body.run).toMatchObject({ status: "skipped" });
     expect(res.body.run.summary.reason).toContain("YouTube access, or Instagram");
+  });
+});
+
+describe("staying inside Supabase's time limit", () => {
+  it("stops writing creator emails once the run is out of time and leaves the rest for the next run", async () => {
+    let offset = 0;
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset);
+    try {
+      const generate = async () => {
+        offset += 80_000; // each draft "takes" 80 s
+        return "Subject: Subveris for your audience\n\nHi, would you like to try Subveris? Reply 'no thanks' and we stop.";
+      };
+      const env = setup({ ctx: { llm: { name: "test", generate } as any } });
+      env.tables.marketing_leads.push(
+        { id: "aaaa0001-0000-4000-8000-000000000001", name: "Lisa Budget", kind: "creator", email: "lisa.collabs@example.org", platform: "youtube", status: "new", score: 80, next_follow_up_at: null, topics: [] },
+        { id: "aaaa0002-0000-4000-8000-000000000002", name: "Tom Saves", kind: "creator", email: "tom.collabs@example.org", platform: "youtube", status: "new", score: 79, next_follow_up_at: null, topics: [] },
+      );
+      await env.call("POST", "/marketing/autopilot/config", { enabled: true, postsPerWeek: 0, autoOutreach: true, checkCreatorEmails: false });
+      const run = await env.call("POST", "/marketing/jobs/autopilot", {}, { isJob: true, userId: null });
+      expect(run.status).toBe(200);
+      const tasks = env.tables.marketing_autopilot_runs[0].tasks as any[];
+      const first = tasks.find((item) => item.kind === "first_messages");
+      expect(first.note).toContain("Sent 1 first message by email");
+      expect(first.note).toContain("The other leads get their message on the next run.");
+      const outreach = env.emails().filter((item) => /collabs@example\.org/.test(item.body.to[0]));
+      expect(outreach).toHaveLength(1);
+      for (const later of tasks.slice(tasks.indexOf(first) + 1)) expect(later.status).toBe("skipped");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("skips the Instagram search when the run has no time left", async () => {
+    const research = vi.fn(async () => ({ text: "https://www.instagram.com/budgetwithlisa/", chunks: [], queries: [] }));
+    const env = setup({ ctx: { deadline: Date.now() - 1, llm: { name: "test", generate: async () => "x", research } as any } });
+    env.tables.marketing_integrations.push({
+      provider: "instagram", status: "connected", account_id: "1784", account_label: "@subveris",
+      scopes: ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list"],
+      metadata: { pageId: "111", username: "subveris" },
+      access_token_encrypted: await encryptToken("ig-page-token", TOKEN_KEY), refresh_token_encrypted: await encryptToken("ig-user-token", TOKEN_KEY), token_expires_at: null,
+    });
+    await env.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "is chatgpt plus worth it", region: "", minSubscribers: "1000", maxSubscribers: "250000" });
+    const res = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
+    expect(res.status).toBe(200);
+    expect(research).not.toHaveBeenCalled();
+    expect(res.body.run.summary.instagram).toEqual({ skipped: expect.stringContaining("Out of time") });
+    expect(env.tables.marketing_leads).toHaveLength(0);
   });
 });

@@ -1502,7 +1502,9 @@ function runSummary(run: { status: string; summary: Record<string, any> }, agent
   if (youtube) {
     parts.push(`YouTube: ${youtube.created ?? 0} new, ${youtube.alreadyLeads ?? 0} already known, ${youtube.outOfRange ?? 0} outside the subscriber range or hidden.${youtube.failed ? ` ${youtube.failed}` : youtube.failedQueries?.length ? ` Stopped early at "${youtube.failedQueries[0]}" (YouTube refused).` : ""}`);
   }
-  if (instagram) {
+  if (instagram?.skipped) {
+    parts.push(`Instagram: ${instagram.skipped}`);
+  } else if (instagram) {
     parts.push(`Instagram: ${instagram.found ?? 0} profiles found on Google, ${instagram.added ?? 0} new (${instagram.withEmail ?? 0} with a business email), ${instagram.outOfRange ?? 0} outside the follower range, ${instagram.notCreatorAccounts ?? 0} not a business or creator account, ${instagram.alreadyLeads ?? 0} already known.${instagram.failed ? ` ${instagram.failed}` : ""}`);
   }
   return parts.length ? parts.join(" ") : `${summary.created ?? 0} new creator leads.`;
