@@ -170,7 +170,7 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
         ? missingRequired.length
           ? { icon: AlertTriangle, text: "Runs by itself, but a setup step is missing", tone: "text-amber-700 dark:text-amber-400" }
           : { icon: CheckCircle2, text: "Runs by itself", tone: "text-emerald-700 dark:text-emerald-400" }
-        : { icon: CircleDashed, text: "On, but some work waits for your approval", tone: "text-foreground" };
+        : { icon: CircleDashed, text: "On: agents set to Approval ask you before anything goes out", tone: "text-foreground" };
   const Headline = headline.icon;
 
   return (
@@ -183,6 +183,9 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
             <CardDescription>
               The team works {data.schedule}. Last run: {data.lastRun ? `${when(data.lastRun.at)} (${data.lastRun.status})` : "none yet"}. You get one email a day with what it did, with a link to stop everything.
             </CardDescription>
+            {data.lastRun?.error && (data.lastRun.status === "cut off" || data.lastRun.status === "failed") ? (
+              <p className="text-sm text-amber-700 dark:text-amber-400" data-testid="last-run-problem">{data.lastRun.error}</p>
+            ) : null}
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => runNow.mutate()} disabled={!running || runNow.isPending}>

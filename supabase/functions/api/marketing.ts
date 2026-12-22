@@ -841,6 +841,12 @@ async function withAiRetries<T>(ctx: MarketingContext, call: () => Promise<T>): 
   }
 }
 
+/** True when an AI call started now could run past the run's hard end (Supabase would cut the run off). */
+function noTimeForAiCall(ctx: MarketingContext): boolean {
+  return typeof ctx.deadline === "number" && Date.now() + AI_CALL_MAX_MS > ctx.deadline + AI_RETRY_AFTER_DEADLINE_MS;
+}
+const NO_TIME_FOR_AI = "Out of time for this run, so the AI was not asked. It is done on the next run.";
+
 const aiFailure = (error: unknown) => {
   const described = describeAiError(error);
   return `The AI request failed: ${described.reason}${described.retry ? " It was tried 3 times; it is tried again on the next run." : ""}`;
@@ -848,6 +854,7 @@ const aiFailure = (error: unknown) => {
 
 async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
   if (!ctx.llm) return { ok: false, status: 503, error: "AI drafts are off: GEMINI_API_KEY is not set on the server. You can still write drafts yourself." };
+  if (noTimeForAiCall(ctx)) return { ok: false, status: 503, error: NO_TIME_FOR_AI };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI drafts is reached. Try again tomorrow.` };
   try {
     const llm = ctx.llm;
@@ -866,6 +873,7 @@ async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purp
 /** An AI call with Google Search. Counts against the same daily AI limit and cost overview. */
 async function generateResearch(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string; chunks: GroundingChunk[]; queries: string[] } | { ok: false; status: number; error: string }> {
   if (!ctx.llm?.research) return { ok: false, status: 503, error: "AI with Google Search is off: GEMINI_API_KEY is not set on the server." };
+  if (noTimeForAiCall(ctx)) return { ok: false, status: 503, error: NO_TIME_FOR_AI };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI calls is reached. Try again tomorrow.` };
   try {
     const research = ctx.llm.research;
@@ -2110,7 +2118,7 @@ export const AUTOPILOT_SCHEDULE = "every day at 07:41 UTC";
 // New tasks and new steps inside a task start only in the first 70 s. One step
 // can still take an AI call (40 s limit) and link checks (8 s); with the daily
 // email the whole run stays well under Supabase's limit of about 150 s.
-const AUTOPILOT_TIME_BUDGET_MS = 70_000;
+const AUTOPILOT_TIME_BUDGET_MS = 60_000;
 const OUT_OF_TIME_NOTE = "Out of time for this run. The rest is done on the next run.";
 
 /** True once the run's deadline has passed: start no new step. */
@@ -2121,7 +2129,7 @@ function outOfTime(ctx: MarketingContext): boolean {
  * A run still marked "running" after this long was cut off (Supabase stops a
  * function after a few minutes), so a new run may start.
  */
-const AUTOPILOT_STALE_MS = 8 * 60 * 1000;
+const AUTOPILOT_STALE_MS = 5 * 60 * 1000;
 const FOLLOW_UP_GOAL = "Follow up once, politely, on the earlier message they did not answer. Keep it very short, refer to the earlier message, and make it easy to say no.";
 const FIRST_MESSAGE_GOAL = "Ask whether they would like to try Subveris and, if it fits their audience, join the creator program.";
 
@@ -3199,6 +3207,17 @@ async function seoPagesReport(ctx: MarketingContext, body: any): Promise<{ statu
   return { status: 200, body: { ok: true, status: update.status } };
 }
 
+/** The last run for the Team tab. A run that stopped moving was cut off: say where. */
+function lastRunView(run: ReturnType<typeof mapAutopilotRun>, now: Date): { at: string; status: string; error: string | null } {
+  const step = typeof run.summary?.step === "string" ? run.summary.step : null;
+  if (run.status === "running" && now.getTime() - new Date(run.updatedAt).getTime() > AUTOPILOT_STALE_MS) {
+    return { at: run.createdAt, status: "cut off", error: `The run stopped${step ? ` during: ${step}` : ""} and did not finish. Supabase ends a run that takes longer than about 150 seconds, usually because the AI answered slowly. The next run does the rest; you can start one now.` };
+  }
+  if (run.status === "running") return { at: run.createdAt, status: step ? `running: ${step}` : "running", error: null };
+  if (run.status === "failed" && step && /cut off/.test(String(run.error ?? ""))) return { at: run.createdAt, status: "cut off", error: `The run stopped during: ${step}, and did not finish. The next run does the rest.` };
+  return { at: run.createdAt, status: run.status, error: run.error };
+}
+
 function mapAutopilotRun(row: any) {
   return {
     id: row.id,
@@ -3220,7 +3239,7 @@ async function claimAutopilotRun(ctx: MarketingContext, trigger: "schedule" | "a
   const now = nowOf(ctx);
   // A run that was cut off never wrote its end: mark it, so it stops showing as running.
   const cutOff = await db.from("marketing_autopilot_runs")
-    .update({ status: "failed", error: "The run was cut off before it finished (time limit). The next run does the rest.", updated_at: now.toISOString() })
+    .update({ status: "failed", error: "The run was cut off before it finished. The next run does the rest.", updated_at: now.toISOString() })
     .eq("status", "running").lt("updated_at", new Date(now.getTime() - AUTOPILOT_STALE_MS).toISOString()).neq("trigger", "schedule");
   if (cutOff.error) console.warn("[Marketing] Could not mark cut-off runs:", cutOff.error.message || cutOff.error);
   const { data: running, error: runningError } = await db.from("marketing_autopilot_runs").select("id, updated_at").eq("status", "running").gte("updated_at", new Date(now.getTime() - AUTOPILOT_STALE_MS).toISOString()).limit(1);
@@ -3411,6 +3430,11 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
     const stops = await runSafetyStops(ctx, config);
     config = stops.config;
     const runCtx: MarketingContext = { ...ctx, deadline: Date.now() + AUTOPILOT_TIME_BUDGET_MS };
+    // Each step is written down, so a run that gets cut off shows where it stopped.
+    const progress = async (step: string) => {
+      const { error: stepError } = await db.from("marketing_autopilot_runs").update({ summary: { step }, updated_at: new Date().toISOString() }).eq("id", runId).eq("status", "running");
+      if (stepError) console.warn("[Marketing] Run progress not saved:", stepError.message || stepError);
+    };
     let expired = 0;
     try {
       expired = await expireHeldItems(ctx);
@@ -3421,6 +3445,7 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
     const outcomes: TaskOutcome[] = [];
     // What the founder corrected comes first: today's plan and writers already avoid it.
     let founderLessons = 0;
+    await progress("Learning from your changes");
     try {
       const learnedNow = await learnFromFounder(runCtx, state.view.stored, { aiCall: state.config.aiCallsPerRun >= 3 });
       founderLessons = learnedNow.learned;
@@ -3436,6 +3461,7 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
     }
     // The weekly plan and audience numbers first: every task of the day follows them.
     let strategyProblem: string | null = null;
+    await progress("The weekly plan and audience numbers");
     try {
       const refreshed = await refreshStrategy(runCtx, state, { aiBudget: config.aiCallsPerRun });
       state = refreshed.state;
@@ -3453,6 +3479,7 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
     if (checkCall) state = { ...state, config: { ...state.config, aiCallsPerRun: state.config.aiCallsPerRun - 1 } };
     const plan = planAutopilot(state);
     if (strategyProblem) plan.skipped.push({ kind: "strategy", reason: strategyProblem, blocker: strategyProblem === STRATEGY_MIGRATION_NOTE });
+    await progress("The head of marketing's daily check");
     const check = await dailyCheck(runCtx, { runId, day, state, tasks: plan.tasks, lessons, enabled: checkCall });
     for (const item of check.postponed) {
       outcomes.push({ kind: item.kind, agent: item.task.agent, reason: item.task.reason, status: "skipped", note: `Postponed by the head of marketing: ${item.why}` });
@@ -3462,6 +3489,7 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
         outcomes.push({ kind: task.kind, agent: task.agent, reason: task.reason, status: "skipped", note: "Out of time for this run. It is planned again on the next run." });
         continue;
       }
+      await progress(TASK_LABELS[task.kind] ?? task.kind);
       try {
         outcomes.push(await runAutopilotTask(runCtx, task, config, learning));
       } catch (error: any) {
@@ -3483,6 +3511,7 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
       console.error("[Marketing] Creator email check could not be sent:", error?.message || error);
       creatorCheck = { sent: 0, drafts: waitingCreatorDrafts.length, reason: "The email with creator drafts could not be sent." };
     }
+    await progress("The daily email");
     const needs = await needsYou(ctx);
     const blockers = plan.skipped.filter((item) => item.blocker);
     let digest: { sent: number; reason?: string } = { sent: 0 };
@@ -3707,7 +3736,7 @@ async function teamPayload(ctx: MarketingContext) {
       alwaysWithYou: ALWAYS_WITH_YOU,
     },
     activity: activity.slice(0, 30),
-    lastRun: runList[0] ? { at: runList[0].createdAt, status: runList[0].status, error: runList[0].error } : null,
+    lastRun: runList[0] ? lastRunView(runList[0], now) : null,
     schedule: AUTOPILOT_SCHEDULE,
   };
 }

@@ -508,10 +508,13 @@ describe("Autopilot stop switch and admin routes", () => {
     const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
     tables.marketing_autopilot_runs.push({ id: "run-busy", day: minutesAgo(0).slice(0, 10), trigger: "admin", status: "running", tasks: [], summary: {}, created_at: minutesAgo(2), updated_at: minutesAgo(2) });
     const busy = await call("POST", "/marketing/autopilot/run");
-    expect(busy.body).toMatchObject({ status: "skipped", reason: expect.stringMatching(/already running: a run started at \d\d:\d\d UTC\. A run takes at most 3 minutes; if it was cut off, you can start a new one in 6 minutes\./) });
+    expect(busy.body).toMatchObject({ status: "skipped", reason: expect.stringMatching(/already running: a run started at \d\d:\d\d UTC\. A run takes at most 3 minutes; if it was cut off, you can start a new one in 3 minutes\./) });
 
-    // Nine minutes later the run never finished: it was cut off.
-    tables.marketing_autopilot_runs[0].updated_at = minutesAgo(9);
+    // Six minutes without progress: the run was cut off. The Team tab says where.
+    tables.marketing_autopilot_runs[0].updated_at = minutesAgo(6);
+    tables.marketing_autopilot_runs[0].summary = { step: "LinkedIn post" };
+    const team = await call("GET", "/marketing/team");
+    expect(team.body.lastRun).toMatchObject({ status: "cut off", error: expect.stringContaining("The run stopped during: LinkedIn post and did not finish.") });
     const next = await call("POST", "/marketing/autopilot/run");
     expect(next.body.status).toBe("done");
     expect(tables.marketing_autopilot_runs.find((row) => row.id === "run-busy")).toMatchObject({ status: "failed", error: expect.stringContaining("cut off") });
@@ -521,10 +524,15 @@ describe("Autopilot stop switch and admin routes", () => {
     let tries = 0;
     const busy = () => Object.assign(new Error("503 UNAVAILABLE"), { status: 503 });
     const { call } = setup({ ctx: { llm: { name: "test", generate: async () => { tries++; throw busy(); } } } });
-    // A deadline that has nearly passed: no time left for a retry.
-    const late = await call("POST", "/marketing/content/generate", { platform: "linkedin", topic: "x" }, { deadline: Date.now() - 10_000 });
+    // Just enough time for one call, not for a retry.
+    const late = await call("POST", "/marketing/content/generate", { platform: "linkedin", topic: "x" }, { deadline: Date.now() - 3_000 });
     expect(tries).toBe(1);
     expect(late.body.error).toContain("Gemini was busy or briefly down.");
+    // No time for even one call: the AI is not asked, and no AI call is counted.
+    tries = 0;
+    const none = await call("POST", "/marketing/content/generate", { platform: "linkedin", topic: "x" }, { deadline: Date.now() - 20_000 });
+    expect(tries).toBe(0);
+    expect(none.body.error).toBe("Out of time for this run, so the AI was not asked. It is done on the next run.");
     tries = 0;
     await call("POST", "/marketing/content/generate", { platform: "linkedin", topic: "x" }, { deadline: Date.now() + 60_000 });
     expect(tries).toBe(3);
