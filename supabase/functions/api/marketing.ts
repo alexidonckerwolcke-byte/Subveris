@@ -3564,6 +3564,8 @@ async function teamPayload(ctx: MarketingContext) {
       notDue: pageNotDueReason(pageRows, config.seoPagesPerWeek, now),
       lastPublishedAt: lastPublished?.published_at ?? null,
       lastFailed: latestPage?.status === "failed" ? (Array.isArray(latestPage.errors) && latestPage.errors[0]) || "a check failed" : null,
+      lastFailedTopic: latestPage?.status === "failed" ? latestPage.topic ?? null : null,
+      failedInARow: (() => { const index = pageRows.findIndex((row) => row.status !== "failed"); return index === -1 ? pageRows.length : index; })(),
     },
     weeklyReport: { enabled: weeklyReportEnabled(reportConfig), emailReady: Boolean(ctx.email?.apiKey), lastSentAt: reports.data?.[0]?.updated_at ?? reports.data?.[0]?.created_at ?? null },
     results: Object.fromEntries(results.agents.map((item) => [item.agent, item])),

@@ -209,6 +209,12 @@ describe("the team view", () => {
     const monday = new Date("2026-12-21T09:00:00Z");
     const sent = Object.fromEntries(buildTeamView({ ...base, now: monday, weeklyReport: { enabled: true, emailReady: true, lastSentAt: "2026-12-21T06:30:00Z" } }).map((member) => [member.id, member]));
     expect(sent.analyst).toMatchObject({ state: "done", status: "Emailed the weekly report today." });
+
+    // One failed guide is not a problem: nothing went live and the next service is tried.
+    const once = Object.fromEntries(buildTeamView({ ...base, seoPages: { notDue: null, lastPublishedAt: null, lastFailed: "The official cancel page could not be opened.", lastFailedTopic: "Paramount+", failedInARow: 1 } }).map((member) => [member.id, member]));
+    expect(once.seo_writer).toMatchObject({ state: "due", status: "The guide for Paramount+ did not pass its checks, so it was not published: The official cancel page could not be opened. The next run tries another service; this one is tried again in 14 days." });
+    const thrice = Object.fromEntries(buildTeamView({ ...base, seoPages: { notDue: null, lastPublishedAt: null, lastFailed: "No sources.", lastFailedTopic: "Hulu", failedInARow: 3 } }).map((member) => [member.id, member]));
+    expect(thrice.seo_writer).toMatchObject({ state: "problem", status: expect.stringContaining("The last 3 guides did not pass their checks") });
   });
 
   it("lists what must be in place, and marks what is optional", () => {
