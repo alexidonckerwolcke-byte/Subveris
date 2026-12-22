@@ -410,6 +410,25 @@ describe("reels end to end", () => {
     expect(calls.filter((item) => /1784\/media$/.test(item.url.split("?")[0]))).toHaveLength(1);
   });
 
+  it("tries the script and the voice-over again when Gemini is busy", async () => {
+    let scriptTries = 0;
+    let voiceTries = 0;
+    const busy = () => Object.assign(new Error("503 UNAVAILABLE: The model is overloaded."), { status: 503 });
+    const { call, job, tables } = setup([], { llm: {
+      name: "test",
+      generate: async (prompt: string) => { if (prompt.includes("vertical video") && ++scriptTries === 1) throw busy(); return JSON.stringify(SCRIPT); },
+      speak: async () => { if (++voiceTries === 2) throw busy(); return { pcm: new Uint8Array(48_000), sampleRate: 24_000, model: "tts-test", inputTokens: 10, outputTokens: 100 }; },
+    } });
+    await call("POST", "/marketing/autopilot/config", { enabled: true, postsPerWeek: 0, reels: true, reelChannels: ["youtube"], topics: ["Free trials"] });
+    expect((await job("/marketing/jobs/autopilot")).body.tasks).toContainEqual({ kind: "reel", status: "waiting" });
+    expect(scriptTries).toBe(2);
+    const next = await job("/marketing/jobs/reels/next");
+    expect(next.body.status).toBe("render");
+    expect(next.body.reel.scenes).toHaveLength(4);
+    expect(voiceTries).toBe(5);
+    expect(tables.marketing_ai_calls.filter((item) => item.purpose === "reel_voice")).toEqual([expect.objectContaining({ status: "ok" })]);
+  });
+
   it("retries a failed render and gives up after three tries", async () => {
     const { job, tables } = setup(storageRoutes);
     const reel = addReel(tables);

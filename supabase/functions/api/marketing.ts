@@ -2907,10 +2907,11 @@ async function speakReel(ctx: MarketingContext, script: ReelScript, language: st
   let outputTokens = 0;
   let counted = true;
   let model: string | null = null;
+  const speak = ctx.llm.speak;
   try {
     const audio: string[] = [];
     for (const scene of script.scenes) {
-      const result = await ctx.llm.speak(scene.voice, language);
+      const result = await withAiRetries(ctx, () => speak(scene.voice, language));
       if (!(result?.pcm instanceof Uint8Array) || result.pcm.length < 4800) throw new Error("The AI returned no speech.");
       model = result.model ?? model;
       if (typeof result.inputTokens === "number" && typeof result.outputTokens === "number") {
@@ -2924,7 +2925,8 @@ async function speakReel(ctx: MarketingContext, script: ReelScript, language: st
   } catch (error: any) {
     console.error("[Marketing] Reel voice failed:", error?.message || error);
     await recordAiCall(ctx, { purpose: "reel_voice", agent: "social", status: "failed", prompt, output: null, inputTokens: null, outputTokens: 0, model });
-    return { ok: false, status: 502, error: "The AI voice-over failed. It is tried again on the next run." };
+    const described = describeAiError(error);
+    return { ok: false, status: 502, error: `The AI voice-over failed: ${described.reason}${described.retry ? " It was tried 3 times; it is tried again on the next run." : ""}` };
   }
 }
 
