@@ -24,6 +24,7 @@ type Member = {
   id: string;
   title: string;
   what: string;
+  kinds?: string[];
   when: string;
   state: MemberState;
   status: string;
@@ -76,6 +77,18 @@ function when(value: string | null | undefined) {
   return Number.isNaN(date.getTime()) ? "-" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
+type RunResult =
+  | { kind: "skipped"; reason: string }
+  | { kind: "error"; reason: string }
+  | { kind: "done"; tasks: Array<{ kind: string; status: string; note: string }>; skipped: Array<{ kind: string; reason: string }>; fullAuto: boolean };
+
+const RUN_STATUS: Record<string, { label: string; tone: string }> = {
+  done: { label: "Done", tone: "text-emerald-700 dark:text-emerald-400" },
+  waiting: { label: "Waiting", tone: "text-sky-700 dark:text-sky-400" },
+  failed: { label: "Failed", tone: "text-red-700 dark:text-red-400" },
+  skipped: { label: "Skipped", tone: "text-muted-foreground" },
+};
+
 function errorText(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
 }
@@ -89,6 +102,7 @@ function topicLabel(topic: { posts: number; visits: number; signups: number }) {
 export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
   const queryClient = useQueryClient();
   const [confirmOn, setConfirmOn] = useState(false);
+  const [runResult, setRunResult] = useState<RunResult | null>(null);
   const team = useQuery<TeamData>({
     queryKey: ["/api/marketing/team", userId],
     queryFn: async () => (await apiRequest("GET", "/api/marketing/team")).json(),
@@ -125,12 +139,14 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
   });
   const runNow = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/marketing/autopilot/run", {})).json(),
+    onMutate: () => setRunResult(null),
     onSuccess: (data: any) => {
       team.refetch();
       refreshAll();
-      say(data?.status === "skipped" ? data.reason : "Today's work ran. See the activity below.");
+      if (data?.status === "skipped") setRunResult({ kind: "skipped", reason: String(data.reason ?? "Nothing ran.") });
+      else setRunResult({ kind: "done", tasks: Array.isArray(data?.tasks) ? data.tasks : [], skipped: Array.isArray(data?.skipped) ? data.skipped : [], fullAuto: Boolean(team.data?.fullAuto) });
     },
-    onError: (error) => say(errorText(error, "The run failed."), "error"),
+    onError: (error) => setRunResult({ kind: "error", reason: errorText(error, "The run failed.").replace(/^\d{3}: /, "") }),
   });
 
   if (team.isLoading) return <Card><CardContent className="py-8 text-sm text-muted-foreground">Loading the team…</CardContent></Card>;
@@ -180,6 +196,13 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div aria-live="polite">
+            {runNow.isPending ? (
+              <p className="rounded-md border p-4 text-sm text-muted-foreground" data-testid="run-result">The team is working. This takes up to a few minutes…</p>
+            ) : runResult ? (
+              <RunResultBox result={runResult} members={data.team} onClose={() => setRunResult(null)} />
+            ) : null}
+          </div>
           <div className="flex items-start justify-between gap-4 rounded-md border p-4">
             <div className="space-y-1">
               <label htmlFor="full-auto" className="text-sm font-medium">Run everything by itself</label>
@@ -402,6 +425,58 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  );
+}
+
+/** What "Run today's work now" did, per agent, right under the button. */
+function RunResultBox({ result, members, onClose }: { result: RunResult; members: Member[]; onClose: () => void }) {
+  const owner = (kind: string) => members.find((member) => member.kinds?.includes(kind))?.title ?? "The team";
+  if (result.kind !== "done") {
+    return (
+      <div className={`rounded-md border p-4 text-sm ${result.kind === "error" ? "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-300" : ""}`} data-testid="run-result">
+        <p className="font-medium">{result.kind === "error" ? "The run did not finish" : "Nothing ran"}</p>
+        <p className="mt-1">{result.reason}</p>
+        <Button variant="ghost" size="sm" className="mt-2 px-0" onClick={onClose}>Close</Button>
+      </div>
+    );
+  }
+  const waitingForYou = result.tasks.filter((task) => task.status === "waiting" && /Approvals|approval|tap Post/i.test(task.note)).length;
+  const reasons = Array.from(new Map(result.skipped.map((item) => [`${owner(item.kind)}|${item.reason}`, item])).values()).slice(0, 8);
+  return (
+    <div className="space-y-3 rounded-md border p-4 text-sm" data-testid="run-result">
+      <div>
+        <p className="font-medium">
+          {result.tasks.length ? `The run is finished: ${result.tasks.length} ${result.tasks.length === 1 ? "task" : "tasks"}.` : "The run is finished, but nothing was due."}
+          {" "}{waitingForYou ? `${waitingForYou} waiting for you in Approvals.` : "Nothing new in Approvals."}
+        </p>
+        {!waitingForYou && result.tasks.length > 0 && result.fullAuto ? (
+          <p className="mt-1 text-muted-foreground">"Run everything by itself" is on, so finished work goes out without your approval. That is why Approvals stays empty.</p>
+        ) : null}
+      </div>
+      {result.tasks.length ? (
+        <ul className="space-y-2">
+          {result.tasks.map((task, index) => {
+            const status = RUN_STATUS[task.status] ?? RUN_STATUS.skipped;
+            return (
+              <li key={`${task.kind}-${index}`} className="break-words">
+                <span className="font-medium">{owner(task.kind)}</span>{" "}
+                <span className={`font-medium ${status.tone}`}>{status.label}.</span>{" "}
+                <span className="text-muted-foreground">{task.note}</span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {reasons.length ? (
+        <div>
+          <p className="font-medium">Not done this run</p>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-muted-foreground">
+            {reasons.map((item) => <li key={`${item.kind}-${item.reason}`} className="break-words"><span className="text-foreground">{owner(item.kind)}:</span> {item.reason}</li>)}
+          </ul>
+        </div>
+      ) : null}
+      <Button variant="ghost" size="sm" className="px-0" onClick={onClose}>Close</Button>
     </div>
   );
 }
