@@ -118,14 +118,36 @@ function withTimeout(ms: number, promise: Promise<Response>): Promise<Response> 
   return Promise.race([promise, timeoutPromise]);
 }
 
+/** How long a request may take before the browser stops waiting. */
+const DEFAULT_TIMEOUT_MS = 8000;
+/**
+ * Marketing actions (a run, a plan, an AI draft) work for up to a few minutes
+ * on the server: the browser waits for them instead of giving up after 8 s.
+ */
+const LONG_TIMEOUT_MS = 180_000;
+
+function isMutation(init: RequestInit) {
+  const method = (init.method || "GET").toUpperCase();
+  return method !== "GET" && method !== "HEAD";
+}
+
+function timeoutFor(url: string, init: RequestInit) {
+  return isMutation(init) && /\/api\/marketing\/|\/functions\/v1\/api\/marketing\//.test(url) ? LONG_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+}
+
+const isTimeout = (error: unknown) => (error instanceof Error ? error.message : String(error)).startsWith("Request timed out");
+
 async function fetchWithRetry(url: string, init: RequestInit, retries = 2): Promise<Response> {
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
-      return await withTimeout(8000, fetch(url, init));
+      return await withTimeout(timeoutFor(url, init), fetch(url, init));
     } catch (error) {
       lastError = error;
+      // A change that timed out may still be working on the server: sending it
+      // again could do it twice (a second run, a second post).
+      if (isMutation(init) && isTimeout(error)) throw error;
 
       const message = error instanceof Error ? error.message : String(error);
       const isConnectionClosed = message.includes('Failed to fetch') || message.includes('ERR_CONNECTION_CLOSED') || message.includes('NetworkError') || message.includes('load interrupted');
@@ -195,6 +217,12 @@ export async function fetchWithRemoteFallback(url: string, init: RequestInit) {
     try {
       return await fetchWithRetry(fetchUrl, init);
     } catch (error) {
+      if (isMutation(init) && isTimeout(error)) {
+        return new Response(JSON.stringify({ error: "The page stopped waiting for an answer. The server may still be working on it: check again in a few minutes before you try again." }), {
+          status: 504,
+          headers: { 'Content-Type': 'application/json', 'X-Client-Timeout': '1' },
+        });
+      }
       const message = error instanceof Error ? error.message : String(error);
       const isConnectionClosed = message.includes('Failed to fetch') || message.includes('ERR_CONNECTION_CLOSED') || message.includes('NetworkError') || message.includes('load interrupted');
 
@@ -234,7 +262,7 @@ export async function fetchWithRemoteFallback(url: string, init: RequestInit) {
   };
 
   const res = await attemptFetch(primaryUrl);
-  const shouldRetry = secondaryUrl && [401, 403, 404, 500, 502, 503, 504].includes(res.status);
+  const shouldRetry = secondaryUrl && [401, 403, 404, 500, 502, 503, 504].includes(res.status) && res.headers.get('X-Client-Timeout') !== '1';
   if (shouldRetry) {
     console.warn("[apiFetch] primary /api request returned retryable status, retrying against remote API", {
       primaryUrl,

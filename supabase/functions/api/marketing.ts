@@ -808,7 +808,20 @@ export function describeAiError(error: unknown): { retry: boolean; reason: strin
 /** Waits before retry 1 and 2 of an AI call. */
 const AI_RETRY_WAITS_MS = [4_000, 12_000];
 
-/** Runs an AI call, retrying twice when the error is a short outage or the per-minute limit. */
+/** The longest one AI call can take (GEMINI_CALL_TIMEOUT_MS in index.ts). */
+const AI_CALL_MAX_MS = 40_000;
+/**
+ * In a run, a retry must still end before this much time after the run's
+ * deadline, so the whole run stays under Supabase's limit of about 150 s.
+ */
+const AI_RETRY_AFTER_DEADLINE_MS = 45_000;
+
+/**
+ * Runs an AI call, retrying twice when the error is a short outage or the
+ * per-minute limit. Within a run (ctx.deadline) a retry happens only when the
+ * wait plus a full call still fits in the run's time; otherwise the task waits
+ * for the next run, so a run is never cut off half-way.
+ */
 async function withAiRetries<T>(ctx: MarketingContext, call: () => Promise<T>): Promise<T> {
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   for (let attempt = 0; ; attempt++) {
@@ -817,6 +830,9 @@ async function withAiRetries<T>(ctx: MarketingContext, call: () => Promise<T>): 
     } catch (error) {
       const described = describeAiError(error);
       if (attempt >= AI_RETRY_WAITS_MS.length || !described.retry) throw error;
+      const asked0 = Number(/retry(?:Delay)?["':\s]+(\d+(?:\.\d+)?)s/i.exec(String((error as any)?.message ?? ""))?.[1]);
+      const wait0 = Number.isFinite(asked0) && asked0 > 0 ? Math.min(Math.ceil(asked0 * 1000) + 500, 30_000) : AI_RETRY_WAITS_MS[attempt];
+      if (typeof ctx.deadline === "number" && Date.now() + wait0 + AI_CALL_MAX_MS > ctx.deadline + AI_RETRY_AFTER_DEADLINE_MS) throw error;
       console.warn(`[Marketing] AI call failed (${described.reason}); trying again.`);
       // Gemini's per-minute limit says how long to wait ("retryDelay": "27s").
       const asked = Number(/retry(?:Delay)?["':\s]+(\d+(?:\.\d+)?)s/i.exec(String((error as any)?.message ?? ""))?.[1]);
@@ -2101,7 +2117,11 @@ const OUT_OF_TIME_NOTE = "Out of time for this run. The rest is done on the next
 function outOfTime(ctx: MarketingContext): boolean {
   return typeof ctx.deadline === "number" && Date.now() > ctx.deadline;
 }
-const AUTOPILOT_STALE_MS = 30 * 60 * 1000;
+/**
+ * A run still marked "running" after this long was cut off (Supabase stops a
+ * function after a few minutes), so a new run may start.
+ */
+const AUTOPILOT_STALE_MS = 8 * 60 * 1000;
 const FOLLOW_UP_GOAL = "Follow up once, politely, on the earlier message they did not answer. Keep it very short, refer to the earlier message, and make it easy to say no.";
 const FIRST_MESSAGE_GOAL = "Ask whether they would like to try Subveris and, if it fits their audience, join the creator program.";
 
@@ -3198,9 +3218,18 @@ function mapAutopilotRun(row: any) {
 async function claimAutopilotRun(ctx: MarketingContext, trigger: "schedule" | "admin", day: string): Promise<{ id: string } | { skip: string }> {
   const { db } = ctx;
   const now = nowOf(ctx);
+  // A run that was cut off never wrote its end: mark it, so it stops showing as running.
+  const cutOff = await db.from("marketing_autopilot_runs")
+    .update({ status: "failed", error: "The run was cut off before it finished (time limit). The next run does the rest.", updated_at: now.toISOString() })
+    .eq("status", "running").lt("updated_at", new Date(now.getTime() - AUTOPILOT_STALE_MS).toISOString()).neq("trigger", "schedule");
+  if (cutOff.error) console.warn("[Marketing] Could not mark cut-off runs:", cutOff.error.message || cutOff.error);
   const { data: running, error: runningError } = await db.from("marketing_autopilot_runs").select("id, updated_at").eq("status", "running").gte("updated_at", new Date(now.getTime() - AUTOPILOT_STALE_MS).toISOString()).limit(1);
   if (runningError) throw runningError;
-  if (running?.length) return { skip: "Autopilot is already running. Try again in a few minutes." };
+  if (running?.length) {
+    const freeAt = new Date(new Date(running[0].updated_at).getTime() + AUTOPILOT_STALE_MS);
+    const minutes = Math.max(1, Math.ceil((freeAt.getTime() - now.getTime()) / 60_000));
+    return { skip: `Autopilot is already running: a run started at ${String(running[0].updated_at).slice(11, 16)} UTC. A run takes at most 3 minutes; if it was cut off, you can start a new one in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.` };
+  }
   const { data, error } = await db.from("marketing_autopilot_runs").insert({ day, trigger, status: "running", created_by: ctx.userId }).select("id").single();
   if (!error) return { id: data.id };
   if (error.code !== "23505" || trigger !== "schedule") throw error;
