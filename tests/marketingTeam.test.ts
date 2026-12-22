@@ -7,6 +7,7 @@ import { campaignFor } from "../supabase/functions/api/marketing-reports";
 import { applyGuardTrips, buildTeamView, checkGuards, fullAutoConfig, fullAutoModes, readiness, TEAM } from "../supabase/functions/api/marketing-team";
 import { encryptToken } from "../supabase/functions/api/marketing-crypto";
 import { makeMarketingFakeDb } from "./helpers/marketingFakeDb";
+import { teamAi } from "./helpers/marketingTeamAi";
 
 const ADMIN = "aaaaaaaa-0000-4000-8000-000000000001";
 const DAY = 86_400_000;
@@ -213,7 +214,7 @@ function setup() {
   const prompts: string[] = [];
   const ctx: MarketingContext = {
     db, userId: ADMIN, adminUserIds: [ADMIN], json,
-    llm: { name: "test", generate: async (prompt: string) => { prompts.push(prompt); return "A short post. More at subveris.com"; } },
+    llm: { name: "test", generate: teamAi(() => "A short post. More at subveris.com", { prompts }) },
     configuredSecrets: [], now: () => new Date(), tokenKey: TOKEN_KEY,
     fetch: async (url: string) => (/ugcPosts/.test(url) ? new Response("", { status: 201, headers: { "x-restli-id": "urn:li:share:7000" } }) : /resend/.test(url) ? json({ id: "re_1" }) : json({}, { status: 404 })),
     appOrigin: "https://subveris.com",

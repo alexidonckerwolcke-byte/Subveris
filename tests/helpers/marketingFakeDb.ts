@@ -132,6 +132,7 @@ export function makeMarketingFakeDb(options: { aiCallsLeft?: number } = {}) {
       delete: () => { op = "delete"; return query; },
       upsert: (row: Row, opts: { onConflict: string }) => { op = "upsert"; payload = row; onConflict = opts.onConflict; return query; },
       eq: (col: string, value: unknown) => { filters.push((row) => row[col] === value); return query; },
+      neq: (col: string, value: unknown) => { filters.push((row) => row[col] !== value); return query; },
       in: (col: string, values: unknown[]) => { filters.push((row) => values.includes(row[col])); return query; },
       is: (col: string, value: unknown) => { filters.push((row) => (row[col] ?? null) === value); return query; },
       lt: (col: string, value: any) => { filters.push((row) => row[col] != null && row[col] < value); return query; },

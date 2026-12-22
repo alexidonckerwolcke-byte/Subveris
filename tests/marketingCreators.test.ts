@@ -17,6 +17,7 @@ import {
 } from "../supabase/functions/api/marketing-creators";
 import { encryptToken } from "../supabase/functions/api/marketing-crypto";
 import { makeMarketingFakeDb } from "./helpers/marketingFakeDb";
+import { CHECK_PROMPT_START, teamAi } from "./helpers/marketingTeamAi";
 
 const ADMIN = "aaaaaaaa-0000-4000-8000-000000000001";
 const LEAD = "cccccccc-0000-4000-8000-000000000001";
@@ -60,7 +61,7 @@ function setup(options: { answers?: string[]; aiCallsLeft?: number; ctx?: Partia
     userId: ADMIN,
     adminUserIds: [ADMIN],
     json,
-    llm: { name: "test", generate: async (prompt: string) => { prompts.push(prompt); return answers.shift() ?? "Subject: Hi\n\nA short message."; } },
+    llm: { name: "test", generate: teamAi(() => answers.shift() ?? "Subject: Hi\n\nA short message.", { prompts }) },
     configuredSecrets: [],
     now: () => new Date(),
     fetch,
@@ -455,8 +456,10 @@ describe("staying inside Supabase's time limit", () => {
     const realNow = Date.now.bind(Date);
     const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset);
     try {
-      const generate = async () => {
-        offset += 80_000; // each draft "takes" 80 s
+      const generate = async (prompt: string) => {
+        // The head of marketing's check answers at once; each draft "takes" 80 s.
+        if (prompt.startsWith(CHECK_PROMPT_START)) return JSON.stringify({ decisions: [], note: "Go." });
+        offset += 80_000;
         return "Subject: Subveris for your audience\n\nHi, would you like to try Subveris? Reply 'no thanks' and we stop.";
       };
       const env = setup({ ctx: { llm: { name: "test", generate } as any } });

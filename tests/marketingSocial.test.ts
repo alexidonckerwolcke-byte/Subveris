@@ -5,6 +5,7 @@ import { decryptToken, encryptToken } from "../supabase/functions/api/marketing-
 import { sha256Hex, xPostLength } from "../supabase/functions/api/marketing-connections";
 import { cleanChannels, tiktokSlides } from "../supabase/functions/api/marketing-social";
 import { makeMarketingFakeDb } from "./helpers/marketingFakeDb";
+import { teamAi } from "./helpers/marketingTeamAi";
 
 const ADMIN = "aaaaaaaa-0000-4000-8000-000000000001";
 const TOKEN_KEY = Buffer.alloc(32, 3).toString("base64");
@@ -34,7 +35,7 @@ function setup(routes: [RegExp, Handler][] = [], ctxOverrides: Partial<Marketing
     userId: ADMIN,
     adminUserIds: [ADMIN],
     json,
-    llm: { name: "test", generate: async (prompt: string) => { prompts.push(prompt); return "Do you know what your subscriptions cost? Check at subveris.com"; } },
+    llm: { name: "test", generate: teamAi(() => "Do you know what your subscriptions cost? Check at subveris.com", { prompts }) },
     configuredSecrets: ["MARKETING_TOKEN_KEY", "FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "X_CLIENT_ID", "X_CLIENT_SECRET", "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"],
     now: () => NOW,
     fetch,

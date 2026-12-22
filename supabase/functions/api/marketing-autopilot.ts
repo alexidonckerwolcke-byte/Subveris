@@ -42,7 +42,7 @@ export const AUTOPILOT_DEFAULT_TOPICS = [
 export const AUTOPILOT_LIMITS = {
   postsPerWeek: { min: 0, max: 7, default: 3 },
   newsletterEveryDays: { min: 14, max: 90, default: 28 },
-  aiCallsPerRun: { min: 1, max: 30, default: 8 },
+  aiCallsPerRun: { min: 1, max: 30, default: 12 },
   topics: { max: 20, maxLength: 120 },
   /** Daily limits the manager may set by itself. */
   autoLimit: { min: 1, max: 20 },
@@ -505,7 +505,8 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
           : connected
             ? `${week} The Social agent is on Approval, so the post waits for you.`
             : `${week} ${label} is not connected, so you post it by hand.`,
-        aiCalls: 1,
+        // Writing, then the editor's review.
+        aiCalls: 2,
       });
     }
   }
@@ -566,7 +567,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
         : state.newsletterEverSent
           ? "Time for a newsletter. Sending without you is off, so it waits for your approval."
           : "Time for a newsletter. The first one always waits for you: approve it and send it yourself once.",
-      aiCalls: 1,
+      aiCalls: 2,
     });
   }
 
@@ -677,7 +678,7 @@ export function needsYouTotal(needs: NeedsYou): number {
 }
 
 /** The daily email: what Autopilot did and what waits for the admin. */
-export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome[]; blockers: SkippedTask[]; needs: NeedsYou; stops?: string[]; pauseUrl?: string | null }, appOrigin: string): { subject: string; text: string; html: string } {
+export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome[]; blockers: SkippedTask[]; needs: NeedsYou; stops?: string[]; pauseUrl?: string | null; check?: { note: string | null; postponed: Array<{ kind: AutopilotTaskKind; why: string }> } | null }, appOrigin: string): { subject: string; text: string; html: string } {
   const origin = appOrigin.replace(/\/+$/, "");
   const done = input.outcomes.filter((item) => item.status === "done");
   const waiting = input.outcomes.filter((item) => item.status === "waiting");
@@ -689,6 +690,12 @@ export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome
     lines.push("Safety stops today:");
     for (const stop of input.stops) lines.push(`- ${stop}`);
     lines.push("Turn it back on under Marketing > Team when you have checked it.");
+    lines.push("");
+  }
+  if (input.check && (input.check.note || input.check.postponed.length)) {
+    lines.push("The head of marketing's check before the work started:");
+    if (input.check.note) lines.push(`- ${input.check.note}`);
+    for (const item of input.check.postponed) lines.push(`- Postponed ${TASK_LABELS[item.kind]}: ${item.why}`);
     lines.push("");
   }
   lines.push(`What Autopilot did on ${input.day}:`);

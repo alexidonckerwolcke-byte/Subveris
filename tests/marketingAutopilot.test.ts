@@ -11,6 +11,7 @@ import {
 } from "../supabase/functions/api/marketing-autopilot";
 import { encryptToken } from "../supabase/functions/api/marketing-crypto";
 import { makeMarketingFakeDb } from "./helpers/marketingFakeDb";
+import { teamAi } from "./helpers/marketingTeamAi";
 
 const ADMIN = "aaaaaaaa-0000-4000-8000-000000000001";
 const SUBSCRIBER = "bbbbbbbb-0000-4000-8000-00000000000a";
@@ -70,7 +71,7 @@ describe("Autopilot settings", () => {
   it("starts off, with safe defaults", () => {
     expect(readAutopilotConfig(undefined)).toEqual({
       enabled: false, hold: false, autoNewsletter: true, autoLimits: true, digest: true,
-      postsPerWeek: 3, newsletterEveryDays: 28, aiCallsPerRun: 8, language: "en", topics: [], channels: ["linkedin"],
+      postsPerWeek: 3, newsletterEveryDays: 28, aiCallsPerRun: 12, language: "en", topics: [], channels: ["linkedin"],
       seoPages: false, seoPagesPerWeek: 2, pageTopics: [], aiVisibility: false, visibilityQuestions: [], instructions: [],
       reels: false, reelsPerWeek: 2, reelChannels: ["tiktok", "youtube"], autoOutreach: false, creatorReplies: false, checkCreatorEmails: true,
       fullAuto: false, guardNotes: [], backup: null,
@@ -179,9 +180,10 @@ describe("Autopilot plan", () => {
   it("keeps to the AI budget of one run", () => {
     const leads = Array.from({ length: 5 }, (_, index) => ({ id: `lead-${index}`, name: `Lead ${index}`, score: 70 }));
     const plan = planAutopilot(state({ config: readAutopilotConfig({ enabled: true, aiCallsPerRun: 3 }), followUps: leads, newLeads: leads }));
-    // Post (1) + newsletter (1) + one follow-up fits; first messages wait.
-    expect(kinds(plan)).toEqual(["linkedin_post", "newsletter", "follow_ups"]);
+    // The post (written and reviewed: 2) + one follow-up fits; the newsletter (2) and first messages wait.
+    expect(kinds(plan)).toEqual(["linkedin_post", "follow_ups"]);
     expect(plan.tasks.find((task) => task.kind === "follow_ups")!.leadIds).toEqual(["lead-0"]);
+    expect(skippedReason(plan, "newsletter")!.reason).toContain("AI budget");
     expect(skippedReason(plan, "first_messages")!.reason).toContain("AI budget");
   });
 
@@ -263,7 +265,7 @@ function setup(options: { ctx?: Partial<MarketingContext>; llmText?: string } = 
     userId: ADMIN,
     adminUserIds: [ADMIN],
     json,
-    llm: { name: "test", generate: async (prompt: string) => { prompts.push(prompt); return options.llmText ?? "Subject: Hello\n\nA short text. More at subveris.com"; } },
+    llm: { name: "test", generate: teamAi(() => options.llmText ?? "Subject: Hello\n\nA short text. More at subveris.com", { prompts }) },
     configuredSecrets: [],
     now: () => new Date(),
     fetch,
@@ -507,5 +509,124 @@ describe("Autopilot stop switch and admin routes", () => {
     expect(run.body.status).toBe("done");
     expect(tables.marketing_autopilot_runs).toHaveLength(1);
     expect(tables.marketing_autopilot_runs[0].status).toBe("done");
+  });
+});
+
+describe("the team thinks before it acts", () => {
+  const EDITOR = "You are the editor of the Subveris marketing team.";
+  const CHECK = "You are the head of marketing of Subveris";
+  const DRAFT = "Most people pay for two subscriptions they forgot. Find yours in five minutes at subveris.com";
+
+  function brain(answers: { editor?: (prompt: string) => string; check?: (prompt: string) => string }) {
+    const seen = { editor: [] as string[], check: [] as string[] };
+    const generate = async (prompt: string) => {
+      if (prompt.startsWith(EDITOR)) {
+        seen.editor.push(prompt);
+        return answers.editor ? answers.editor(prompt) : JSON.stringify({ verdict: "approve", reason: "Good." });
+      }
+      if (prompt.startsWith(CHECK)) {
+        seen.check.push(prompt);
+        return answers.check ? answers.check(prompt) : JSON.stringify({ decisions: [], note: "Go." });
+      }
+      return DRAFT;
+    };
+    return { llm: { name: "test", generate }, seen };
+  }
+
+  it("publishes the editor's rewrite, not the first draft", async () => {
+    const rewrite = "You probably pay for a subscription you forgot. Here is how to find it in five minutes: subveris.com";
+    const { llm, seen } = brain({ editor: () => JSON.stringify({ verdict: "rewrite", reason: "A sharper first line.", text: rewrite }) });
+    const { call, job, turnOn, tables, sent, storedTasks, digests } = setup({ ctx: { llm } });
+    tables.marketing_integrations.push(await linkedInRow());
+    await call("POST", "/marketing/settings", { agent: "social", mode: "automatic" });
+    await turnOn();
+    await job();
+    const published = sent.find((item) => /ugcPosts/.test(item.url))!;
+    expect(JSON.stringify(published.body)).toContain("You probably pay for a subscription you forgot.");
+    expect(JSON.stringify(published.body)).not.toContain("Most people pay for two");
+    const action = tables.marketing_actions.find((row) => row.platform === "linkedin")!;
+    expect(action.metadata.review).toEqual({ verdict: "rewrite", reason: "A sharper first line.", source: "ai" });
+    expect(action.metadata.firstDraft).toBe(DRAFT);
+    expect(storedTasks().find((task: any) => task.kind === "linkedin_post").note).toContain("The editor rewrote it: A sharper first line.");
+    // The editor saw the plan's stage and the draft.
+    expect(seen.editor[0]).toContain("Stage: 1. Foundation");
+    expect(seen.editor[0]).toContain(DRAFT);
+    expect(digests()[0].body.text).toContain("The editor rewrote it");
+  });
+
+  it("does not publish what the editor holds back, even when the Social agent is on Automatic", async () => {
+    const { llm } = brain({ editor: () => JSON.stringify({ verdict: "hold", reason: "It promises a saving Subveris cannot prove." }) });
+    const { call, job, turnOn, tables, sent, storedTasks } = setup({ ctx: { llm } });
+    tables.marketing_integrations.push(await linkedInRow());
+    await call("POST", "/marketing/settings", { agent: "social", mode: "automatic" });
+    await turnOn();
+    const result = await job();
+    expect(result.body.tasks.find((task: any) => task.kind === "linkedin_post")).toMatchObject({ status: "waiting" });
+    expect(sent.some((item) => /ugcPosts/.test(item.url))).toBe(false);
+    expect(tables.marketing_actions.find((row) => row.platform === "linkedin")).toMatchObject({ status: "pending" });
+    expect(storedTasks().find((task: any) => task.kind === "linkedin_post").note).toContain("The editor held it back: It promises a saving Subveris cannot prove.");
+  });
+
+  it("holds a draft that repeats an earlier post, whatever the AI says", async () => {
+    const { llm } = brain({});
+    const { call, job, turnOn, tables, sent } = setup({ ctx: { llm } });
+    tables.marketing_integrations.push(await linkedInRow());
+    await call("POST", "/marketing/settings", { agent: "social", mode: "automatic" });
+    tables.marketing_actions.push({ id: "old-post", agent: "social", action_type: "post", platform: "linkedin", status: "executed", title: "Forgotten subscriptions", body: DRAFT, metadata: { autopilot: true, topic: "Forgotten subscriptions" }, created_at: new Date(Date.now() - 3 * DAY).toISOString() });
+    await turnOn();
+    await job();
+    expect(sent.some((item) => /ugcPosts/.test(item.url))).toBe(false);
+    const action = tables.marketing_actions.find((row) => row.platform === "linkedin" && row.id !== "old-post")!;
+    expect(action.metadata.review).toMatchObject({ verdict: "hold", source: "rules" });
+    expect(action.metadata.review.reason).toContain("Too close to the LinkedIn post of");
+  });
+
+  it("can postpone the day's post with a reason, and the email says why", async () => {
+    const { llm, seen } = brain({
+      check: (prompt) => {
+        const item = Number(prompt.match(/(\d+)\. LinkedIn post/)![1]);
+        return JSON.stringify({ decisions: [{ item, decision: "postpone", why: "The same topic went out two days ago." }], note: "A quieter day." });
+      },
+    });
+    const { job, turnOn, tables, storedTasks, digests } = setup({ ctx: { llm } });
+    await turnOn();
+    await job();
+    expect(seen.check).toHaveLength(1);
+    expect(seen.check[0]).toContain("You cannot add work");
+    expect(tables.marketing_actions.filter((row) => row.platform === "linkedin")).toHaveLength(0);
+    expect(storedTasks().find((task: any) => task.kind === "linkedin_post")).toMatchObject({ status: "skipped", note: "Postponed by the head of marketing: The same topic went out two days ago." });
+    expect(tables.marketing_autopilot_runs[0].summary.check).toMatchObject({ status: "done", note: "A quieter day.", postponed: [{ kind: "linkedin_post", why: "The same topic went out two days ago." }] });
+    const text = digests()[0].body.text;
+    expect(text).toContain("The head of marketing's check before the work started:");
+    expect(text).toContain("- Postponed LinkedIn post: The same topic went out two days ago.");
+  });
+
+  it("cannot postpone the same work a third run in a row", async () => {
+    const { llm } = brain({
+      check: (prompt) => {
+        const item = Number(prompt.match(/(\d+)\. LinkedIn post/)![1]);
+        return JSON.stringify({ decisions: [{ item, decision: "postpone", why: "Not today." }], note: "" });
+      },
+    });
+    const { job, turnOn, tables } = setup({ ctx: { llm } });
+    for (const daysAgo of [1, 2]) {
+      const at = new Date(Date.now() - daysAgo * DAY).toISOString();
+      tables.marketing_autopilot_runs.push({ id: `run-${daysAgo}`, day: at.slice(0, 10), trigger: "schedule", status: "done", tasks: [], summary: { check: { status: "done", note: null, postponed: [{ kind: "linkedin_post", why: "Not today." }] } }, created_at: at, updated_at: at });
+    }
+    await turnOn();
+    await job();
+    const today = tables.marketing_autopilot_runs.find((row) => !String(row.id).startsWith("run-"))!;
+    expect(today.tasks.find((task: any) => task.kind === "linkedin_post").status).toBe("waiting");
+    expect(today.summary.check.postponed).toEqual([]);
+    expect(tables.marketing_actions.filter((row) => row.platform === "linkedin")).toHaveLength(1);
+  });
+
+  it("lets all work go ahead when the check's answer cannot be read", async () => {
+    const { llm } = brain({ check: () => "I think everything is fine." });
+    const { job, turnOn, tables, storedTasks } = setup({ ctx: { llm } });
+    await turnOn();
+    await job();
+    expect(storedTasks().find((task: any) => task.kind === "linkedin_post").status).toBe("waiting");
+    expect(tables.marketing_autopilot_runs.find((row) => row.trigger === "schedule").summary.check).toMatchObject({ status: "failed" });
   });
 });

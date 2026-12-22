@@ -1038,6 +1038,12 @@ function Approvals({ userId, say, refreshAll, publishers, reelPublishers }: { us
               <CardDescription>Created {formatDateTime(action.createdAt)}{action.decidedAt ? ` · decided ${formatDateTime(action.decidedAt)}` : ""}{action.executedAt ? ` · done ${formatDateTime(action.executedAt)}` : ""}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
+              {action.metadata?.review?.reason && (
+                <p data-testid="editor-review" className={`rounded-md border px-3 py-2 text-sm ${action.metadata.review.verdict === "hold" ? "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" : "bg-muted/40"}`}>
+                  <span className="font-medium">{action.metadata.review.verdict === "hold" ? "The editor held this back: " : action.metadata.review.verdict === "rewrite" ? "The editor rewrote this: " : "The editor approved this: "}</span>
+                  {String(action.metadata.review.reason)}
+                </p>
+              )}
               {editable ? (
                 <Textarea rows={Math.min(14, Math.max(5, text.split("\n").length + 1))} aria-label={`Text of ${action.title}`} value={text} onChange={(event) => setEdits({ ...edits, [action.id]: event.target.value })} />
               ) : (

@@ -31,6 +31,24 @@ export type StrategyData = {
   measuredAt: string | null;
   problems: string[];
   sharing: Array<{ from: string; what: string; to: string }>;
+  lookBack?: {
+    at: string;
+    focus: string;
+    results: string[];
+    summary: string;
+    worked: string[];
+    didNotWork: string[];
+    lessons: string[];
+    source: "ai" | "rules";
+  } | null;
+  lessons?: string[];
+  lastCheck?: {
+    at: string;
+    status: string;
+    note: string | null;
+    reason: string | null;
+    postponed: Array<{ kind: string; label: string; why: string }>;
+  } | null;
 };
 
 const CHANNEL_NAMES: Record<string, string> = { facebook: "Facebook", instagram: "Instagram", x: "X", youtube: "YouTube" };
@@ -73,6 +91,9 @@ export function StrategyPanel({ strategy, onUpdated }: { strategy: StrategyData;
   const currentIndex = strategy.stages.findIndex((item) => item.id === strategy.stage);
   const nextLabel = strategy.next ? strategy.stages.find((item) => item.id === strategy.next!.stage)?.label : null;
   const plan = strategy.plan;
+  const check = strategy.lastCheck ?? null;
+  const lookBack = strategy.lookBack ?? null;
+  const lessons = strategy.lessons ?? [];
   const followers = Object.entries(strategy.signals.followersByChannel);
 
   return (
@@ -195,6 +216,71 @@ export function StrategyPanel({ strategy, onUpdated }: { strategy: StrategyData;
           </p>
         </div>
 
+        <div data-testid="strategy-check" className="rounded-md border p-4 text-sm">
+          <h3 className="text-sm font-semibold">Latest check by the head of marketing</h3>
+          <p className="mb-2 text-muted-foreground">Before each run it looks at the planned work and can postpone what does not make sense that day. It cannot add work or send anything.</p>
+          {!check ? (
+            <p className="text-muted-foreground">No check yet. It runs with the next Autopilot run.</p>
+          ) : check.status === "done" ? (
+            <div className="space-y-2">
+              <p>
+                <span className="text-muted-foreground">{day(check.at)}: </span>
+                {check.note ?? (check.postponed.length ? "Some work was postponed." : "All planned work went ahead.")}
+              </p>
+              {check.postponed.length > 0 ? (
+                <ul className="space-y-1.5">
+                  {check.postponed.map((item) => (
+                    <li key={item.kind} className="rounded-md bg-muted/50 px-3 py-2">
+                      <span className="font-medium">Postponed {item.label}: </span>{item.why}
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-muted-foreground">Nothing was postponed.</p>}
+            </div>
+          ) : (
+            <p className="text-muted-foreground">
+              {day(check.at)}: {check.status === "failed" ? "The check could not run, so all planned work went ahead." : "No check was needed."}
+              {check.reason ? ` ${check.reason}` : ""}
+            </p>
+          )}
+        </div>
+
+        <div data-testid="strategy-lookback" className="rounded-md border p-4 text-sm">
+          <h3 className="text-sm font-semibold">Last week, looked back</h3>
+          {!lookBack ? (
+            <p className="text-muted-foreground">When a weekly plan has run for a few days, the strategist compares it with what happened before it makes the next plan. The first look-back appears then.</p>
+          ) : (
+            <div className="mt-1 space-y-3">
+              <p className="text-muted-foreground">
+                {day(lookBack.at)}, {lookBack.source === "ai" ? "by the AI strategist" : "from the numbers only (no AI available, so no lessons)"}. The focus was: {lookBack.focus}
+              </p>
+              {lookBack.summary && <p>{lookBack.summary}</p>}
+              <ul className="divide-y rounded-md border">
+                {lookBack.results.map((line) => <li key={line} className="px-3 py-2 text-muted-foreground">{line}</li>)}
+              </ul>
+              {(lookBack.worked.length > 0 || lookBack.didNotWork.length > 0) && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <p className="mb-1 font-medium">What worked</p>
+                    {lookBack.worked.length ? <ul className="list-disc space-y-1 pl-5 text-muted-foreground">{lookBack.worked.map((item) => <li key={item}>{item}</li>)}</ul> : <p className="text-muted-foreground">Nothing stood out.</p>}
+                  </div>
+                  <div>
+                    <p className="mb-1 font-medium">What did not</p>
+                    {lookBack.didNotWork.length ? <ul className="list-disc space-y-1 pl-5 text-muted-foreground">{lookBack.didNotWork.map((item) => <li key={item}>{item}</li>)}</ul> : <p className="text-muted-foreground">Nothing stood out.</p>}
+                  </div>
+                </div>
+              )}
+              {lessons.length > 0 && (
+                <div>
+                  <p className="mb-1 font-medium">What the team does differently now</p>
+                  <ul className="list-disc space-y-1 pl-5">{lessons.map((item) => <li key={item}>{item}</li>)}</ul>
+                  <p className="mt-1 text-muted-foreground">These lessons go into every plan, the daily check, the editor and the writers.</p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         <div>
           <h3 className="mb-2 text-sm font-semibold">What the team knows</h3>
           {strategy.brief.length ? (
@@ -223,7 +309,7 @@ export function StrategyPanel({ strategy, onUpdated }: { strategy: StrategyData;
           <h3 className="mb-2 text-sm font-semibold">How the agents use each other's work</h3>
           <ul className="space-y-2 text-sm">
             {strategy.sharing.map((item) => (
-              <li key={item.from} className="rounded-md border px-3 py-2">
+              <li key={`${item.from}-${item.what}`} className="rounded-md border px-3 py-2">
                 <span className="font-medium">{item.from}</span> shares {item.what} with {item.to}.
               </li>
             ))}

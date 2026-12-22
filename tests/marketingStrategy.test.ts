@@ -20,6 +20,7 @@ import {
   type StrategySignals,
 } from "../supabase/functions/api/marketing-strategy";
 import { makeMarketingFakeDb } from "./helpers/marketingFakeDb";
+import { teamAi } from "./helpers/marketingTeamAi";
 
 const DAY = 86_400_000;
 const NOW = new Date("2026-12-16T07:41:00Z"); // a Wednesday
@@ -275,7 +276,7 @@ describe("the strategist in the daily run", () => {
     };
     const ctx: MarketingContext = {
       db, userId: ADMIN, adminUserIds: [ADMIN], json, configuredSecrets: [], now: () => NOW, fetch, tokenKey: TOKEN_KEY,
-      llm: { name: "test", generate: async (prompt: string) => { prompts.push(prompt); return prompt.startsWith("You are the marketing manager") ? JSON.stringify(PLAN) : "A useful post. More at subveris.com"; } },
+      llm: { name: "test", generate: teamAi((prompt) => (prompt.startsWith("You are the marketing manager") ? JSON.stringify(PLAN) : "A useful post. More at subveris.com"), { prompts }) },
       oauthClients: {}, appOrigin: "https://subveris.com",
       email: { apiKey: "re_test", from: "Subveris <hello@subveris.example>", replyTo: "founder@subveris.example", senderAddress: "Gent, Belgium" },
       unsubscribeSecret: "unsubscribe-secret-that-is-long-enough-123",
