@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { apiRequest } from "@/lib/queryClient";
 import { StrategyPanel, type StrategyData } from "./strategy-panel";
 
-type MemberState = "done" | "due" | "waiting" | "blocked" | "off" | "problem";
+type MemberState = "done" | "tried" | "due" | "waiting" | "blocked" | "off" | "problem";
 
 type Member = {
   id: string;
@@ -55,6 +55,7 @@ type TeamData = {
 
 const STATE_STYLE: Record<MemberState, { label: string; tone: string }> = {
   done: { label: "Done today", tone: "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300" },
+  tried: { label: "Ran today, nothing published", tone: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-300" },
   due: { label: "Due on the next run", tone: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-300" },
   waiting: { label: "Not due today", tone: "border-border bg-muted text-muted-foreground" },
   blocked: { label: "Needs a setup step", tone: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300" },

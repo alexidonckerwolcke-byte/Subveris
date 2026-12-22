@@ -140,7 +140,7 @@ export type MemberId = "manager" | "social" | "reels" | "newsletter" | "creators
  * done: the latest run today did its work; due: it gets work on the next run;
  * waiting: nothing is due; blocked: a setup step is missing.
  */
-export type MemberState = "done" | "due" | "waiting" | "blocked" | "off" | "problem";
+export type MemberState = "done" | "tried" | "due" | "waiting" | "blocked" | "off" | "problem";
 
 export interface TeamMember {
   id: MemberId;
@@ -185,7 +185,7 @@ export interface TeamInput {
   runs: Array<{ createdAt: string; status: string; tasks: TaskOutcome[] }>;
   schedule: { autopilot: string; seoPages: string; agents: string };
   /** lastFailed: the first check that failed on the latest attempt; failedInARow: latest attempts that all failed. */
-  seoPages: { notDue: string | null; lastPublishedAt: string | null; lastFailed: string | null; lastFailedTopic?: string | null; failedInARow?: number };
+  seoPages: { notDue: string | null; lastPublishedAt: string | null; lastFailed: string | null; lastFailedTopic?: string | null; lastFailedAt?: string | null; failedInARow?: number };
   weeklyReport: { enabled: boolean; emailReady: boolean; lastSentAt: string | null };
   results: Record<string, { created: number; published: number; visits: number; signups: number; emailsSent: number }>;
   /** The time the view is made (UTC days decide "today"). */
@@ -260,6 +260,8 @@ export function buildTeamView(input: TeamInput): MemberView[] {
         const inARow = input.seoPages.failedInARow ?? 1;
         const what = input.seoPages.lastFailedTopic ? `The guide for ${input.seoPages.lastFailedTopic}` : "The last guide";
         // One failed guide is the checks doing their job: nothing wrong went live, and the next run tries another service.
+        // It ran today but published nothing: say so, not "not due today".
+        if (inARow < 3 && input.seoPages.lastFailedAt?.slice(0, 10) === today) return { ...member, when, state: "tried", status: `Ran today. ${what} did not pass its checks, so it was not published: ${input.seoPages.lastFailed} Next try: tomorrow (${input.schedule.seoPages}), with another service; this one is tried again in 14 days.`, last: lastDone, fix: [], results: memberResults(input, []) };
         if (inARow < 3) return { ...member, when, state: input.seoPages.notDue ? "waiting" : "due", status: `${what} did not pass its checks, so it was not published: ${input.seoPages.lastFailed} The next run tries another service; this one is tried again in 14 days.`, last: lastDone, fix: [], results: memberResults(input, []) };
         return { ...member, when, state: "problem", status: `The last ${inARow} guides did not pass their checks, the latest: ${input.seoPages.lastFailed} Check the GEMINI_API_KEY and the services under Marketing > Autopilot.`, last: lastDone, fix: [], results: memberResults(input, []) };
       }

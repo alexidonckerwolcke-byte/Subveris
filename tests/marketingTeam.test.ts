@@ -213,6 +213,8 @@ describe("the team view", () => {
     // One failed guide is not a problem: nothing went live and the next service is tried.
     const once = Object.fromEntries(buildTeamView({ ...base, seoPages: { notDue: null, lastPublishedAt: null, lastFailed: "The official cancel page could not be opened.", lastFailedTopic: "Paramount+", failedInARow: 1 } }).map((member) => [member.id, member]));
     expect(once.seo_writer).toMatchObject({ state: "due", status: "The guide for Paramount+ did not pass its checks, so it was not published: The official cancel page could not be opened. The next run tries another service; this one is tried again in 14 days." });
+    const ranToday = Object.fromEntries(buildTeamView({ ...base, seoPages: { notDue: "A page failed less than 20 hours ago.", lastPublishedAt: null, lastFailed: "No sources.", lastFailedTopic: "Paramount+", lastFailedAt: NOW.toISOString(), failedInARow: 1 } }).map((member) => [member.id, member]));
+    expect(ranToday.seo_writer).toMatchObject({ state: "tried", status: expect.stringMatching(/^Ran today\. The guide for Paramount\+ did not pass its checks.*Next try: tomorrow/) });
     const thrice = Object.fromEntries(buildTeamView({ ...base, seoPages: { notDue: null, lastPublishedAt: null, lastFailed: "No sources.", lastFailedTopic: "Hulu", failedInARow: 3 } }).map((member) => [member.id, member]));
     expect(thrice.seo_writer).toMatchObject({ state: "problem", status: expect.stringContaining("The last 3 guides did not pass their checks") });
   });
