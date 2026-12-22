@@ -10,6 +10,7 @@ import {
   suppressionFromResendEvent,
   verifyMarketingUnsubscribeToken,
   verifyResendWebhook,
+  sendOne,
 } from "../supabase/functions/api/marketing-email";
 import { createUnsubscribeToken, verifyUnsubscribeToken } from "../shared/unsubscribe-token.js";
 import { makeMarketingFakeDb } from "./helpers/marketingFakeDb";
@@ -536,5 +537,14 @@ describe("unsubscribe, webhook and suppression list", () => {
     const { call } = setup();
     expect((await call("GET", "/marketing/email", undefined, { userId: USER_A })).status).toBe(403);
     expect((await call("POST", "/marketing/agents/run", { agent: "seo" }, { userId: null })).status).toBe(401);
+  });
+});
+
+describe("Resend errors", () => {
+  it("says which secret to change when the sender's domain is not verified", async () => {
+    const fetchImpl = async () => new Response(JSON.stringify({ statusCode: 403, message: "The reply.subveris.com domain is not verified. Please, add and verify your domain on https://resend.com/domains" }), { status: 403, headers: { "Content-Type": "application/json" } });
+    const result = await sendOne(fetchImpl as any, { apiKey: "re_test", from: "Subveris <hello@reply.subveris.com>", replyTo: null, senderAddress: "Gent" } as any, { to: "a@example.org", subject: "Hi", text: "Hi", headers: {}, replyTo: null } as any);
+    expect(result.ok).toBe(false);
+    expect((result as any).error).toContain("Fix: the sender address (Supabase secret MARKETING_EMAIL_FROM, or EMAIL_FROM) uses reply.subveris.com");
   });
 });

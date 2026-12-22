@@ -299,7 +299,14 @@ async function resendError(response: Response): Promise<string> {
   } catch {
     // no JSON body
   }
-  return `Resend refused the email (HTTP ${response.status})${detail ? `: ${detail}` : ""}`;
+  const base = `Resend refused the email (HTTP ${response.status})${detail ? `: ${detail}` : ""}`;
+  // The sender's domain must be verified for sending in Resend. A receiving
+  // subdomain (for creator replies) is not enough.
+  const domain = /The (\S+) domain is not verified/i.exec(detail)?.[1];
+  if (domain) {
+    return `${base} Fix: the sender address (Supabase secret MARKETING_EMAIL_FROM, or EMAIL_FROM) uses ${domain}, which Resend has not verified for sending. Set it to an address on a domain that shows "Verified" under Resend > Domains, for example Subveris <hello@subveris.com>. A domain only set up to receive replies (MARKETING_REPLY_TO) cannot send.`;
+  }
+  return base;
 }
 
 export async function sendOne(fetchImpl: FetchLike, config: MarketingEmailConfig, email: OutgoingEmail, idempotencyKey?: string): Promise<{ ok: true; id: string | null } | { ok: false; error: string }> {
