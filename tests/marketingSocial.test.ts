@@ -38,6 +38,7 @@ function setup(routes: [RegExp, Handler][] = [], ctxOverrides: Partial<Marketing
     llm: { name: "test", generate: teamAi(() => "Do you know what your subscriptions cost? Check at subveris.com", { prompts }) },
     configuredSecrets: ["MARKETING_TOKEN_KEY", "FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "X_CLIENT_ID", "X_CLIENT_SECRET", "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"],
     now: () => NOW,
+    sleep: async () => {},
     fetch,
     tokenKey: TOKEN_KEY,
     oauthClients: {

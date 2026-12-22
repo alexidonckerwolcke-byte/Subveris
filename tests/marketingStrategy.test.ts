@@ -275,7 +275,7 @@ describe("the strategist in the daily run", () => {
       return json({ error: "no route" }, { status: 404 });
     };
     const ctx: MarketingContext = {
-      db, userId: ADMIN, adminUserIds: [ADMIN], json, configuredSecrets: [], now: () => NOW, fetch, tokenKey: TOKEN_KEY,
+      db, userId: ADMIN, adminUserIds: [ADMIN], json, configuredSecrets: [], now: () => NOW, sleep: async () => {}, fetch, tokenKey: TOKEN_KEY,
       llm: { name: "test", generate: teamAi((prompt) => (prompt.startsWith("You are the marketing manager") ? JSON.stringify(PLAN) : "A useful post. More at subveris.com"), { prompts }) },
       oauthClients: {}, appOrigin: "https://subveris.com",
       email: { apiKey: "re_test", from: "Subveris <hello@subveris.example>", replyTo: "founder@subveris.example", senderAddress: "Gent, Belgium" },

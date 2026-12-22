@@ -47,6 +47,7 @@ function setup(options: { routes?: [RegExp, Handler][]; ctx?: Partial<MarketingC
     llm: null,
     configuredSecrets: [],
     now: () => new Date(),
+    sleep: async () => {},
     fetch,
     tokenKey: TOKEN_KEY,
     oauthClients: { google: { clientId: "g", clientSecret: "s" } },

@@ -64,6 +64,7 @@ function setup(options: { answers?: string[]; aiCallsLeft?: number; ctx?: Partia
     llm: { name: "test", generate: teamAi(() => answers.shift() ?? "Subject: Hi\n\nA short message.", { prompts }) },
     configuredSecrets: [],
     now: () => new Date(),
+    sleep: async () => {},
     fetch,
     tokenKey: TOKEN_KEY,
     oauthClients: { instagram: { clientId: "fb", clientSecret: "fbs" } },

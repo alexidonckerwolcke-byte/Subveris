@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { handleMarketingRequest, type MarketingContext } from "../supabase/functions/api/marketing";
+import { describeAiError, handleMarketingRequest, type MarketingContext } from "../supabase/functions/api/marketing";
 import {
   adviseLimit,
   buildResults,
@@ -45,6 +45,7 @@ function setup(options: { ctx?: Partial<MarketingContext>; resendStatus?: number
     llm: null,
     configuredSecrets: [],
     now: () => new Date(),
+    sleep: async () => {},
     fetch,
     appOrigin: "https://subveris.com",
     email: { apiKey: "re_test", from: "Subveris <hello@subveris.example>", replyTo: "founder@subveris.example", senderAddress: "Teststraat, Gent, Belgium" },
@@ -218,6 +219,48 @@ describe("AI usage", () => {
     const { call, tables } = setup({ ctx: { llm: { name: "gemini", generate: async () => { throw new Error("quota"); } } } });
     expect((await call("POST", "/marketing/content/generate", { platform: "linkedin", topic: "x" })).status).toBe(502);
     expect(tables.marketing_ai_calls[0]).toMatchObject({ status: "failed", output_tokens: 0 });
+  });
+
+  it("tries again when Gemini is busy, and says why when it gives up", async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const busy = Object.assign(new Error('{"error":{"code":503,"message":"The model is overloaded.","status":"UNAVAILABLE"}}'), { status: 503 });
+    const flaky = { name: "gemini", generate: async () => { if (++calls < 3) throw busy; return { text: "A post." }; } };
+    const ok = setup({ ctx: { llm: flaky, sleep: async (ms: number) => { waits.push(ms); } } });
+    const done = await ok.call("POST", "/marketing/content/generate", { platform: "linkedin", topic: "x" });
+    expect(done.status).toBe(201);
+    expect(calls).toBe(3);
+    expect(waits).toEqual([4000, 12000]);
+    // One call against the daily AI limit, not three.
+    expect(ok.tables.marketing_ai_calls).toHaveLength(1);
+
+    const down = setup({ ctx: { llm: { name: "gemini", generate: async () => { throw busy; } }, sleep: async () => {} } });
+    const failed = await down.call("POST", "/marketing/content/generate", { platform: "linkedin", topic: "x" });
+    expect(failed.body.error).toBe("The AI request failed: Gemini was busy or briefly down. It was tried 3 times; it is tried again on the next run.");
+
+    let keyCalls = 0;
+    const badKey = setup({ ctx: { llm: { name: "gemini", generate: async () => { keyCalls++; throw Object.assign(new Error("API key not valid. Please pass a valid API key."), { status: 400 }); } }, sleep: async () => {} } });
+    const refused = await badKey.call("POST", "/marketing/content/generate", { platform: "linkedin", topic: "x" });
+    expect(keyCalls).toBe(1);
+    expect(refused.body.error).toBe("The AI request failed: Gemini refused the API key. Check the GEMINI_API_KEY secret in Supabase.");
+  });
+
+  it("waits as long as Gemini asks after its per-minute limit, at most 30 seconds", async () => {
+    const waits: number[] = [];
+    let calls = 0;
+    const limited = (delay: string) => Object.assign(new Error(`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"${delay}"}]}}`), { status: 429 });
+    const llm = { name: "gemini", generate: async () => { calls++; if (calls === 1) throw limited("21s"); if (calls === 2) throw limited("90s"); return { text: "A post." }; } };
+    const { call } = setup({ ctx: { llm, sleep: async (ms: number) => { waits.push(ms); } } });
+    expect((await call("POST", "/marketing/content/generate", { platform: "linkedin", topic: "x" })).status).toBe(201);
+    expect(waits).toEqual([21500, 30000]);
+  });
+
+  it("names the cause of an AI error without passing on its text", () => {
+    expect(describeAiError(Object.assign(new Error("Resource has been exhausted (e.g. check quota)."), { status: 429 }))).toEqual({ retry: true, reason: "Gemini was asked too often in one minute (its free limit)." });
+    expect(describeAiError(new Error("429 Quota exceeded for metric: generate_content_free_tier_requests, limit: 250, GenerateRequestsPerDayPerProjectPerModel"))).toMatchObject({ retry: false, reason: expect.stringContaining("daily free limit") });
+    expect(describeAiError(new Error("The AI took longer than 40 s."))).toMatchObject({ retry: true, reason: "Gemini took too long to answer." });
+    expect(describeAiError(Object.assign(new Error("models/gemini-x is not found"), { status: 404 }))).toMatchObject({ retry: false });
+    expect(describeAiError(new TypeError("fetch failed"))).toMatchObject({ retry: true, reason: "Subveris could not reach Gemini." });
   });
 });
 

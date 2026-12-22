@@ -56,6 +56,7 @@ function setup(routes: [RegExp, Handler][] = [], overrides: Partial<MarketingCon
     },
     configuredSecrets: ["MARKETING_TOKEN_KEY", "FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GEMINI_API_KEY"],
     now: () => NOW,
+    sleep: async () => {},
     fetch,
     tokenKey: TOKEN_KEY,
     oauthClients: {

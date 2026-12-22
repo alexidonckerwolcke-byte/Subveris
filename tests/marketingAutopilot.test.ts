@@ -268,6 +268,7 @@ function setup(options: { ctx?: Partial<MarketingContext>; llmText?: string } = 
     llm: { name: "test", generate: teamAi(() => options.llmText ?? "Subject: Hello\n\nA short text. More at subveris.com", { prompts }) },
     configuredSecrets: [],
     now: () => new Date(),
+    sleep: async () => {},
     fetch,
     tokenKey: TOKEN_KEY,
     oauthClients: { linkedin: { clientId: "li-client", clientSecret: "li-secret" } },

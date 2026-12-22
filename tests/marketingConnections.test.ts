@@ -44,6 +44,7 @@ function setup(options: { routes?: [RegExp, Handler][]; ctx?: Partial<MarketingC
     llm: { name: "test", generate: async () => "Post text from the model" },
     configuredSecrets: ["GEMINI_API_KEY", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "MARKETING_TOKEN_KEY"],
     now: () => NOW,
+    sleep: async () => {},
     fetch,
     tokenKey: TOKEN_KEY,
     oauthClients: { google: { clientId: "g-client", clientSecret: "g-secret" }, linkedin: { clientId: "li-client", clientSecret: "li-secret" } },

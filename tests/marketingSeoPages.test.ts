@@ -226,6 +226,7 @@ function setup(options: { research?: (prompt: string) => Promise<ResearchResult>
     },
     configuredSecrets: [],
     now: () => clock,
+    sleep: async () => {},
     fetch,
     appOrigin: "https://subveris.com",
   };

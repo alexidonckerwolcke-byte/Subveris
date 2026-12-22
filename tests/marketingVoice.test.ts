@@ -63,6 +63,7 @@ function setup(options: { now?: Date; replies?: string[] } = {}) {
       },
     },
     now: () => now,
+    sleep: async () => {},
     fetch,
     tokenKey: TOKEN_KEY,
     oauthClients: { facebook: { clientId: "fb", clientSecret: "fbs" } },

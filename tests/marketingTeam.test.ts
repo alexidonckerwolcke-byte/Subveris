@@ -250,7 +250,7 @@ function setup() {
   const ctx: MarketingContext = {
     db, userId: ADMIN, adminUserIds: [ADMIN], json,
     llm: { name: "test", generate: teamAi(() => "A short post. More at subveris.com", { prompts }) },
-    configuredSecrets: [], now: () => new Date(), tokenKey: TOKEN_KEY,
+    configuredSecrets: [], now: () => new Date(), sleep: async () => {}, tokenKey: TOKEN_KEY,
     fetch: async (url: string) => (/ugcPosts/.test(url) ? new Response("", { status: 201, headers: { "x-restli-id": "urn:li:share:7000" } }) : /resend/.test(url) ? json({ id: "re_1" }) : json({}, { status: 404 })),
     appOrigin: "https://subveris.com",
     email: { apiKey: "re_test", from: "Subveris <hello@subveris.example>", replyTo: "founder@subveris.example", senderAddress: "Teststraat, Gent, Belgium" },

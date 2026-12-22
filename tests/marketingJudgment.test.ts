@@ -218,7 +218,7 @@ describe("the look-back in the weekly run", () => {
     };
     const json = (body: unknown, init?: ResponseInit) => new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json" } });
     const ctx = {
-      db, userId: ADMIN, adminUserIds: [ADMIN], json, configuredSecrets: [], now: () => NOW, tokenKey: TOKEN_KEY,
+      db, userId: ADMIN, adminUserIds: [ADMIN], json, configuredSecrets: [], now: () => NOW, sleep: async () => {}, tokenKey: TOKEN_KEY,
       fetch: async (url: string) => (/api\.resend\.com/.test(url) ? json({ id: "re_1" }) : json({}, { status: 404 })),
       llm: { name: "test", generate: teamAi((prompt) => (prompt.startsWith("You are the marketing manager") ? JSON.stringify(answer) : "A useful post. More at subveris.com"), { prompts }) },
       oauthClients: {}, appOrigin: "https://subveris.com",

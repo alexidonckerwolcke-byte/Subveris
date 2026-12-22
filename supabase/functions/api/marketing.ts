@@ -281,6 +281,8 @@ export interface MarketingContext {
   now?: () => Date;
   // ---- Phase 2 ----
   fetch?: FetchLike;
+  /** Waits between AI retries; tests pass one that does not wait. */
+  sleep?: (ms: number) => Promise<void>;
   /** MARKETING_TOKEN_KEY: 32 bytes, base64. Without it nothing can be connected. */
   tokenKey?: string | null;
   oauthClients?: Partial<Record<OAuthProvider, OAuthClient>>;
@@ -781,11 +783,59 @@ async function recordAiCall(ctx: MarketingContext, input: { purpose: string; age
   if (error) console.warn("[Marketing] AI usage write failed:", error.message || error);
 }
 
+/**
+ * What went wrong with an AI call, in words the admin can act on, and whether
+ * trying again in a few seconds can help. No raw error text: run notes can
+ * reach public job logs.
+ */
+export function describeAiError(error: unknown): { retry: boolean; reason: string } {
+  const raw = error as any;
+  const message = String(raw?.message ?? raw ?? "");
+  const status = Number(raw?.status ?? raw?.code ?? raw?.error?.code) || Number(/\b(400|401|403|404|429|500|502|503|504)\b/.exec(message)?.[1]) || 0;
+  if (/took longer than/i.test(message)) return { retry: true, reason: "Gemini took too long to answer." };
+  if (status === 429 || /RESOURCE_EXHAUSTED|rate limit|quota/i.test(message)) {
+    if (/per ?day|daily|PerDay/i.test(message)) return { retry: false, reason: "Gemini's daily free limit for this API key is used up. It works again tomorrow." };
+    return { retry: true, reason: "Gemini was asked too often in one minute (its free limit)." };
+  }
+  if ([500, 502, 503, 504].includes(status) || /UNAVAILABLE|overloaded|INTERNAL/i.test(message)) return { retry: true, reason: "Gemini was busy or briefly down." };
+  if (status === 401 || status === 403 || /API key not valid|PERMISSION_DENIED|API_KEY_INVALID/i.test(message)) return { retry: false, reason: "Gemini refused the API key. Check the GEMINI_API_KEY secret in Supabase." };
+  if (status === 404 || /not found|is not supported/i.test(message)) return { retry: false, reason: "The Gemini model was not found. Check the GEMINI_MODEL secret, or remove it to use the default." };
+  if (status === 400 || /SAFETY|blocked/i.test(message)) return { retry: false, reason: "Gemini refused this request." };
+  if (/fetch failed|network|ECONN|connection/i.test(message)) return { retry: true, reason: "Subveris could not reach Gemini." };
+  return { retry: true, reason: "Gemini gave an unexpected error." };
+}
+
+/** Waits before retry 1 and 2 of an AI call. */
+const AI_RETRY_WAITS_MS = [4_000, 12_000];
+
+/** Runs an AI call, retrying twice when the error is a short outage or the per-minute limit. */
+async function withAiRetries<T>(ctx: MarketingContext, call: () => Promise<T>): Promise<T> {
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call();
+    } catch (error) {
+      const described = describeAiError(error);
+      if (attempt >= AI_RETRY_WAITS_MS.length || !described.retry) throw error;
+      console.warn(`[Marketing] AI call failed (${described.reason}); trying again.`);
+      // Gemini's per-minute limit says how long to wait ("retryDelay": "27s").
+      const asked = Number(/retry(?:Delay)?["':\s]+(\d+(?:\.\d+)?)s/i.exec(String((error as any)?.message ?? ""))?.[1]);
+      await sleep(Number.isFinite(asked) && asked > 0 ? Math.min(Math.ceil(asked * 1000) + 500, 30_000) : AI_RETRY_WAITS_MS[attempt]);
+    }
+  }
+}
+
+const aiFailure = (error: unknown) => {
+  const described = describeAiError(error);
+  return `The AI request failed: ${described.reason}${described.retry ? " It was tried 3 times; it is tried again on the next run." : ""}`;
+};
+
 async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
   if (!ctx.llm) return { ok: false, status: 503, error: "AI drafts are off: GEMINI_API_KEY is not set on the server. You can still write drafts yourself." };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI drafts is reached. Try again tomorrow.` };
   try {
-    const result = normalizeLlmResult(await ctx.llm.generate(prompt));
+    const llm = ctx.llm;
+    const result = normalizeLlmResult(await withAiRetries(ctx, () => llm.generate(prompt)));
     const text = result.text?.trim();
     await recordAiCall(ctx, { ...meta, status: text ? "ok" : "failed", prompt, output: text ?? null, inputTokens: result.inputTokens, outputTokens: result.outputTokens, model: result.model });
     if (!text) return { ok: false, status: 502, error: "The AI returned no text. Try again." };
@@ -793,7 +843,7 @@ async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purp
   } catch (error) {
     console.error("[Marketing] AI draft failed:", error);
     await recordAiCall(ctx, { ...meta, status: "failed", prompt, output: null, inputTokens: null, outputTokens: 0, model: null });
-    return { ok: false, status: 502, error: "The AI request failed. Try again in a minute." };
+    return { ok: false, status: 502, error: aiFailure(error) };
   }
 }
 
@@ -802,7 +852,8 @@ async function generateResearch(ctx: MarketingContext, prompt: string, meta: { p
   if (!ctx.llm?.research) return { ok: false, status: 503, error: "AI with Google Search is off: GEMINI_API_KEY is not set on the server." };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI calls is reached. Try again tomorrow.` };
   try {
-    const result = await ctx.llm.research(prompt);
+    const research = ctx.llm.research;
+    const result = await withAiRetries(ctx, () => research(prompt));
     const usage = normalizeLlmResult(result);
     const text = usage.text?.trim();
     await recordAiCall(ctx, { ...meta, status: text ? "ok" : "failed", prompt, output: text ?? null, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, model: usage.model });
@@ -815,7 +866,7 @@ async function generateResearch(ctx: MarketingContext, prompt: string, meta: { p
     await recordAiCall(ctx, { ...meta, status: "failed", prompt, output: null, inputTokens: null, outputTokens: 0, model: null });
     const message = String(error?.message || error);
     if (/google_search|googleSearch|grounding|tool/i.test(message)) return { ok: false, status: 502, error: "Google Search is not available for this Gemini model or API key. Set the GEMINI_SEARCH_MODEL secret to a model that supports it." };
-    return { ok: false, status: 502, error: "The AI request failed. It is tried again on the next run." };
+    return { ok: false, status: 502, error: aiFailure(error) };
   }
 }
 
