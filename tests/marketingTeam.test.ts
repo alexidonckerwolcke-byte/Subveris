@@ -209,6 +209,11 @@ describe("the team view", () => {
     const monday = new Date("2026-12-21T09:00:00Z");
     const sent = Object.fromEntries(buildTeamView({ ...base, now: monday, weeklyReport: { enabled: true, emailReady: true, lastSentAt: "2026-12-21T06:30:00Z" } }).map((member) => [member.id, member]));
     expect(sent.analyst).toMatchObject({ state: "done", status: "Emailed the weekly report today." });
+    // A failed report shows as a problem with the fix, not as "next report today".
+    const failed = Object.fromEntries(buildTeamView({ ...base, now: monday, weeklyReport: { enabled: true, emailReady: true, lastSentAt: null, lastFailed: { at: "2026-12-21T06:30:00Z", error: "Resend refused the email (HTTP 403): The reply.subveris.com domain is not verified." } } }).map((member) => [member.id, member]));
+    expect(failed.analyst).toMatchObject({ state: "problem", status: expect.stringContaining("The last weekly report could not be sent") });
+    expect(failed.analyst.status).toContain("Monday 28 Dec");
+    expect(failed.analyst.fix[0]).toContain("MARKETING_EMAIL_FROM");
 
     // One failed guide is not a problem: nothing went live and the next service is tried.
     const once = Object.fromEntries(buildTeamView({ ...base, seoPages: { notDue: null, lastPublishedAt: null, lastFailed: "The official cancel page could not be opened.", lastFailedTopic: "Paramount+", failedInARow: 1 } }).map((member) => [member.id, member]));

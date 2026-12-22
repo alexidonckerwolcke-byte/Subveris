@@ -451,6 +451,26 @@ describe("automatic mode and scheduling", () => {
   });
 });
 
+describe("publish job resilience", () => {
+  it("one post that throws does not stop the others", async () => {
+    let first = true;
+    const { call, tables } = setup({ routes: [[/ugcPosts/, () => {
+      if (first) { first = false; throw new TypeError("connection reset"); }
+      return new Response("", { status: 201, headers: { "x-restli-id": "urn:li:share:3" } });
+    }]] });
+    tables.marketing_integrations.push(await connectedRow("linkedin"));
+    const make = async () => (await call("POST", "/marketing/actions", { title: "t", body: "b", platform: "linkedin" })).body.action.id as string;
+    const a = await make();
+    const b = await make();
+    await call("POST", "/marketing/actions/update", { id: a, status: "approved", publishAt: "2026-12-16T08:00:00Z" });
+    await call("POST", "/marketing/actions/update", { id: b, status: "approved", publishAt: "2026-12-16T09:00:00Z" });
+    const job = await call("POST", "/marketing/jobs/publish-due", {}, { userId: null, isJob: true });
+    expect(job.status).toBe(200);
+    expect(tables.marketing_actions.find((row) => row.id === a)).toMatchObject({ status: "failed", error: expect.stringContaining("connection reset") });
+    expect(tables.marketing_actions.find((row) => row.id === b).status).toBe("executed");
+  });
+});
+
 describe("integration catalog", () => {
   it("only marks built integrations connectable and never connected without a token row", () => {
     const linkedin = INTEGRATIONS.find((spec) => spec.provider === "linkedin")!;

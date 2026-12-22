@@ -186,7 +186,7 @@ export interface TeamInput {
   schedule: { autopilot: string; seoPages: string; agents: string };
   /** lastFailed: the first check that failed on the latest attempt; failedInARow: latest attempts that all failed. */
   seoPages: { notDue: string | null; lastPublishedAt: string | null; lastFailed: string | null; lastFailedTopic?: string | null; lastFailedAt?: string | null; failedInARow?: number };
-  weeklyReport: { enabled: boolean; emailReady: boolean; lastSentAt: string | null };
+  weeklyReport: { enabled: boolean; emailReady: boolean; lastSentAt: string | null; lastFailed?: { at: string; error: string } | null };
   results: Record<string, { created: number; published: number; visits: number; signups: number; emailsSent: number }>;
   /** The time the view is made (UTC days decide "today"). */
   now?: Date;
@@ -275,6 +275,13 @@ export function buildTeamView(input: TeamInput): MemberView[] {
       if (!input.weeklyReport.emailReady) return { ...member, when, state: "blocked", status: "It counts results, but cannot email the report.", last: lastDone, fix: ["Set the RESEND_API_KEY secret in Supabase."], results: memberResults(input, []) };
       const sentToday = input.weeklyReport.lastSentAt?.slice(0, 10) === today;
       if (sentToday) return { ...member, when, state: "done", status: "Emailed the weekly report today.", last: lastDone, fix: [], results: memberResults(input, []) };
+      const failed = input.weeklyReport.lastFailed;
+      if (failed) {
+        const fix = /domain is not verified/i.test(failed.error)
+          ? ["Set the Supabase secret MARKETING_EMAIL_FROM to an address on a domain Resend shows as Verified, for example Subveris <hello@subveris.com>.", "Then press \"Send a test to me\" under Results to check it."]
+          : ["Read the reason above, fix it, then press \"Send a test to me\" under Results to check it."];
+        return { ...member, when, state: "problem", status: `The last weekly report could not be sent: ${failed.error} The next one goes out ${shortDay(nextMonday(now, true))}.`, last: lastDone, fix, results: memberResults(input, []) };
+      }
       return { ...member, when, state: "waiting", status: `Counts visits and sign-ups as they come in. Next weekly report by email: ${shortDay(nextMonday(now, false))}. It only reads; nothing comes to Approvals.`, last: lastDone, fix: [], results: memberResults(input, []) };
     }
 

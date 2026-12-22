@@ -406,6 +406,19 @@ describe("weekly report", () => {
     expect((await noEmail.call("POST", "/marketing/jobs/weekly-report", {}, { isJob: true })).body).toMatchObject({ status: "skipped", reason: expect.stringMatching(/RESEND_API_KEY/) });
   });
 
+  it("after a failed week, the test button sends the real report again with a new key", async () => {
+    const options = { resendStatus: 403 };
+    const failing = setup(options);
+    await failing.call("POST", "/marketing/jobs/weekly-report", {}, { isJob: true });
+    expect(failing.tables.marketing_reports[0].status).toBe("failed");
+    options.resendStatus = 200; // the sender address was fixed
+    const test = await failing.call("POST", "/marketing/reports/send-test", {});
+    expect(test.body).toMatchObject({ resentWeekly: true, recipients: 1 });
+    expect(failing.tables.marketing_reports[0].status).toBe("sent");
+    const keys = failing.sent.map((item) => (item.headers as Record<string, string>)["Idempotency-Key"]);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
   it("lets the admin turn the report off and send a test to themselves", async () => {
     const { call, tables, sent } = setup();
     expect((await call("POST", "/marketing/config/weekly-report", { enabled: "no" })).status).toBe(400);

@@ -1016,7 +1016,8 @@ function Approvals({ userId, say, refreshAll, publishers, reelPublishers }: { us
   });
   const publish = useMutation({
     mutationFn: async (id: string) => (await apiRequest("POST", "/api/marketing/actions/publish", { id })).json(),
-    onSuccess: (result: any) => { say(result?.action?.metadata?.publishNote ?? "Published."); refreshAll(); },
+    // 202: Instagram is still processing the video; the hourly job finishes it.
+    onSuccess: (result: any) => { say(result?.published ? result?.action?.metadata?.publishNote ?? "Published." : `Not published yet: ${result?.error ?? "the platform is still processing it"} It goes out automatically within the hour.`); refreshAll(); },
     onError: (error) => { say(errorMessage(error, "Publishing failed."), "error"); refreshAll(); },
   });
   const sendEmail = useMutation({
@@ -1776,7 +1777,10 @@ function Results({ userId, say, refreshAll }: { userId: string; say: (text: stri
   });
   const sendTest = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/marketing/reports/send-test", {})).json(),
-    onSuccess: (result) => say(`Report sent to ${result.sentTo}.`),
+    onSuccess: (result) => {
+      say(result.resentWeekly ? `This week's report had failed; it is now sent (${result.recipients} ${result.recipients === 1 ? "address" : "addresses"}).` : `Report sent to ${result.sentTo}.`);
+      refreshAll();
+    },
     onError: (error) => say(errorMessage(error, "Could not send the report."), "error"),
   });
 

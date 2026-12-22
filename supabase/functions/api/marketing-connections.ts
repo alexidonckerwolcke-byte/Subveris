@@ -590,7 +590,11 @@ export async function getAccessToken(ctx: ConnectionContext, provider: OAuthProv
     updated_at: now.toISOString(),
   };
   if (typeof tokens.refresh_token === "string") update.refresh_token_encrypted = await encryptToken(tokens.refresh_token, ctx.tokenKey);
-  await ctx.db.from("marketing_integrations").update(update).eq("provider", provider);
+  // X gives a new refresh token each time and the old one stops working: losing this write
+  // would disconnect the account on the next refresh, so it is tried twice.
+  let { error: saveError } = await ctx.db.from("marketing_integrations").update(update).eq("provider", provider);
+  if (saveError) ({ error: saveError } = await ctx.db.from("marketing_integrations").update(update).eq("provider", provider));
+  if (saveError) console.error(`[Marketing] Saving the refreshed ${provider} token failed:`, String((saveError as any)?.message ?? saveError).slice(0, 200));
   return { token: tokens.access_token, row: { ...row, ...update } };
 }
 

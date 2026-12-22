@@ -863,7 +863,7 @@ const aiFailure = (error: unknown) => {
   return `The AI request failed: ${described.reason}${described.retry ? " It was tried 3 times; it is tried again on the next run." : ""}`;
 };
 
-async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
+async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string; retry?: boolean }> {
   if (!ctx.llm) return { ok: false, status: 503, error: "AI drafts are off: GEMINI_API_KEY is not set on the server. You can still write drafts yourself." };
   if (ctx.aiState?.blocked) return { ok: false, status: 503, error: `The AI was not asked: ${ctx.aiState.blocked}` };
   if (noTimeForAiCall(ctx)) return { ok: false, status: 503, error: NO_TIME_FOR_AI };
@@ -879,7 +879,8 @@ async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purp
     console.error("[Marketing] AI draft failed:", error);
     await recordAiCall(ctx, { ...meta, status: "failed", prompt, output: null, inputTokens: null, outputTokens: 0, model: null });
     noteAiError(ctx, error);
-    return { ok: false, status: 502, error: aiFailure(error) };
+    // retry: a busy or slow Gemini is worth another try later; a bad key or the daily limit is not.
+    return { ok: false, status: 502, error: aiFailure(error), retry: describeAiError(error).retry };
   }
 }
 
@@ -1121,9 +1122,12 @@ async function publishAction(ctx: MarketingContext, row: any, trigger: "admin" |
         .eq("id", row.id).eq("status", "approved").select("*").maybeSingle();
       return { ok: false, action: mapAction(data ?? row), error: error.message, status: 202 };
     }
-    if (!(error instanceof ConnectionError)) throw error;
-    failure = error;
-    update = { status: "failed", error: error.message.slice(0, 2000), updated_at: now.toISOString() };
+    // Any other error (a dropped connection, a timeout) fails this one post, not the whole run:
+    // it is marked failed with the reason, so it does not block the posts after it.
+    failure = error instanceof ConnectionError
+      ? error
+      : new ConnectionError(`The post could not be published: ${String((error as any)?.message ?? error).slice(0, 300)}`);
+    update = { status: "failed", error: failure.message.slice(0, 2000), updated_at: now.toISOString() };
   }
   const { data, error } = await ctx.db.from("marketing_actions").update(update).eq("id", row.id).eq("status", "approved").select("*").maybeSingle();
   if (error) throw error;
@@ -1591,7 +1595,16 @@ async function sendReplyAction(ctx: MarketingContext, actionId: string): Promise
   const response = await sendOutreachEmail(ctx, approved);
   if (response.status === 200) return { ok: true };
   const body = await response.json().catch(() => ({}));
-  return { ok: false, error: String(body?.error ?? `HTTP ${response.status}`) };
+  const reason = String(body?.error ?? `HTTP ${response.status}`);
+  // It did not go out (daily limit, too soon after the last email, marketing stopped):
+  // back to Approvals, so it shows there and in the morning email instead of sitting under "Approved".
+  // A refusal by Resend already marked it failed; that one stays failed.
+  const stamp = nowOf(ctx).toISOString();
+  const { data: back } = await ctx.db.from("marketing_actions")
+    .update({ status: "pending", decided_at: null, decision_note: `Not sent by Autopilot: ${reason}`.slice(0, 500), updated_at: stamp })
+    .eq("id", actionId).eq("status", "approved").select("id").maybeSingle();
+  if (back) await audit(ctx, "action.updated", "action", actionId, { from: "approved", to: "pending", autopilot: true, reason: reason.slice(0, 200) });
+  return { ok: false, error: reason };
 }
 
 /** Called for email.received: stores the reply and answers it. */
@@ -1677,7 +1690,7 @@ async function processInboundMessage(ctx: MarketingContext, message: any, lead: 
   if (!draft.ok) {
     const attempts = Number(message.attempts ?? 0) + 1;
     // Busy or over the daily AI limit: the hourly job tries again (3 times).
-    if ((draft.status === 429 || draft.status === 503) && attempts < 3) return done("received", `${draft.error} It is tried again within the hour.`, { attempts });
+    if ((draft.status === 429 || draft.status === 503 || draft.retry) && attempts < 3) return done("received", `${draft.error} It is tried again within the hour.`, { attempts });
     return done("needs_you", draft.error, { attempts });
   }
   const parsed = parseCreatorReply(draft.text);
@@ -2111,7 +2124,9 @@ async function runWeeklyReportJob(ctx: MarketingContext) {
     await db.from("marketing_reports").update({ status: "failed", error: "No admin email address found.", updated_at: now.toISOString() }).eq("week_start", week);
     return json({ status: "failed", reason: "No admin email address found. Check MARKETING_ADMIN_USER_IDS." });
   }
-  const outcome = await sendReport(ctx, recipients, `weekly-${week}`);
+  // The claim row already stops two runs sending the same week; the time in the key
+  // lets a retry after a failure (with a fixed sender) go out instead of being refused.
+  const outcome = await sendReport(ctx, recipients, `weekly-${week}-${now.getTime()}`);
   const status = outcome.sent ? "sent" : "failed";
   const error = outcome.errors.length ? outcome.errors[0].slice(0, 500) : null;
   await db.from("marketing_reports").update({ status, recipients: outcome.sent, summary: outcome.summary, error, updated_at: now.toISOString() }).eq("week_start", week);
@@ -3095,31 +3110,37 @@ async function reelsReport(ctx: MarketingContext, body: any): Promise<{ status: 
   const held = await marketingHeld(db);
   const counts = { published: 0, waiting: 0, failed: 0 };
   for (const channel of channels) {
-    const text = reelPostText(script, channel);
-    const action = await queueAction(ctx, {
-      agent: "social",
-      actionType: "reel",
-      platform: channel,
-      title: text.title,
-      body: text.text,
-      aiGenerated: true,
-      metadata: { reelId: reel.id, videoUrl, videoPath: path, topic: reel.topic, language: reel.language, durationSec, ...(reel.source === "admin" ? {} : { autopilot: true }) },
-    });
-    if (held || settings.social.mode !== "automatic" || !publisherConnected(rows, "reel", channel)) {
-      counts.waiting++;
-      continue;
-    }
-    const approved = await autopilotApprove(ctx, action.id);
-    if (!approved) {
-      counts.waiting++;
-      continue;
-    }
-    const published = await publishAction(ctx, approved, "automatic");
-    if (published.ok) counts.published++;
-    else if (published.status === 202 || published.status === 429 || published.status === 423) counts.waiting++;
-    else {
+    // One channel going wrong must not cost the other channels their post.
+    try {
+      const text = reelPostText(script, channel);
+      const action = await queueAction(ctx, {
+        agent: "social",
+        actionType: "reel",
+        platform: channel,
+        title: text.title,
+        body: text.text,
+        aiGenerated: true,
+        metadata: { reelId: reel.id, videoUrl, videoPath: path, topic: reel.topic, language: reel.language, durationSec, ...(reel.source === "admin" ? {} : { autopilot: true }) },
+      });
+      if (held || settings.social.mode !== "automatic" || !publisherConnected(rows, "reel", channel)) {
+        counts.waiting++;
+        continue;
+      }
+      const approved = await autopilotApprove(ctx, action.id);
+      if (!approved) {
+        counts.waiting++;
+        continue;
+      }
+      const published = await publishAction(ctx, approved, "automatic");
+      if (published.ok) counts.published++;
+      else if (published.status === 202 || published.status === 429 || published.status === 423) counts.waiting++;
+      else {
+        counts.failed++;
+        await escalate(ctx, { kind: "failure", key: `publish-${action.id}`, title: `A reel could not be published on ${REEL_CHANNEL_LABELS[channel]}: ${published.error ?? "unknown error"}`.slice(0, 300) });
+      }
+    } catch (error: any) {
       counts.failed++;
-      await escalate(ctx, { kind: "failure", key: `publish-${action.id}`, title: `A reel could not be published on ${REEL_CHANNEL_LABELS[channel]}: ${published.error ?? "unknown error"}`.slice(0, 300) });
+      await escalate(ctx, { kind: "failure", key: `reel-${reel.id}-${channel}`, title: `A reel could not be prepared for ${REEL_CHANNEL_LABELS[channel]}: ${String(error?.message ?? error)}`.slice(0, 300) }).catch(() => undefined);
     }
   }
   return { status: 200, body: { status: "rendered", channels: channels.length, ...counts } };
@@ -3667,7 +3688,7 @@ async function teamPayload(ctx: MarketingContext) {
     getSettings(db),
     db.from("marketing_autopilot_runs").select("*").order("created_at", { ascending: false }).limit(14),
     db.from("marketing_seo_pages").select("*").order("created_at", { ascending: false }).limit(30),
-    db.from("marketing_reports").select("status, updated_at, created_at").eq("status", "sent").order("week_start", { ascending: false }).limit(1),
+    db.from("marketing_reports").select("status, error, updated_at, created_at").in("status", ["sent", "failed"]).order("week_start", { ascending: false }).limit(4),
     loadResultData(ctx, 30),
     readConfig(db, "weekly_report"),
     integrationRows(db),
@@ -3694,7 +3715,18 @@ async function teamPayload(ctx: MarketingContext) {
       lastFailedAt: latestPage?.status === "failed" ? latestPage.updated_at ?? latestPage.created_at ?? null : null,
       failedInARow: (() => { const index = pageRows.findIndex((row) => row.status !== "failed"); return index === -1 ? pageRows.length : index; })(),
     },
-    weeklyReport: { enabled: weeklyReportEnabled(reportConfig), emailReady: Boolean(ctx.email?.apiKey), lastSentAt: reports.data?.[0]?.updated_at ?? reports.data?.[0]?.created_at ?? null },
+    weeklyReport: (() => {
+      const list = reports.data ?? [];
+      const sent = list.find((row: any) => row.status === "sent");
+      const latest = list[0];
+      return {
+        enabled: weeklyReportEnabled(reportConfig),
+        emailReady: Boolean(ctx.email?.apiKey),
+        lastSentAt: sent ? sent.updated_at ?? sent.created_at ?? null : null,
+        // Only the newest week counts: a failure that a later report fixed is history.
+        lastFailed: latest?.status === "failed" ? { at: latest.updated_at ?? latest.created_at, error: String(latest.error ?? "unknown error").slice(0, 400) } : null,
+      };
+    })(),
     results: Object.fromEntries(results.agents.map((item) => [item.agent, item])),
   });
   const activity: Array<{ at: string; member: string; status: string; note: string }> = [];
@@ -3981,7 +4013,13 @@ async function handlePublicMarketingRoute(req: Request, pathname: string, url: U
     const response = await sendOutreachEmail(ctx, approved);
     if (response.status === 200) return json({ done: "sent", draft: { ...view, status: "executed" } });
     const failure = await response.json().catch(() => ({}));
-    return json({ error: `Approved, but not sent yet: ${String(failure?.error ?? `HTTP ${response.status}`)} You can send it later under Marketing > Approvals.`, draft: { ...view, status: "approved" } }, { status: response.status >= 400 ? response.status : 502 });
+    const reason = String(failure?.error ?? `HTTP ${response.status}`);
+    // Resend refused it: the item is now marked failed, so do not promise it can simply be sent later.
+    const nowStatus = failure?.action?.status === "failed" ? "failed" : "approved";
+    const next = nowStatus === "failed"
+      ? "It is marked Failed under Marketing > Approvals. Fix the cause, then write the message again."
+      : "You can send it later under Marketing > Approvals.";
+    return json({ error: `Approved, but not sent: ${reason} ${next}`, draft: { ...view, status: nowStatus } }, { status: response.status >= 400 ? response.status : 502 });
   }
 
   if (pathname === "/marketing/webhooks/resend") {
@@ -4780,7 +4818,13 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       const results = [];
       for (const row of data ?? []) {
         if (!row.publish_at) continue;
-        const result = await publishAction(ctx, row, "schedule");
+        let result: Awaited<ReturnType<typeof publishAction>>;
+        try {
+          result = await publishAction(ctx, row, "schedule");
+        } catch (error: any) {
+          // A database hiccup on one post: skip it this hour, keep going with the rest.
+          result = { ok: false, action: mapAction(row), error: String(error?.message ?? error).slice(0, 300), status: 500 };
+        }
         // 429 = daily limit reached, 423 = marketing is stopped, 202 = Instagram still processing:
         // it stays approved and goes out on a later run.
         const skipped = result.status === 429 || result.status === 423 || result.status === 202;
@@ -5630,6 +5674,16 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       const own = ctx.getUserEmail ? await ctx.getUserEmail(ctx.userId) : null;
       const to = own ? extractAddress(own) : null;
       if (!to) return json({ error: "Your account has no email address." }, { status: 409 });
+      // This week's real report failed (for example a wrong sender address): send that one
+      // again instead of a test, so the Team tab is right again once it works.
+      const { data: thisWeek } = await db.from("marketing_reports").select("status").eq("week_start", weekStart(now)).maybeSingle();
+      if (thisWeek?.status === "failed") {
+        const response = await runWeeklyReportJob(ctx);
+        const result = await response.json().catch(() => ({}));
+        return result?.status === "sent"
+          ? json({ sentTo: to, resentWeekly: true, recipients: result.recipients })
+          : json({ error: result?.reason ?? "Sending failed" }, { status: 502 });
+      }
       const outcome = await sendReport(ctx, [to], `weekly-test-${now.getTime()}`);
       await audit(ctx, outcome.sent ? "report.test_sent" : "report.failed", "report", null, { test: true });
       return outcome.sent ? json({ sentTo: to }) : json({ error: outcome.errors[0] ?? "Sending failed" }, { status: 502 });

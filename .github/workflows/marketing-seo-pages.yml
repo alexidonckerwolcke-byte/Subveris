@@ -157,6 +157,9 @@ jobs:
           elif page:
               if ok:
                   print(json.dumps({"id": page["id"], "status": "published", "commit": commit}))
+              elif unchanged:
+                  # The checks passed and the same page is already on main: it is live, nothing to commit.
+                  print(json.dumps({"id": page["id"], "status": "published", "commit": None}))
               else:
                   print(json.dumps({"id": page["id"], "status": "failed", "errors": ["The type check, unit tests, build or SEO audit failed with this page, so it was not published. See the Marketing SEO pages run on GitHub Actions."]}))
           # A removal counts once the file is gone from main (or was never there).
