@@ -177,7 +177,7 @@ describe("the team view", () => {
     expect(by.social).toMatchObject({ state: "due", status: "Has work in today's run (every day at 07:41 UTC): Posting day.", last: { note: "Published a post on LinkedIn." }, results: { published: 3, visits: 20, signups: 2 } });
     expect(by.creators).toMatchObject({ state: "blocked", fix: ["Connect Google with YouTube access."] });
     expect(by.reels).toMatchObject({ state: "off" });
-    expect(by.ai_visibility).toMatchObject({ state: "problem" });
+    expect(by.ai_visibility).toMatchObject({ state: "problem", status: expect.stringContaining("or right away when you press \"Run today's work now\"") });
     expect(by.seo_writer).toMatchObject({ state: "waiting", status: "Two guides this week already.", last: { note: "Published a new guide." } });
     expect(by.analyst).toMatchObject({ state: "blocked", fix: ["Set the RESEND_API_KEY secret in Supabase."] });
 

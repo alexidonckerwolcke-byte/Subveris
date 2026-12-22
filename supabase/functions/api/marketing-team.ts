@@ -294,7 +294,7 @@ export function buildTeamView(input: TeamInput): MemberView[] {
       status = offAll;
     } else if (failedLast) {
       state = "problem";
-      status = "Its task failed on the last run. It tries again on the next run.";
+      status = `Its task failed on the last run (the reason is under "Last"). It tries again on ${todaysRun ? "tomorrow's run" : "today's run"} (${input.schedule.autopilot}), or right away when you press "Run today's work now".`;
     } else if (doneToday(input, member.kinds, todaysRun)) {
       state = "done";
       status = doneToday(input, member.kinds, todaysRun)!;
