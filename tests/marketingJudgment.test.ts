@@ -12,6 +12,15 @@ import {
   readLookBack,
   SAME_POST_SIMILARITY,
   similarity,
+  addMistake,
+  buildFounderLessonPrompt,
+  editorLesson,
+  isHeld,
+  meaningfulEdit,
+  mistakesToAvoid,
+  parseFounderLessons,
+  recurringMistakes,
+  secondDraftPrompt,
 } from "../supabase/functions/api/marketing-judgment";
 import { campaignFor } from "../supabase/functions/api/marketing-reports";
 import { buildStrategyPrompt, buildTeamBrief, currentLessons, decideStage, readStoredStrategy, type StrategyPlan, type StrategySignals } from "../supabase/functions/api/marketing-strategy";
@@ -258,5 +267,68 @@ describe("the look-back in the weekly run", () => {
     const again = await call("POST", "/marketing/strategy/plan", {});
     expect(again.status).toBe(200);
     expect(tables.marketing_config.find((row) => row.key === "strategy")!.value.lookBacks).toHaveLength(1);
+  });
+});
+
+describe("mistakes the team does not make twice", () => {
+  const at = (days: number) => new Date(NOW.getTime() - days * DAY);
+
+  it("counts the same rule up instead of adding it twice, and the founder's wording wins", () => {
+    let list = addMistake([], { lesson: "LinkedIn: It promises a saving in euros that Subveris cannot prove.", source: "editor", channel: "linkedin", now: at(3) });
+    list = addMistake(list, { lesson: "LinkedIn: It promises a saving in euros Subveris cannot prove.", source: "editor", channel: "linkedin", now: at(2) });
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ count: 2, source: "editor" });
+    list = addMistake(list, { lesson: "Never promise a saving in euros that Subveris cannot prove.", source: "founder", channel: "x", now: at(1) });
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ count: 3, source: "founder", lesson: "Never promise a saving in euros that Subveris cannot prove." });
+    expect(recurringMistakes(list)).toHaveLength(1);
+    expect(addMistake(list, { lesson: "short", source: "editor", channel: null, now: NOW })).toBe(list);
+  });
+
+  it("keeps at most 20 rules, dropping the one seen least and longest ago", () => {
+    let list = addMistake([], { lesson: "Rule seen often: no hype words like revolutionary", source: "editor", channel: null, now: at(30) });
+    list = addMistake(list, { lesson: "Rule seen often: avoid hype words like revolutionary", source: "editor", channel: null, now: at(29) });
+    const topics = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima", "mike", "november", "oscar", "papa", "quebec", "romeo", "sierra", "tango"];
+    topics.forEach((word, index) => { list = addMistake(list, { lesson: `Unique ${word} ${word}word ${word}thing rule`, source: "editor", channel: null, now: at(20 - index) }); });
+    expect(list).toHaveLength(20);
+    expect(list.some((item) => item.lesson.includes("Unique alpha"))).toBe(false);
+    expect(mistakesToAvoid(list, 2)[0]).toBe("Rule seen often: no hype words like revolutionary");
+  });
+
+  it("turns the editor's findings into rules, but not failures to check", () => {
+    expect(editorLesson({ verdict: "rewrite", reason: "The opening was a cliché.", text: "x", source: "ai" }, "x")).toBe("X: The opening was a cliché.");
+    expect(editorLesson({ verdict: "hold", reason: "Too close to the LinkedIn post of 2026-12-10 (70% the same words).", text: "x", source: "rules" }, "linkedin")).toBe("Do not repeat the point or opening of a recent post; find a new angle.");
+    expect(editorLesson({ verdict: "hold", reason: "The editor could not check it, so it waits for you.", text: "x", source: "rules" }, "linkedin")).toBeNull();
+    expect(editorLesson({ verdict: "approve", reason: "Good.", text: "x", source: "ai" }, "linkedin")).toBeNull();
+  });
+
+  it("asks for rules from the founder's changes without guessing", () => {
+    const prompt = buildFounderLessonPrompt([
+      { channel: "linkedin", topic: "Trials", kind: "edit", before: "Long draft", after: "Short version", note: null },
+      { channel: "x", topic: "Deals", kind: "reject", before: "Save 50%!", after: null, note: null },
+    ]);
+    expect(prompt).toContain("Never guess the founder's taste.");
+    expect(prompt).toContain("The founder's version");
+    expect(prompt).toContain("The founder rejected it. No reason given.");
+    expect(parseFounderLessons('{"lessons":[{"item":1,"lesson":"Keep it short."},{"item":2,"lesson":null},{"item":7,"lesson":"x"}]}', 2)).toEqual(["Keep it short.", null]);
+    expect(parseFounderLessons("no json", 2)).toEqual([null, null]);
+  });
+
+  it("ignores typo fixes and treats held items apart", () => {
+    const text = "Free trials renew without a warning. Set a reminder the day you sign up for one.";
+    expect(meaningfulEdit(text, text.replace("warning", "warnin"))).toBe(false);
+    expect(meaningfulEdit(text, `${text}\n\n`)).toBe(false);
+    expect(meaningfulEdit(text, "Cancel the gym by letter before the month ends.")).toBe(true);
+    expect(isHeld({ status: "pending", metadata: { review: { verdict: "hold" } } })).toBe(true);
+    expect(isHeld({ status: "approved", metadata: { review: { verdict: "hold" } } })).toBe(false);
+    expect(secondDraftPrompt("Write a post.", "It repeats last week.")).toContain("held back an earlier draft of this post because: It repeats last week.");
+  });
+
+  it("reach the writers through the brief", () => {
+    const brief = buildTeamBrief({ stage: decideStage(signals()), signals: signals(), searchQueries: [], aiMisses: [], aiCited: [], topicStats: [], creatorReplies: {}, instructions: [], mistakes: ["Keep it short", "No discounts as a hook."] });
+    expect(brief.find((item) => item.label === "Mistakes to avoid")?.text).toBe("Keep it short. No discounts as a hook.");
+    expect(readStoredStrategy({ mistakes: [{ id: "m1", lesson: "Keep it short please", lastAt: NOW.toISOString(), count: 2 }, { lesson: "no id" }] }).mistakes).toEqual([
+      { id: "m1", lesson: "Keep it short please", source: "editor", channel: null, count: 2, firstAt: NOW.toISOString(), lastAt: NOW.toISOString() },
+    ]);
   });
 });

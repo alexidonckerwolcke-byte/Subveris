@@ -517,9 +517,14 @@ describe("the team thinks before it acts", () => {
   const CHECK = "You are the head of marketing of Subveris";
   const DRAFT = "Most people pay for two subscriptions they forgot. Find yours in five minutes at subveris.com";
 
-  function brain(answers: { editor?: (prompt: string) => string; check?: (prompt: string) => string }) {
-    const seen = { editor: [] as string[], check: [] as string[] };
+  function brain(answers: { editor?: (prompt: string) => string; check?: (prompt: string) => string; founder?: (prompt: string) => string }) {
+    const seen = { editor: [] as string[], check: [] as string[], writer: [] as string[], founder: [] as string[] };
     const generate = async (prompt: string) => {
+      if (prompt.startsWith("You help the Subveris marketing team learn from the founder")) {
+        seen.founder.push(prompt);
+        return answers.founder ? answers.founder(prompt) : JSON.stringify({ lessons: [] });
+      }
+      if (prompt.startsWith("You write marketing drafts")) seen.writer.push(prompt);
       if (prompt.startsWith(EDITOR)) {
         seen.editor.push(prompt);
         return answers.editor ? answers.editor(prompt) : JSON.stringify({ verdict: "approve", reason: "Good." });
@@ -629,4 +634,78 @@ describe("the team thinks before it acts", () => {
     expect(storedTasks().find((task: any) => task.kind === "linkedin_post").status).toBe("waiting");
     expect(tables.marketing_autopilot_runs.find((row) => row.trigger === "schedule").summary.check).toMatchObject({ status: "failed" });
   });
+
+  it("writes the post again when the editor holds the first draft, and remembers why", async () => {
+    let reviews = 0;
+    const { llm, seen } = brain({ editor: () => (++reviews === 1 ? JSON.stringify({ verdict: "hold", reason: "It promises a saving in euros that Subveris cannot prove." }) : JSON.stringify({ verdict: "approve", reason: "Fixed." })) });
+    const { call, job, turnOn, tables, sent, storedTasks } = setup({ ctx: { llm } });
+    tables.marketing_integrations.push(await linkedInRow());
+    await call("POST", "/marketing/settings", { agent: "social", mode: "automatic" });
+    await turnOn();
+    await job();
+    expect(seen.writer).toHaveLength(2);
+    expect(seen.writer[1]).toContain("The editor held back an earlier draft of this post because: It promises a saving in euros");
+    expect(sent.some((item) => /ugcPosts/.test(item.url))).toBe(true);
+    const note = storedTasks().find((task: any) => task.kind === "linkedin_post").note;
+    expect(note).toContain("The editor held back the first draft (It promises a saving in euros that Subveris cannot prove), so it was written again. The editor approved it: Fixed.");
+    const mistakes = tables.marketing_config.find((row) => row.key === "strategy")!.value.mistakes;
+    expect(mistakes).toEqual([expect.objectContaining({ lesson: "LinkedIn: It promises a saving in euros that Subveris cannot prove.", source: "editor", count: 1 })]);
+  });
+
+  it("sets aside held posts nobody approved, and held posts never stop new posts", async () => {
+    const { llm } = brain({});
+    const { job, turnOn, tables } = setup({ ctx: { llm } });
+    const held = (id: string, daysAgo: number) => ({ id, agent: "social", action_type: "post", platform: "linkedin", status: "pending", title: "Old", body: `Held post ${id} about something else entirely`, metadata: { autopilot: true, topic: `Topic ${id}`, review: { verdict: "hold", reason: "x", source: "ai" } }, created_at: new Date(Date.now() - daysAgo * DAY).toISOString() });
+    tables.marketing_actions.push(held("held-old", 4), held("held-1", 1), held("held-2", 1), held("held-3", 2));
+    await turnOn();
+    await job();
+    expect(tables.marketing_actions.find((row) => row.id === "held-old")).toMatchObject({ status: "rejected", decision_note: expect.stringContaining("not approved within 3 days") });
+    expect(tables.marketing_actions.find((row) => row.id === "held-1")!.status).toBe("pending");
+    // Three held posts still wait, but today's post is written anyway.
+    expect(tables.marketing_actions.filter((row) => row.platform === "linkedin" && !String(row.id).startsWith("held"))).toHaveLength(1);
+    const run = tables.marketing_autopilot_runs.find((row) => row.trigger === "schedule");
+    expect(run.summary.expired).toBe(1);
+  });
+
+  it("learns from the founder's edit, and the next writers and the editor avoid it", async () => {
+    const { llm, seen } = brain({ founder: () => JSON.stringify({ lessons: [{ item: 1, lesson: "Keep LinkedIn posts under 60 words and skip the opening question." }] }) });
+    const { call, job, turnOn, tables } = setup({ ctx: { llm } });
+    const id = "eeeeeeee-0000-4000-8000-000000000001";
+    tables.marketing_actions.push({ id, agent: "social", action_type: "post", platform: "linkedin", status: "pending", title: "Trials", body: "Did you ever wonder how many free trials you forgot? Long text that goes on and on about trials and renewals and more.", metadata: { autopilot: true, topic: "Trials" }, created_at: new Date(Date.now() - DAY).toISOString() });
+    const edited = await call("POST", "/marketing/actions/update", { id, body: "Free trials renew without a warning. Set a reminder the day you sign up.", status: "approved" });
+    expect(edited.status).toBe(200);
+    expect(tables.marketing_actions.find((row) => row.id === id)!.metadata.founderChange).toMatchObject({ kind: "edit", before: expect.stringContaining("Did you ever wonder") });
+
+    await turnOn();
+    await job();
+    expect(seen.founder).toHaveLength(1);
+    expect(seen.founder[0]).toContain("Never guess the founder's taste.");
+    expect(seen.founder[0]).toContain("Free trials renew without a warning.");
+    const mistakes = tables.marketing_config.find((row) => row.key === "strategy")!.value.mistakes;
+    expect(mistakes[0]).toMatchObject({ source: "founder", lesson: "Keep LinkedIn posts under 60 words and skip the opening question." });
+    expect(tables.marketing_actions.find((row) => row.id === id)!.metadata.founderLearned).toBe(true);
+    // Today's writer and editor already work with the rule.
+    expect(seen.writer.at(-1)).toContain("Mistakes to avoid: Keep LinkedIn posts under 60 words");
+    expect(seen.editor.at(-1)).toContain("Mistakes the team made before");
+    expect(seen.editor.at(-1)).toContain("Keep LinkedIn posts under 60 words");
+
+    // The founder can remove a rule that is wrong.
+    const team = await call("GET", "/marketing/team");
+    const rule = team.body.strategy.mistakes.find((item: any) => item.source === "founder");
+    const forgotten = await call("POST", "/marketing/strategy/mistakes/forget", { id: rule.id });
+    expect(forgotten.status).toBe(200);
+    expect(forgotten.body.strategy.mistakes.some((item: any) => item.id === rule.id)).toBe(false);
+  });
+
+  it("keeps the founder's reason for a rejection, even without AI", async () => {
+    const { call, job, turnOn, tables } = setup({ ctx: { llm: null } });
+    const id = "eeeeeeee-0000-4000-8000-000000000002";
+    tables.marketing_actions.push({ id, agent: "social", action_type: "post", platform: "linkedin", status: "pending", title: "Deals", body: "Save 50% today!", metadata: { autopilot: true, topic: "Deals" }, created_at: new Date(Date.now() - DAY).toISOString() });
+    expect((await call("POST", "/marketing/actions/update", { id, status: "rejected", note: "Too salesy, we never use discounts as a hook." })).status).toBe(200);
+    await turnOn();
+    await job();
+    const mistakes = tables.marketing_config.find((row) => row.key === "strategy")!.value.mistakes;
+    expect(mistakes[0]).toMatchObject({ source: "founder", lesson: "The founder rejected a LinkedIn post: Too salesy, we never use discounts as a hook." });
+  });
 });
+

@@ -1138,7 +1138,16 @@ function Approvals({ userId, say, refreshAll, publishers, reelPublishers }: { us
                   </>
                 )}
                 {["pending", "approved", "failed"].includes(action.status) && (
-                  <Button size="sm" variant="ghost" onClick={() => update.mutate({ id: action.id, status: "rejected" })}><X className="mr-2 h-4 w-4" />Reject</Button>
+                  <Button size="sm" variant="ghost" onClick={() => {
+                    // Autopilot posts: the reason teaches the writers not to do it again.
+                    if (action.metadata?.autopilot === true && action.actionType === "post") {
+                      const why = window.prompt("Why do you reject it? The team learns from your answer so it does not happen again. (Optional)", "");
+                      if (why === null) return;
+                      update.mutate({ id: action.id, status: "rejected", ...(why.trim() ? { note: why.trim() } : {}) });
+                      return;
+                    }
+                    update.mutate({ id: action.id, status: "rejected" });
+                  }}><X className="mr-2 h-4 w-4" />Reject</Button>
                 )}
               </div>
             </CardContent>

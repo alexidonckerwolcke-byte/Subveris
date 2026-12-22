@@ -260,6 +260,8 @@ export interface BriefInput {
   mostDiscussed?: { topic: string; comments: number } | null;
   /** What the strategist learned in the latest weekly look-back. */
   lessons?: string[];
+  /** Mistakes the team made before, as rules (see marketing-judgment.ts mistakesToAvoid). */
+  mistakes?: string[];
 }
 
 export interface BriefItem {
@@ -312,6 +314,7 @@ export function buildTeamBrief(input: BriefInput): BriefItem[] {
     items.push({ agent: "influencer", label: "What creators say", text: `${[talking, text ? `Replies in 90 days: ${text}` : ""].filter(Boolean).join(". ")}.` });
   }
   if (input.lessons?.length) items.push({ agent: "manager", label: "What we learned", text: input.lessons.slice(0, 3).join(" ") });
+  if (input.mistakes?.length) items.push({ agent: "manager", label: "Mistakes to avoid", text: input.mistakes.slice(0, 5).map((item) => (/[.!?]$/.test(item) ? item : `${item}.`)).join(" ") });
   if (input.instructions.length) items.push({ agent: "manager", label: "From the founder", text: input.instructions.join(" ") });
   return items;
 }
@@ -558,8 +561,40 @@ export function currentLessons(lookBacks: LookBack[], max = 4): string[] {
   return lessons;
 }
 
+/** A mistake the team made, written as a rule, and how often it came up. */
+export interface Mistake {
+  id: string;
+  lesson: string;
+  /** Who noticed it: the editor, or the founder by editing or rejecting a draft. */
+  source: "editor" | "founder";
+  channel: string | null;
+  count: number;
+  firstAt: string;
+  lastAt: string;
+}
+
+export const MISTAKE_LIMITS = { kept: 20, lesson: 240 };
+
+export function cleanMistake(value: unknown): Mistake | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as any;
+  const lesson = oneLine(raw.lesson, MISTAKE_LIMITS.lesson);
+  if (!lesson || typeof raw.id !== "string" || typeof raw.lastAt !== "string") return null;
+  return {
+    id: raw.id.slice(0, 40),
+    lesson,
+    source: raw.source === "founder" ? "founder" : "editor",
+    channel: typeof raw.channel === "string" ? raw.channel.slice(0, 20) : null,
+    count: Number.isInteger(raw.count) && raw.count > 0 ? Math.min(raw.count, 999) : 1,
+    firstAt: typeof raw.firstAt === "string" ? raw.firstAt : raw.lastAt,
+    lastAt: raw.lastAt,
+  };
+}
+
 export interface StoredStrategy {
   plan: StrategyPlan | null;
+  /** Mistakes the team learned not to make again, most important first. */
+  mistakes: Mistake[];
   /** Earlier weeks looked back, newest first. */
   lookBacks: LookBack[];
   readings: AudienceReading[];
@@ -591,6 +626,7 @@ export function readStoredStrategy(value: Record<string, unknown> | null | undef
   }
   return {
     plan: cleanStoredPlan(raw.plan),
+    mistakes: (Array.isArray(raw.mistakes) ? raw.mistakes : []).map(cleanMistake).filter((item: Mistake | null): item is Mistake => item !== null).slice(0, MISTAKE_LIMITS.kept),
     lookBacks: (Array.isArray(raw.lookBacks) ? raw.lookBacks : []).map(cleanLookBack).filter((item: LookBack | null): item is LookBack => item !== null).slice(0, LOOKBACK_LIMITS.kept),
     readings,
     engagement,

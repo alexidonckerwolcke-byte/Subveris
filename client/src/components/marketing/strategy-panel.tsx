@@ -42,6 +42,7 @@ export type StrategyData = {
     source: "ai" | "rules";
   } | null;
   lessons?: string[];
+  mistakes?: Array<{ id: string; lesson: string; source: "editor" | "founder"; channel: string | null; count: number; lastAt: string }>;
   lastCheck?: {
     at: string;
     status: string;
@@ -88,12 +89,20 @@ export function StrategyPanel({ strategy, onUpdated }: { strategy: StrategyData;
     },
     onError: (error) => setResult({ tone: "error", text: errorMessage(error) }),
   });
+  const [forgetError, setForgetError] = useState<string | null>(null);
+  const forget = useMutation({
+    mutationFn: async (id: string) => (await apiRequest("POST", "/api/marketing/strategy/mistakes/forget", { id })).json(),
+    onMutate: () => setForgetError(null),
+    onSuccess: (data: any) => onUpdated(data),
+    onError: (error) => setForgetError(errorMessage(error)),
+  });
   const currentIndex = strategy.stages.findIndex((item) => item.id === strategy.stage);
   const nextLabel = strategy.next ? strategy.stages.find((item) => item.id === strategy.next!.stage)?.label : null;
   const plan = strategy.plan;
   const check = strategy.lastCheck ?? null;
   const lookBack = strategy.lookBack ?? null;
   const lessons = strategy.lessons ?? [];
+  const mistakes = strategy.mistakes ?? [];
   const followers = Object.entries(strategy.signals.followersByChannel);
 
   return (
@@ -279,6 +288,29 @@ export function StrategyPanel({ strategy, onUpdated }: { strategy: StrategyData;
               )}
             </div>
           )}
+        </div>
+
+        <div data-testid="strategy-mistakes" className="rounded-md border p-4 text-sm">
+          <h3 className="text-sm font-semibold">Mistakes the team avoids</h3>
+          <p className="mb-2 text-muted-foreground">
+            Learned from what the editor held back or rewrote, and from posts you edited or rejected. Every writer and the editor read these rules before they work. Remove a rule if it is wrong.
+          </p>
+          {mistakes.length ? (
+            <ul className="divide-y rounded-md border">
+              {mistakes.map((item) => (
+                <li key={item.id} className="flex items-start gap-3 px-3 py-2.5">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p>{item.lesson}</p>
+                    <p className="text-muted-foreground">
+                      {item.source === "founder" ? "From your changes" : "Found by the editor"} · seen {item.count === 1 ? "once" : `${item.count} times`} · last {day(item.lastAt)}
+                    </p>
+                  </div>
+                  <Button variant="ghost" size="sm" className="shrink-0" disabled={forget.isPending} onClick={() => forget.mutate(item.id)} aria-label={`Remove the rule: ${item.lesson}`}>Remove</Button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-muted-foreground">No mistakes yet. When the editor holds back or rewrites a post, or you edit or reject one, the rule appears here.</p>}
+          {forgetError && <p role="alert" className="mt-2 text-red-700 dark:text-red-400">{forgetError}</p>}
         </div>
 
         <div>

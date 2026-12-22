@@ -678,7 +678,7 @@ export function needsYouTotal(needs: NeedsYou): number {
 }
 
 /** The daily email: what Autopilot did and what waits for the admin. */
-export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome[]; blockers: SkippedTask[]; needs: NeedsYou; stops?: string[]; pauseUrl?: string | null; check?: { note: string | null; postponed: Array<{ kind: AutopilotTaskKind; why: string }> } | null }, appOrigin: string): { subject: string; text: string; html: string } {
+export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome[]; blockers: SkippedTask[]; needs: NeedsYou; stops?: string[]; pauseUrl?: string | null; check?: { note: string | null; postponed: Array<{ kind: AutopilotTaskKind; why: string }> } | null; expired?: number; founderLessons?: number }, appOrigin: string): { subject: string; text: string; html: string } {
   const origin = appOrigin.replace(/\/+$/, "");
   const done = input.outcomes.filter((item) => item.status === "done");
   const waiting = input.outcomes.filter((item) => item.status === "waiting");
@@ -698,6 +698,8 @@ export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome
     for (const item of input.check.postponed) lines.push(`- Postponed ${TASK_LABELS[item.kind]}: ${item.why}`);
     lines.push("");
   }
+  if (input.founderLessons) lines.push(`Learned from your changes: ${input.founderLessons} new ${input.founderLessons === 1 ? "rule" : "rules"} for the writers (Team tab > Mistakes the team avoids).`, "");
+  if (input.expired) lines.push(`${input.expired} ${input.expired === 1 ? "item the editor held back was" : "items the editor held back were"} set aside: nobody approved ${input.expired === 1 ? "it" : "them"} within 3 days.`, "");
   lines.push(`What Autopilot did on ${input.day}:`);
   if (!done.length && !waiting.length && !failed.length) lines.push("- Nothing was due today.");
   for (const item of done) lines.push(`- ${TASK_LABELS[item.kind]}: ${item.note}${item.url ? ` (${item.url})` : ""}`);

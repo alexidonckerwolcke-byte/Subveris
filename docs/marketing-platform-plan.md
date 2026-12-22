@@ -446,3 +446,16 @@ Code: `marketing-strategy.ts` (stages, weekly plan, stored readings and look-bac
 **AI budget.** The default "AI calls per run" is 12 (it was 8): a post now costs 2 calls. A run with 3 channels uses 6 for posts, 1 for the check and, once a week, 1 for the plan. Raise it under Autopilot settings if creator emails are skipped for budget.
 
 **Storage.** Everything lives in the `strategy` row of `marketing_config` (migration `20261222_000000_marketing_strategy.sql`). The daily check is stored in each run's `summary.check`; the editor's verdict in each item's `metadata.review` (and the first draft in `metadata.firstDraft` when it rewrote it).
+
+### Not making the same mistake twice, and never getting stuck
+
+**Mistakes the team avoids** (stored as `mistakes` in the `strategy` row, at most 20):
+- The editor's rewrites and holds become rules ("LinkedIn: it promised a saving in euros…"). A repeat of an earlier post becomes "Do not repeat the point or opening of a recent post". Failures to check (no AI, unreadable answer) teach nothing and are not stored.
+- Your changes in Approvals: an Autopilot post you edit (more than a typo) or reject is marked. Reject asks for an optional reason. On the next run one AI call (up to 5 changes) turns them into rules, based only on what you changed or wrote; a rejection without a reason that is not clear from the text gives no rule. Without AI, a rejection with a reason is kept as it is; edits wait for the next run.
+- The same rule seen again counts up instead of being added twice (your wording replaces the editor's). The 5 rules seen most go to every writer (brief: "Mistakes to avoid") and to the editor, who checks the draft does not make them again. A rule seen 3 times or more is named in the weekly look-back for the strategist.
+- Team tab > "Mistakes the team avoids": every rule with where it came from and how often; **Remove** deletes a wrong rule (`POST /marketing/strategy/mistakes/forget`). The daily email says when your changes produced new rules.
+
+**Held items never stop the work:**
+- When the editor holds a draft for a reason a writer can fix, the writer writes it again once with that reason, and the editor rereads it (2 extra AI calls, only then). If it is held again, it waits in Approvals.
+- Held posts do not count toward the "3 posts wait for approval" stop, so posting goes on.
+- Held items nobody approves within 3 days are set aside (status rejected, with the reason) at the start of the next run, so a held newsletter does not block the next one. The daily email says how many.

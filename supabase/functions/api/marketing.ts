@@ -140,6 +140,17 @@ import {
   postponeStreaks,
   readLookBack,
   REVIEW_MAX_LENGTH,
+  addMistake,
+  buildFounderLessonPrompt,
+  editorLesson,
+  type FounderChange,
+  HELD_EXPIRE_DAYS,
+  isHeld,
+  meaningfulEdit,
+  mistakesToAvoid,
+  parseFounderLessons,
+  recurringMistakes,
+  secondDraftPrompt,
 } from "./marketing-judgment.ts";
 import { bestPostOn, learningNotes, pickLearnedTopic, type PostRecord, postPerformance, type PostStat, topicPerformance } from "./marketing-learning.ts";
 import { ALWAYS_WITH_YOU, applyGuardTrips, buildCreatorApprovalEmail, buildTeamView, checkGuards, fullAutoConfig, fullAutoModes, readiness, TEAM, type CreatorEmailToCheck, type Mode } from "./marketing-team.ts";
@@ -2197,7 +2208,7 @@ async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): P
     .filter((row) => stored.engagement[row.id] && typeof row.metadata?.topic === "string")
     .map((row) => ({ topic: String(row.metadata.topic), comments: stored.engagement[row.id].comments }))
     .sort((a, b) => b.comments - a.comments)[0];
-  const brief = buildTeamBrief({ stage: decision, signals, searchQueries, aiMisses, aiCited, topicStats, creatorReplies, instructions: config.instructions, mostDiscussed: discussed && discussed.comments > 0 ? discussed : null, lessons: currentLessons(stored.lookBacks) });
+  const brief = buildTeamBrief({ stage: decision, signals, searchQueries, aiMisses, aiCited, topicStats, creatorReplies, instructions: config.instructions, mostDiscussed: discussed && discussed.comments > 0 ? discussed : null, lessons: currentLessons(stored.lookBacks), mistakes: mistakesToAvoid(stored.mistakes) });
   const planStart = stored.plan ? new Date(stored.plan.createdAt).getTime() : Infinity;
   const postRows = autopilotPosts.filter((row) => typeof row.metadata?.topic === "string");
   const connectedSocial = connectedPublishers(rows).filter(isSocialChannel);
@@ -2244,7 +2255,8 @@ async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): P
     subscribers: (subscribers.data ?? []).length,
     postsToday: countByChannel(autopilotPosts.filter((row) => row.created_at >= today)),
     recentTopics,
-    waitingPosts: countByChannel(autopilotPosts.filter((row) => row.status === "pending" || row.status === "approved")),
+    // Posts the editor held back do not block new posts: they are set aside after a few days.
+    waitingPosts: countByChannel(autopilotPosts.filter((row) => (row.status === "pending" || row.status === "approved") && !isHeld(row))),
     searchQueries,
     lastNewsletterSentAt: newsletterSent.data?.[0]?.created_at ?? null,
     newsletterEverSent: Boolean(newsletterSent.data?.length),
@@ -2337,6 +2349,10 @@ interface Learning {
   /** This week's plan and the lessons of earlier weeks, for the editor. */
   plan?: StrategyPlan | null;
   lessons?: string[];
+  /** Mistakes the team made before, for the editor (the writers get them in the brief). */
+  mistakes?: string[];
+  /** Mistakes the editor found in this run; stored when the run ends. */
+  found?: Array<{ lesson: string; channel: string }>;
 }
 
 /**
@@ -2362,12 +2378,41 @@ async function recentPostTexts(ctx: MarketingContext): Promise<Array<{ platform:
 async function editorReview(ctx: MarketingContext, input: { channel: string; draft: string; topic: string; format: PostFormat | null; language: string; learning?: Learning; agent: string }): Promise<EditorDecision> {
   const maxLength = REVIEW_MAX_LENGTH[input.channel] ?? 3000;
   const recent = await recentPostTexts(ctx);
-  const prompt = buildReviewPrompt({ channel: input.channel, draft: input.draft, topic: input.topic, format: input.format, stage: input.learning?.stage ?? null, plan: input.learning?.plan ?? null, recent, lessons: input.learning?.lessons ?? [], language: input.language, maxLength });
+  const prompt = buildReviewPrompt({ channel: input.channel, draft: input.draft, topic: input.topic, format: input.format, stage: input.learning?.stage ?? null, plan: input.learning?.plan ?? null, recent, lessons: input.learning?.lessons ?? [], language: input.language, maxLength, mistakes: input.learning?.mistakes ?? [] });
   const answer = await generateDraft(ctx, prompt, { purpose: "editor_review", agent: input.agent });
   return editorDecision({ draft: input.draft, answer: answer.ok ? answer.text : null, failure: answer.ok ? undefined : answer.error, recent, maxLength });
 }
 
 const reviewMeta = (review: EditorDecision) => ({ verdict: review.verdict, reason: review.reason, source: review.source });
+
+/**
+ * Writes a draft and has the editor reread it. When the editor holds it back for
+ * a reason a writer can fix, the writer tries once more with that reason, and the
+ * editor rereads the new draft. What the editor finds is kept as a mistake to avoid.
+ */
+async function writeAndReview(ctx: MarketingContext, input: { prompt: string; purpose: string; agent: string; channel: string; topic: string; format: PostFormat | null; language: string; learning?: Learning }): Promise<{ ok: false; error: string } | { ok: true; firstDraft: string; review: EditorDecision; heldFirst: string | null }> {
+  const draft = await generateDraft(ctx, input.prompt, { purpose: input.purpose, agent: input.agent });
+  if (!draft.ok) return { ok: false, error: draft.error };
+  const reviewOf = (text: string) => editorReview(ctx, { channel: input.channel, draft: text, topic: input.topic, format: input.format, language: input.language, learning: input.learning, agent: input.agent });
+  const remember = (decision: EditorDecision) => {
+    const lesson = editorLesson(decision, input.channel);
+    if (lesson) input.learning?.found?.push({ lesson, channel: input.channel });
+  };
+  let review = await reviewOf(draft.text);
+  remember(review);
+  const fixable = review.verdict === "hold" && (review.source === "ai" || /^Too close to the /.test(review.reason));
+  if (!fixable || outOfTime(ctx)) return { ok: true, firstDraft: draft.text, review, heldFirst: null };
+  const second = await generateDraft(ctx, secondDraftPrompt(input.prompt, review.reason), { purpose: input.purpose, agent: input.agent });
+  if (!second.ok) return { ok: true, firstDraft: draft.text, review, heldFirst: null };
+  const heldFirst = review.reason;
+  review = await reviewOf(second.text);
+  if (review.verdict !== "approve") remember(review);
+  return { ok: true, firstDraft: draft.text, review, heldFirst };
+}
+
+function reviewedNote(result: { review: EditorDecision; heldFirst: string | null }): string {
+  return result.heldFirst ? ` The editor held back the first draft (${result.heldFirst.replace(/\.$/, "")}), so it was written again. ${editorNote(result.review)}` : ` ${editorNote(result.review)}`;
+}
 
 const STRATEGY_MIGRATION_NOTE = "Run the migration 20261222_000000_marketing_strategy.sql in the Supabase SQL editor so the team keeps its weekly plan and audience numbers.";
 
@@ -2473,7 +2518,7 @@ async function refreshStrategy(ctx: MarketingContext, state: FullAutopilotState,
     let answer: string | null = null;
     if (ctx.llm && options.aiBudget >= 2) {
       aiCalls = 1;
-      const draft = await generateDraft(ctx, buildStrategyPrompt({ stage: decision, brief, slots, candidates: state.view.candidates, recentTopics: state.recentTopics, language: state.config.language, lastWeek: results && previous ? { focus: previous.focus, lines: planResultLines(results, now) } : null }), { purpose: "strategy_plan", agent: null });
+      const draft = await generateDraft(ctx, buildStrategyPrompt({ stage: decision, brief, slots, candidates: state.view.candidates, recentTopics: state.recentTopics, language: state.config.language, lastWeek: results && previous ? { focus: previous.focus, lines: [...planResultLines(results, now), ...recurringMistakes(stored.mistakes).slice(0, 3).map((item) => `A mistake that keeps coming back (seen ${item.count} times): ${item.lesson}`)] } : null }), { purpose: "strategy_plan", agent: null });
       if (draft.ok) answer = draft.text;
       if (draft.ok) {
         const parsed = parseStrategyPlan(draft.text, { stage: decision.stage, slots, now });
@@ -2539,19 +2584,19 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
     const topic = task.topic ?? "Subscriptions";
     const kind = task.format ? `, ${FORMAT_LABELS[task.format].toLowerCase()}` : "";
     const prompt = buildContentPrompt({ platform: channel, topic, language: config.language, guide: CHANNEL_GUIDES[channel], angle: config.instructions.length ? config.instructions.join(" ") : null, learning: learning?.notes, example: await examplePost(ctx, learning, channel), format: task.format ?? null, stage: learning?.stage ?? null, why: task.pickWhy ?? null, brief: learning?.brief ?? null });
-    const draft = await generateDraft(ctx, prompt, { purpose: `${channel}_draft`, agent: "social" });
-    if (!draft.ok) return { ...base, status: "failed", note: draft.error };
-    const review = await editorReview(ctx, { channel, draft: draft.text, topic, format: task.format ?? null, language: config.language, learning, agent: "social" });
-    const metadata: Record<string, unknown> = { autopilot: true, topic, pick: task.pick ?? null, pickWhy: task.pickWhy ?? null, format: task.format ?? null, stage: learning?.stage ?? null, review: reviewMeta(review), ...(review.verdict === "rewrite" ? { firstDraft: draft.text.slice(0, 6000) } : {}) };
+    const written = await writeAndReview(ctx, { prompt, purpose: `${channel}_draft`, agent: "social", channel, topic, format: task.format ?? null, language: config.language, learning });
+    if (!written.ok) return { ...base, status: "failed", note: written.error };
+    const review = written.review;
+    const metadata: Record<string, unknown> = { autopilot: true, topic, pick: task.pick ?? null, pickWhy: task.pickWhy ?? null, format: task.format ?? null, stage: learning?.stage ?? null, review: reviewMeta(review), ...(review.text !== written.firstDraft ? { firstDraft: written.firstDraft.slice(0, 6000) } : {}), ...(written.heldFirst ? { heldFirst: written.heldFirst } : {}) };
     if (channel === "tiktok") {
       metadata.tiktokPhoto = true;
       metadata.language = config.language;
       metadata.images = tiktokSlides(topic, config.language, ctx.appOrigin ?? "https://subveris.com");
     }
     const action = await queueAction(ctx, { agent: "social", actionType: "post", platform: channel, title: topic, body: review.text, aiGenerated: true, metadata });
-    const edited = ` ${editorNote(review)}`;
+    const edited = reviewedNote(written);
     if (review.verdict === "hold") {
-      return { ...base, status: "waiting", note: `${label} post (topic: ${topic}${kind}) not published.${edited} It waits in Approvals: approve, edit or reject it.`, actionIds: [action.id] };
+      return { ...base, status: "waiting", note: `${label} post (topic: ${topic}${kind}) not published.${edited} It waits in Approvals: approve, edit or reject it. If nobody does within ${HELD_EXPIRE_DAYS} days it is set aside, and new posts go on meanwhile.`, actionIds: [action.id] };
     }
     if (!task.publish) {
       const connected = connectedPublishers(await integrationRows(db)).includes(channel);
@@ -2589,13 +2634,13 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
 
   if (task.kind === "newsletter") {
     const topic = task.topic ?? "Subscriptions";
-    const draft = await generateDraft(ctx, buildContentPrompt({ platform: "newsletter", topic, language: config.language, angle: config.instructions.length ? config.instructions.join(" ") : null, learning: learning?.notes, brief: learning?.brief ?? null }), { purpose: "newsletter_draft", agent: "email" });
-    if (!draft.ok) return { ...base, status: "failed", note: draft.error };
-    const review = await editorReview(ctx, { channel: "newsletter", draft: draft.text, topic, format: null, language: config.language, learning, agent: "email" });
-    const action = await queueAction(ctx, { agent: "email", actionType: "post", platform: "newsletter", title: `Newsletter: ${topic}`.slice(0, 200), body: review.text, aiGenerated: true, metadata: { autopilot: true, topic, review: reviewMeta(review), ...(review.verdict === "rewrite" ? { firstDraft: draft.text.slice(0, 6000) } : {}) } });
-    const edited = ` ${editorNote(review)}`;
+    const written = await writeAndReview(ctx, { prompt: buildContentPrompt({ platform: "newsletter", topic, language: config.language, angle: config.instructions.length ? config.instructions.join(" ") : null, learning: learning?.notes, brief: learning?.brief ?? null }), purpose: "newsletter_draft", agent: "email", channel: "newsletter", topic, format: null, language: config.language, learning });
+    if (!written.ok) return { ...base, status: "failed", note: written.error };
+    const review = written.review;
+    const action = await queueAction(ctx, { agent: "email", actionType: "post", platform: "newsletter", title: `Newsletter: ${topic}`.slice(0, 200), body: review.text, aiGenerated: true, metadata: { autopilot: true, topic, review: reviewMeta(review), ...(review.text !== written.firstDraft ? { firstDraft: written.firstDraft.slice(0, 6000) } : {}), ...(written.heldFirst ? { heldFirst: written.heldFirst } : {}) } });
+    const edited = reviewedNote(written);
     if (review.verdict === "hold") {
-      return { ...base, status: "waiting", note: `Newsletter (topic: ${topic}) not sent.${edited} It waits in Approvals.`, actionIds: [action.id] };
+      return { ...base, status: "waiting", note: `Newsletter (topic: ${topic}) not sent.${edited} It waits in Approvals; if nobody approves it within ${HELD_EXPIRE_DAYS} days it is set aside and a new one is written.`, actionIds: [action.id] };
     }
     if (!task.send) {
       return { ...base, status: "waiting", note: `Newsletter ready (topic: ${topic}).${edited} Send yourself a test, approve it and press Send (Approvals).`, actionIds: [action.id] };
@@ -3156,6 +3201,80 @@ async function runSafetyStops(ctx: MarketingContext, config: AutopilotConfig): P
   return { config: next, reasons: trips.map((trip) => trip.reason) };
 }
 
+/** Sets aside Autopilot items the editor held back and nobody approved in time, so they never pile up. */
+async function expireHeldItems(ctx: MarketingContext): Promise<number> {
+  const now = nowOf(ctx);
+  const before = new Date(now.getTime() - HELD_EXPIRE_DAYS * DAY_MS).toISOString();
+  const { data, error } = await ctx.db.from("marketing_actions").select("id, status, metadata, created_at").eq("action_type", "post").eq("status", "pending").lt("created_at", before).limit(200);
+  if (error) throw error;
+  let count = 0;
+  for (const row of data ?? []) {
+    if (!isAutopilotItem(row) || !isHeld(row)) continue;
+    const stamp = now.toISOString();
+    const { data: updated, error: updateError } = await ctx.db.from("marketing_actions")
+      .update({ status: "rejected", decided_at: stamp, decision_note: `Set aside by Autopilot: the editor held it back and it was not approved within ${HELD_EXPIRE_DAYS} days.`, updated_at: stamp })
+      .eq("id", row.id).eq("status", "pending").select("id").maybeSingle();
+    if (updateError) throw updateError;
+    if (updated) {
+      count++;
+      await audit(ctx, "action.updated", "action", row.id, { from: "pending", to: "rejected", autopilot: true, expired: true });
+    }
+  }
+  return count;
+}
+
+/**
+ * Turns the founder's edits and rejections of Autopilot posts into rules for the
+ * writers. One AI call for up to five changes; without AI only rejections with a
+ * reason are kept, and edits wait for the next run.
+ */
+async function learnFromFounder(ctx: MarketingContext, stored: StoredStrategy, options: { aiCall: boolean }): Promise<{ stored: StoredStrategy; learned: number; aiCalls: number }> {
+  const now = nowOf(ctx);
+  const { data, error } = await ctx.db.from("marketing_actions").select("id, platform, title, body, status, metadata, created_at").eq("action_type", "post").gte("created_at", new Date(now.getTime() - 30 * DAY_MS).toISOString()).limit(500);
+  if (error) throw error;
+  const rows = (data ?? []).filter((row: any) => isAutopilotItem(row) && row.metadata?.founderChange && !row.metadata?.founderLearned).slice(0, 5);
+  if (!rows.length) return { stored, learned: 0, aiCalls: 0 };
+  const changes: FounderChange[] = rows.map((row: any) => {
+    const change = row.metadata.founderChange;
+    return { channel: String(row.platform ?? ""), topic: String(row.metadata?.topic ?? row.title ?? ""), kind: change.kind === "reject" ? "reject" : "edit", before: String(change.before ?? ""), after: change.kind === "reject" ? null : String(row.body ?? ""), note: typeof change.note === "string" ? change.note : null };
+  });
+  let lessons: Array<string | null> = changes.map(() => null);
+  let aiCalls = 0;
+  let answered = false;
+  if (options.aiCall && ctx.llm) {
+    aiCalls = 1;
+    const answer = await generateDraft(ctx, buildFounderLessonPrompt(changes), { purpose: "founder_lessons", agent: null });
+    if (answer.ok) {
+      lessons = parseFounderLessons(answer.text, changes.length);
+      answered = true;
+    }
+  }
+  let mistakes = stored.mistakes;
+  let learned = 0;
+  for (const [index, row] of rows.entries()) {
+    const change = changes[index];
+    const lesson = lessons[index] ?? (!answered && change.kind === "reject" && change.note ? `The founder rejected a ${(CHANNEL_LABELS as Record<string, string>)[change.channel] ?? change.channel} post: ${change.note}` : null);
+    // Edits without an AI answer are tried again on the next run.
+    if (!answered && !lesson) continue;
+    if (lesson) {
+      mistakes = addMistake(mistakes, { lesson, source: "founder", channel: change.channel, now });
+      learned++;
+    }
+    const { error: markError } = await ctx.db.from("marketing_actions").update({ metadata: { ...row.metadata, founderLearned: true } }).eq("id", row.id);
+    if (markError) throw markError;
+  }
+  return { stored: { ...stored, mistakes }, learned, aiCalls };
+}
+
+/** Stores what the editor found in this run, on top of the latest saved strategy. */
+async function saveFoundMistakes(ctx: MarketingContext, found: Array<{ lesson: string; channel: string }>): Promise<void> {
+  if (!found.length) return;
+  const stored = readStoredStrategy(await readConfig(ctx.db, "strategy"));
+  let mistakes = stored.mistakes;
+  for (const item of found) mistakes = addMistake(mistakes, { lesson: item.lesson, source: "editor", channel: item.channel, now: nowOf(ctx) });
+  await saveStrategy(ctx, { ...stored, mistakes });
+}
+
 interface CheckSummary {
   status: "done" | "failed" | "not_run";
   note: string | null;
@@ -3210,8 +3329,29 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
     const stops = await runSafetyStops(ctx, config);
     config = stops.config;
     const runCtx: MarketingContext = { ...ctx, deadline: Date.now() + AUTOPILOT_TIME_BUDGET_MS };
+    let expired = 0;
+    try {
+      expired = await expireHeldItems(ctx);
+    } catch (error: any) {
+      console.error("[Marketing] Held items could not be set aside:", error?.message || error);
+    }
     let state = await autopilotState(ctx, config);
     const outcomes: TaskOutcome[] = [];
+    // What the founder corrected comes first: today's plan and writers already avoid it.
+    let founderLessons = 0;
+    try {
+      const learnedNow = await learnFromFounder(runCtx, state.view.stored, { aiCall: state.config.aiCallsPerRun >= 3 });
+      founderLessons = learnedNow.learned;
+      if (learnedNow.aiCalls) state = { ...state, config: { ...state.config, aiCallsPerRun: state.config.aiCallsPerRun - learnedNow.aiCalls } };
+      if (learnedNow.learned) {
+        await saveStrategy(ctx, learnedNow.stored);
+        const brief = buildTeamBrief({ stage: state.view.decision, signals: state.view.signals, searchQueries: [], aiMisses: [], aiCited: [], topicStats: [], creatorReplies: {}, instructions: [], mistakes: mistakesToAvoid(learnedNow.stored.mistakes) }).find((item) => item.label === "Mistakes to avoid");
+        const rest = state.view.brief.filter((item) => item.label !== "Mistakes to avoid");
+        state = { ...state, view: { ...state.view, stored: learnedNow.stored, brief: brief ? [...rest, brief] : rest } };
+      }
+    } catch (error: any) {
+      console.error("[Marketing] Learning from the founder's changes failed:", error?.message || error);
+    }
     // The weekly plan and audience numbers first: every task of the day follows them.
     let strategyProblem: string | null = null;
     try {
@@ -3225,7 +3365,7 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
       outcomes.push({ kind: "strategy", agent: "manager", reason: "Weekly plan and audience numbers.", status: "failed", note: "Unexpected error. The day's work follows the rules instead. See the Supabase function logs." });
     }
     const lessons = currentLessons(state.view.stored.lookBacks);
-    const learning: Learning = { notes: learningNotes(state.topicStats ?? []), posts: state.posts ?? [], stage: state.strategy?.stage, brief: briefText(state.view.brief), plan: state.view.stored.plan, lessons };
+    const learning: Learning = { notes: learningNotes(state.topicStats ?? []), posts: state.posts ?? [], stage: state.strategy?.stage, brief: briefText(state.view.brief), plan: state.view.stored.plan, lessons, mistakes: mistakesToAvoid(state.view.stored.mistakes), found: [] };
     // One AI call is kept for the head of marketing's check of the day's work.
     const checkCall = Boolean(ctx.llm) && state.config.aiCallsPerRun >= 2;
     if (checkCall) state = { ...state, config: { ...state.config, aiCallsPerRun: state.config.aiCallsPerRun - 1 } };
@@ -3247,6 +3387,11 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
         outcomes.push({ kind: task.kind, agent: task.agent, reason: task.reason, status: "failed", note: "Unexpected error. See the Supabase function logs." });
       }
     }
+    try {
+      await saveFoundMistakes(ctx, learning.found ?? []);
+    } catch (error: any) {
+      console.error("[Marketing] The editor's findings could not be saved:", error?.message || error);
+    }
     // Creator emails that wait: the founder gets each one with its Send button.
     const waitingCreatorDrafts = outcomes.filter((item) => (item.kind === "first_messages" || item.kind === "follow_ups") && item.status === "waiting").flatMap((item) => (item as any).actionIds ?? []);
     let creatorCheck: { sent: number; drafts: number; reason?: string } = { sent: 0, drafts: 0 };
@@ -3265,14 +3410,14 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
     else if (!worthEmail) digest = { sent: 0, reason: "Nothing happened and nothing waits for you." };
     else {
       const recipients = await adminEmails(ctx);
-      const email = buildAutopilotDigest({ day, outcomes, blockers, needs, stops: stops.reasons, pauseUrl: await stopLink(ctx), check: check.summary.status === "done" ? { note: check.summary.note, postponed: check.summary.postponed } : null }, ctx.appOrigin ?? "https://subveris.com");
+      const email = buildAutopilotDigest({ day, outcomes, blockers, needs, stops: stops.reasons, pauseUrl: await stopLink(ctx), check: check.summary.status === "done" ? { note: check.summary.note, postponed: check.summary.postponed } : null, expired, founderLessons }, ctx.appOrigin ?? "https://subveris.com");
       const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
       const results = await Promise.all(recipients.map((to) => sendOne(fetchImpl, ctx.email!, { to, subject: email.subject, text: email.text, html: email.html, headers: {}, replyTo: null }, `autopilot-${runId}-${to}`)));
       const sent = results.filter((item) => item.ok).length;
       digest = recipients.length ? { sent, reason: sent ? undefined : (results.find((item) => !item.ok) as { error: string } | undefined)?.error } : { sent: 0, reason: "No admin email address found." };
     }
     const stamp = new Date(Math.max(Date.now(), now.getTime())).toISOString();
-    const summary = { skipped: plan.skipped, needs, digest, stops: stops.reasons, creatorCheck, check: check.summary };
+    const summary = { skipped: plan.skipped, needs, digest, stops: stops.reasons, creatorCheck, check: check.summary, expired, founderLessons, mistakesFound: (learning.found ?? []).length };
     const { error } = await db.from("marketing_autopilot_runs").update({ status: "done", tasks: outcomes, summary, error: null, digest_sent_at: digest.sent ? stamp : null, updated_at: stamp }).eq("id", runId);
     if (error) throw error;
     await audit(ctx, "autopilot.ran", "autopilot", runId, { trigger, done: outcomes.filter((item) => item.status === "done").length, waiting: outcomes.filter((item) => item.status === "waiting").length, failed: outcomes.filter((item) => item.status === "failed").length });
@@ -3382,6 +3527,7 @@ function strategyPayload(state: FullAutopilotState) {
     sharing: DATA_SHARING,
     lookBack: stored.lookBacks[0] ?? null,
     lessons: currentLessons(stored.lookBacks),
+    mistakes: [...stored.mistakes].sort((a, b) => b.count - a.count || b.lastAt.localeCompare(a.lastAt)),
   };
 }
 
@@ -5144,6 +5290,16 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       }
       if (update.status && update.status !== "approved") update.publish_at = null;
 
+      // The team learns from the founder's edits and rejections of its posts (on the next run).
+      if (isAutopilotItem(current) && current.action_type === "post" && !current.metadata?.founderLearned) {
+        const before = typeof current.metadata?.founderChange?.before === "string" ? current.metadata.founderChange.before : String(current.body ?? "");
+        let change: Record<string, unknown> | null = null;
+        if (update.status === "rejected") change = { kind: "reject", before, note: update.decision_note ?? null, at: now.toISOString() };
+        else if (typeof update.body === "string" && meaningfulEdit(before, update.body)) change = { kind: "edit", before, at: now.toISOString() };
+        else if (current.metadata?.founderChange) change = current.metadata.founderChange;
+        if (change) update.metadata = { ...(current.metadata ?? {}), founderChange: change };
+      }
+
       const { data, error } = await db.from("marketing_actions").update(update).eq("id", body.id).eq("status", current.status).select("*").maybeSingle();
       if (error) throw error;
       if (!data) return json({ error: "This item changed meanwhile. Reload and try again." }, { status: 409 });
@@ -5210,6 +5366,20 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       const refreshed = await refreshStrategy({ ...ctx, deadline: Date.now() + AUTOPILOT_TIME_BUDGET_MS }, state, { force: true, aiBudget: 2 });
       if (refreshed.problem) return json({ error: refreshed.problem }, { status: refreshed.problem === STRATEGY_MIGRATION_NOTE ? 409 : 500 });
       return json({ note: refreshed.outcome?.note ?? null, ...(await teamPayload(ctx)) });
+    }
+
+    if (pathname === "/marketing/strategy/mistakes/forget" && method === "POST") {
+      // The founder removes a rule the team learned wrongly.
+      const body = await readBody(req);
+      const id = typeof body?.id === "string" ? body.id : "";
+      if (!id) return json({ error: "Send the id of the mistake to forget" }, { status: 400 });
+      const stored = readStoredStrategy(await readConfig(db, "strategy"));
+      const forgotten = stored.mistakes.find((item) => item.id === id);
+      if (!forgotten) return json({ error: "This rule is already gone. Reload the page." }, { status: 404 });
+      const problem = await saveStrategy(ctx, { ...stored, mistakes: stored.mistakes.filter((item) => item.id !== id) });
+      if (problem) return json({ error: problem }, { status: problem === STRATEGY_MIGRATION_NOTE ? 409 : 500 });
+      await audit(ctx, "strategy.mistake_forgotten", "config", "strategy", { lesson: forgotten.lesson.slice(0, 200) });
+      return json(await teamPayload(ctx));
     }
 
     if (pathname === "/marketing/team/full-auto" && method === "POST") {
