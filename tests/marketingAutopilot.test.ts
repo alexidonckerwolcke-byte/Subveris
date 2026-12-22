@@ -538,6 +538,19 @@ describe("Autopilot stop switch and admin routes", () => {
     expect(tries).toBe(3);
   });
 
+  it("stops asking Gemini for the rest of the run once its daily limit is used up", async () => {
+    let asked = 0;
+    const daily = () => Object.assign(new Error('429 {"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded","details":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}}'), { status: 429 });
+    const { job, turnOn, tables, storedTasks } = setup({ ctx: { llm: { name: "test", generate: async () => { asked++; throw daily(); } } } });
+    tables.marketing_integrations.push(await linkedInRow());
+    expect((await turnOn()).status).toBe(200);
+    await job();
+    expect(asked).toBe(1);
+    const failed = storedTasks().filter((task: any) => task.status === "failed");
+    expect(failed.length).toBeGreaterThan(0);
+    for (const task of failed) expect(task.note).toContain("daily free limit");
+  });
+
   it("retries a scheduled run that failed earlier the same day", async () => {
     const { job, turnOn, tables } = setup();
     await turnOn({ postsPerWeek: 0 });

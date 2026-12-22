@@ -281,6 +281,11 @@ export interface MarketingContext {
   now?: () => Date;
   // ---- Phase 2 ----
   fetch?: FetchLike;
+  /**
+   * Shared by every step of one run: once Gemini says its daily limit is used
+   * up, the rest of the run does not ask it again.
+   */
+  aiState?: { blocked: string | null };
   /** Waits between AI retries; tests pass one that does not wait. */
   sleep?: (ms: number) => Promise<void>;
   /** MARKETING_TOKEN_KEY: 32 bytes, base64. Without it nothing can be connected. */
@@ -847,6 +852,12 @@ function noTimeForAiCall(ctx: MarketingContext): boolean {
 }
 const NO_TIME_FOR_AI = "Out of time for this run, so the AI was not asked. It is done on the next run.";
 
+/** Remembers for the rest of the run that Gemini cannot answer today. */
+function noteAiError(ctx: MarketingContext, error: unknown) {
+  const described = describeAiError(error);
+  if (ctx.aiState && !described.retry && /daily free limit|refused the API key|model was not found/.test(described.reason)) ctx.aiState.blocked = described.reason;
+}
+
 const aiFailure = (error: unknown) => {
   const described = describeAiError(error);
   return `The AI request failed: ${described.reason}${described.retry ? " It was tried 3 times; it is tried again on the next run." : ""}`;
@@ -854,6 +865,7 @@ const aiFailure = (error: unknown) => {
 
 async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
   if (!ctx.llm) return { ok: false, status: 503, error: "AI drafts are off: GEMINI_API_KEY is not set on the server. You can still write drafts yourself." };
+  if (ctx.aiState?.blocked) return { ok: false, status: 503, error: `The AI was not asked: ${ctx.aiState.blocked}` };
   if (noTimeForAiCall(ctx)) return { ok: false, status: 503, error: NO_TIME_FOR_AI };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI drafts is reached. Try again tomorrow.` };
   try {
@@ -866,6 +878,7 @@ async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purp
   } catch (error) {
     console.error("[Marketing] AI draft failed:", error);
     await recordAiCall(ctx, { ...meta, status: "failed", prompt, output: null, inputTokens: null, outputTokens: 0, model: null });
+    noteAiError(ctx, error);
     return { ok: false, status: 502, error: aiFailure(error) };
   }
 }
@@ -873,6 +886,7 @@ async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purp
 /** An AI call with Google Search. Counts against the same daily AI limit and cost overview. */
 async function generateResearch(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string; chunks: GroundingChunk[]; queries: string[] } | { ok: false; status: number; error: string }> {
   if (!ctx.llm?.research) return { ok: false, status: 503, error: "AI with Google Search is off: GEMINI_API_KEY is not set on the server." };
+  if (ctx.aiState?.blocked) return { ok: false, status: 503, error: `The AI was not asked: ${ctx.aiState.blocked}` };
   if (noTimeForAiCall(ctx)) return { ok: false, status: 503, error: NO_TIME_FOR_AI };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI calls is reached. Try again tomorrow.` };
   try {
@@ -888,6 +902,7 @@ async function generateResearch(ctx: MarketingContext, prompt: string, meta: { p
   } catch (error: any) {
     console.error("[Marketing] AI search call failed:", error?.message || error);
     await recordAiCall(ctx, { ...meta, status: "failed", prompt, output: null, inputTokens: null, outputTokens: 0, model: null });
+    noteAiError(ctx, error);
     const message = String(error?.message || error);
     if (/google_search|googleSearch|grounding|tool/i.test(message)) return { ok: false, status: 502, error: "Google Search is not available for this Gemini model or API key. Set the GEMINI_SEARCH_MODEL secret to a model that supports it." };
     return { ok: false, status: 502, error: aiFailure(error) };
@@ -3429,7 +3444,7 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
   try {
     const stops = await runSafetyStops(ctx, config);
     config = stops.config;
-    const runCtx: MarketingContext = { ...ctx, deadline: Date.now() + AUTOPILOT_TIME_BUDGET_MS };
+    const runCtx: MarketingContext = { ...ctx, deadline: Date.now() + AUTOPILOT_TIME_BUDGET_MS, aiState: { blocked: null } };
     // Each step is written down, so a run that gets cut off shows where it stopped.
     const progress = async (step: string) => {
       const { error: stepError } = await db.from("marketing_autopilot_runs").update({ summary: { step }, updated_at: new Date().toISOString() }).eq("id", runId).eq("status", "running");
