@@ -170,10 +170,11 @@ describe("the team view", () => {
       seoPages: { notDue: "Two guides this week already.", lastPublishedAt: ago(2), lastFailed: null },
       weeklyReport: { enabled: true, emailReady: false, lastSentAt: null },
       results: { social: { created: 4, published: 3, visits: 20, signups: 2, emailsSent: 0 } },
+      now: NOW,
     });
     const by = Object.fromEntries(view.map((member) => [member.id, member]));
     expect(view.map((member) => member.id)).toEqual(TEAM.map((member) => member.id));
-    expect(by.social).toMatchObject({ state: "working", status: "Posting day.", last: { note: "Published a post on LinkedIn." }, results: { published: 3, visits: 20, signups: 2 } });
+    expect(by.social).toMatchObject({ state: "due", status: "Has work in today's run (every day at 07:41 UTC): Posting day.", last: { note: "Published a post on LinkedIn." }, results: { published: 3, visits: 20, signups: 2 } });
     expect(by.creators).toMatchObject({ state: "blocked", fix: ["Connect Google with YouTube access."] });
     expect(by.reels).toMatchObject({ state: "off" });
     expect(by.ai_visibility).toMatchObject({ state: "problem" });
@@ -182,6 +183,32 @@ describe("the team view", () => {
 
     const stopped = buildTeamView({ ...(null as any), config: { ...config, hold: true }, modes: {}, plan: { tasks: [], skipped: [] }, runs: [], schedule: { autopilot: "", seoPages: "", agents: "" }, seoPages: { notDue: null, lastPublishedAt: null, lastFailed: null }, weeklyReport: { enabled: true, emailReady: true, lastSentAt: null }, results: {} });
     expect(stopped.find((member) => member.id === "social")).toMatchObject({ state: "off", status: expect.stringContaining("stopped") });
+  });
+
+  it("says what was done today and when the next work comes, instead of always 'working'", () => {
+    const config = readAutopilotConfig({ enabled: true, seoPages: true });
+    const today = NOW.toISOString();
+    const base = {
+      config,
+      modes: { social: "automatic", email: "approval", influencer: "approval", seo: "approval" } as any,
+      plan: { tasks: [{ kind: "reel" as const, agent: "social", reason: "2 reels a week.", aiCalls: 1 }], skipped: [] },
+      runs: [{ createdAt: today, status: "done", tasks: [{ kind: "linkedin_post" as const, agent: "social", status: "done" as const, note: "Published a post on LinkedIn." }] }],
+      schedule: { autopilot: "every day at 07:41 UTC", seoPages: "every day at 06:17 UTC", agents: "Mondays" },
+      seoPages: { notDue: null, lastPublishedAt: null, lastFailed: null },
+      weeklyReport: { enabled: true, emailReady: true, lastSentAt: null },
+      results: {},
+      now: NOW,
+    };
+    const by = Object.fromEntries(buildTeamView(base).map((member) => [member.id, member]));
+    expect(by.social).toMatchObject({ state: "done", status: "Published a post on LinkedIn." });
+    // Today's run already happened, so planned work is for tomorrow.
+    expect(by.reels).toMatchObject({ state: "due", status: expect.stringContaining("Has work in tomorrow's run") });
+    // NOW is Wednesday 16 Dec: the next report is Monday 21 Dec.
+    expect(by.analyst).toMatchObject({ state: "waiting", status: expect.stringContaining("Next weekly report by email: Monday 21 Dec.") });
+    expect(by.seo_writer).toMatchObject({ state: "due", status: expect.stringContaining("nothing comes to Approvals") });
+    const monday = new Date("2026-12-21T09:00:00Z");
+    const sent = Object.fromEntries(buildTeamView({ ...base, now: monday, weeklyReport: { enabled: true, emailReady: true, lastSentAt: "2026-12-21T06:30:00Z" } }).map((member) => [member.id, member]));
+    expect(sent.analyst).toMatchObject({ state: "done", status: "Emailed the weekly report today." });
   });
 
   it("lists what must be in place, and marks what is optional", () => {

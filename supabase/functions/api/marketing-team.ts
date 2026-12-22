@@ -136,7 +136,11 @@ export function applyGuardTrips(config: AutopilotConfig, trips: GuardTrip[], now
 // ---------------------------------------------------------------------------
 
 export type MemberId = "manager" | "social" | "reels" | "newsletter" | "creators" | "seo_writer" | "seo_analyst" | "ai_visibility" | "analyst";
-export type MemberState = "working" | "waiting" | "blocked" | "off" | "problem";
+/**
+ * done: the latest run today did its work; due: it gets work on the next run;
+ * waiting: nothing is due; blocked: a setup step is missing.
+ */
+export type MemberState = "done" | "due" | "waiting" | "blocked" | "off" | "problem";
 
 export interface TeamMember {
   id: MemberId;
@@ -183,6 +187,19 @@ export interface TeamInput {
   seoPages: { notDue: string | null; lastPublishedAt: string | null; lastFailed: string | null };
   weeklyReport: { enabled: boolean; emailReady: boolean; lastSentAt: string | null };
   results: Record<string, { created: number; published: number; visits: number; signups: number; emailsSent: number }>;
+  /** The time the view is made (UTC days decide "today"). */
+  now?: Date;
+}
+
+const WEEKDAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const shortDay = (date: Date) => `${WEEKDAY[date.getUTCDay()]} ${date.getUTCDate()} ${MONTH[date.getUTCMonth()]}`;
+
+/** The next Monday (today when it is Monday and the report was not sent yet). */
+function nextMonday(now: Date, sentToday: boolean): Date {
+  const day = now.getUTCDay();
+  const add = day === 1 && !sentToday ? 0 : (8 - day) % 7 || 7;
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + add));
 }
 
 function memberResults(input: TeamInput, agents: string[]) {
@@ -207,10 +224,20 @@ function lastOutcome(input: TeamInput, kinds: AutopilotTaskKind[]): { note: stri
   return null;
 }
 
+/** What a member did in today's run, if anything. */
+function doneToday(input: TeamInput, kinds: AutopilotTaskKind[], run: TeamInput["runs"][number] | null): string | null {
+  const task = run?.tasks.find((item) => kinds.includes(item.kind) && (item.status === "done" || item.status === "waiting"));
+  return task ? task.note : null;
+}
+
 /** One card per team member for the dashboard. */
 export function buildTeamView(input: TeamInput): MemberView[] {
   const { config } = input;
   const offAll = !config.enabled ? "Autopilot is off." : config.hold ? "Everything is stopped (the stop switch is on)." : null;
+  const now = input.now ?? new Date();
+  const today = now.toISOString().slice(0, 10);
+  const todaysRun = input.runs.find((run) => run.createdAt.slice(0, 10) === today && run.status === "done") ?? null;
+  const nextRun = todaysRun ? "tomorrow's run" : "today's run";
   return TEAM.map((member): MemberView => {
     const planned = input.plan.tasks.filter((task) => member.kinds.includes(task.kind));
     const skipped = input.plan.skipped.filter((task) => member.kinds.includes(task.kind));
@@ -229,14 +256,17 @@ export function buildTeamView(input: TeamInput): MemberView[] {
       if (offAll) return { ...member, when, state: "off", status: offAll, last: lastDone, fix: [], results: memberResults(input, []) };
       if (!config.seoPages) return { ...member, when, state: "off", status: "New guides are off.", last: lastDone, fix: [], results: memberResults(input, []) };
       if (input.seoPages.lastFailed) return { ...member, when, state: "problem", status: `The last guide did not pass its checks: ${input.seoPages.lastFailed}`, last: lastDone, fix: [], results: memberResults(input, []) };
-      return { ...member, when, state: input.seoPages.notDue ? "waiting" : "working", status: input.seoPages.notDue ?? "Writes the next guide on the next run.", last: lastDone, fix: [], results: memberResults(input, []) };
+      if (input.seoPages.lastPublishedAt?.slice(0, 10) === today) return { ...member, when, state: "done", status: "Published a new guide today.", last: lastDone, fix: [], results: memberResults(input, []) };
+      return { ...member, when, state: input.seoPages.notDue ? "waiting" : "due", status: input.seoPages.notDue ?? `Writes the next guide on the next run of its own workflow (${input.schedule.seoPages}). It is published only when the checks pass; nothing comes to Approvals.`, last: lastDone, fix: [], results: memberResults(input, []) };
     }
     if (member.id === "analyst") {
       when = `Mondays (${input.schedule.agents})`;
       const lastDone = input.weeklyReport.lastSentAt ? { note: "Sent the weekly report.", at: input.weeklyReport.lastSentAt } : null;
       if (!input.weeklyReport.enabled) return { ...member, when, state: "off", status: "The weekly report is off.", last: lastDone, fix: [], results: memberResults(input, []) };
       if (!input.weeklyReport.emailReady) return { ...member, when, state: "blocked", status: "It counts results, but cannot email the report.", last: lastDone, fix: ["Set the RESEND_API_KEY secret in Supabase."], results: memberResults(input, []) };
-      return { ...member, when, state: "working", status: "Counts results every day and emails the report on Mondays.", last: lastDone, fix: [], results: memberResults(input, []) };
+      const sentToday = input.weeklyReport.lastSentAt?.slice(0, 10) === today;
+      if (sentToday) return { ...member, when, state: "done", status: "Emailed the weekly report today.", last: lastDone, fix: [], results: memberResults(input, []) };
+      return { ...member, when, state: "waiting", status: `Counts visits and sign-ups as they come in. Next weekly report by email: ${shortDay(nextMonday(now, false))}. It only reads; nothing comes to Approvals.`, last: lastDone, fix: [], results: memberResults(input, []) };
     }
 
     if (member.id === "social") agents = ["social", "content"];
@@ -256,9 +286,12 @@ export function buildTeamView(input: TeamInput): MemberView[] {
     } else if (failedLast) {
       state = "problem";
       status = "Its task failed on the last run. It tries again on the next run.";
+    } else if (doneToday(input, member.kinds, todaysRun)) {
+      state = "done";
+      status = doneToday(input, member.kinds, todaysRun)!;
     } else if (planned.length) {
-      state = "working";
-      status = planned.map((task) => task.reason).join(" ");
+      state = "due";
+      status = `Has work in ${nextRun} (${input.schedule.autopilot}): ${planned.map((task) => task.reason).join(" ")}`;
     } else if (fix.length) {
       state = "blocked";
       status = fix[0];

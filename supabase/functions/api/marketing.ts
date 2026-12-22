@@ -3559,6 +3559,7 @@ async function teamPayload(ctx: MarketingContext) {
     plan,
     runs: runList.map((run: any) => ({ createdAt: run.createdAt, status: run.status, tasks: run.tasks })),
     schedule: { autopilot: AUTOPILOT_SCHEDULE, seoPages: SEO_PAGES_SCHEDULE, agents: "Mondays at 06:23 UTC" },
+    now,
     seoPages: {
       notDue: pageNotDueReason(pageRows, config.seoPagesPerWeek, now),
       lastPublishedAt: lastPublished?.published_at ?? null,
