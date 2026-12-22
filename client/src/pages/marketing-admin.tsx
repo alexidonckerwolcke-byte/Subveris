@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Bot, CalendarClock, Check, Copy, Download, ExternalLink, Film, Link2, Mail, Play, RotateCw, Search, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
@@ -7,12 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth-context";
 import { usePageMeta } from "@/lib/usePageMeta";
 import { TeamPanel } from "@/components/marketing/team-panel";
+import { CommandHeader, SECTION_IDS, SectionHeader, SectionNav, Toast, type SectionId } from "@/components/marketing/command-center";
 import { finishMarketingOAuthReturn, MARKETING_OAUTH_CALLBACK_PATH, rememberMarketingOAuthStart } from "@/lib/marketing-oauth-return";
 
 const AGENTS = ["content", "social", "seo", "leads", "influencer", "email"] as const;
@@ -96,9 +97,21 @@ export default function MarketingAdminPage() {
   const queryClient = useQueryClient();
   const [initialTab] = useState(() => {
     const tab = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
-    return tab && ["team", "overview", "autopilot", "phone", "results", "leads", "approvals", "content", "agents", "email", "analytics", "integrations", "settings", "audit", "pilot"].includes(tab) ? tab : "team";
+    return tab && (SECTION_IDS as string[]).includes(tab) ? (tab as SectionId) : "team";
   });
-  const [tab, setTab] = useState(initialTab);
+  const [tab, setTabState] = useState<SectionId>(initialTab);
+  // The open section is in the address, so a link or a reload lands on it.
+  const setTab = useCallback((next: string) => {
+    if (!(SECTION_IDS as string[]).includes(next)) return;
+    setTabState(next as SectionId);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", next);
+    window.history.replaceState(window.history.state, "", url.toString());
+  }, []);
+  const openSection = useCallback((next: string) => {
+    setTab(next);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [setTab]);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(() => {
     // The OAuth callback page leaves its result here before it sends the admin back to Integrations.
     if (typeof window === "undefined") return null;
@@ -108,6 +121,7 @@ export default function MarketingAdminPage() {
     return { tone: "ok", text };
   });
   const say = (text: string, tone: "ok" | "error" = "ok") => setNotice({ tone, text });
+  const closeNotice = useCallback(() => setNotice(null), []);
 
   const overview = useQuery<any>({
     queryKey: ["/api/marketing/overview", user?.id],
@@ -147,58 +161,35 @@ export default function MarketingAdminPage() {
   const data = overview.data;
   const publishers: string[] = data?.publishers ?? [];
   const reelPublishers: string[] = data?.reelPublishers ?? [];
+  const pending = Number(data?.actions?.byStatus?.pending ?? 0);
   return (
-    <Shell>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Marketing</h1>
-          <p className="text-sm text-muted-foreground">Leads, drafts and approvals. Only Autopilot and agents on Automatic act without you; everything else waits for your approval.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={refreshAll}><RotateCw className="mr-2 h-4 w-4" />Refresh</Button>
+    <Shell wide>
+      <CommandHeader userId={user.id} overview={data} onRefresh={refreshAll} onOpen={openSection} />
+
+      <div className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-6">
+        <SectionNav value={tab} onChange={openSection} pending={pending} />
+
+        <Tabs value={tab} onValueChange={setTab} className="min-w-0 space-y-5">
+          <SectionHeader id={tab} />
+          <TabsContent value="team" className="mt-0"><TeamPanel userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
+          <TabsContent value="overview" className="mt-0"><Overview data={data} loading={overview.isLoading} openTab={openSection} /></TabsContent>
+          <TabsContent value="autopilot" className="mt-0"><AutopilotPanel userId={user.id} say={say} refreshAll={refreshAll} openTab={openSection} /></TabsContent>
+          <TabsContent value="phone" className="mt-0"><PhonePanel userId={user.id} say={say} /></TabsContent>
+          <TabsContent value="results" className="mt-0"><Results userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
+          <TabsContent value="leads" className="mt-0"><Leads userId={user.id} say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} /></TabsContent>
+          <TabsContent value="approvals" className="mt-0"><Approvals userId={user.id} say={say} refreshAll={refreshAll} publishers={publishers} reelPublishers={reelPublishers} /></TabsContent>
+          <TabsContent value="content" className="mt-0"><ContentWriter say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} settings={data?.settings} /></TabsContent>
+          <TabsContent value="agents" className="mt-0"><Agents userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
+          <TabsContent value="email" className="mt-0"><EmailPanel userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
+          <TabsContent value="analytics" className="mt-0"><Analytics userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
+          <TabsContent value="integrations" className="mt-0"><Integrations userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
+          <TabsContent value="settings" className="mt-0"><Settings settings={data?.settings} say={say} refreshAll={refreshAll} /></TabsContent>
+          <TabsContent value="audit" className="mt-0"><AuditLog userId={user.id} /></TabsContent>
+          <TabsContent value="pilot" className="mt-0"><ResearchPilotPanel say={say} /></TabsContent>
+        </Tabs>
       </div>
 
-      {notice && (
-        <div role="status" className={`flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-sm ${notice.tone === "error" ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
-          <span>{notice.text}</span>
-          <button type="button" aria-label="Close message" onClick={() => setNotice(null)}><X className="h-4 w-4" /></button>
-        </div>
-      )}
-
-      <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-        <TabsList className="flex h-auto flex-wrap justify-start">
-          <TabsTrigger value="team">Team</TabsTrigger>
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="autopilot">Autopilot</TabsTrigger>
-          <TabsTrigger value="phone">Phone</TabsTrigger>
-          <TabsTrigger value="results">Results</TabsTrigger>
-          <TabsTrigger value="leads">Leads</TabsTrigger>
-          <TabsTrigger value="approvals">Approvals{data?.actions?.byStatus?.pending ? ` (${data.actions.byStatus.pending})` : ""}</TabsTrigger>
-          <TabsTrigger value="content">Write a post</TabsTrigger>
-          <TabsTrigger value="agents">Agents</TabsTrigger>
-          <TabsTrigger value="email">Email</TabsTrigger>
-          <TabsTrigger value="analytics">Analytics</TabsTrigger>
-          <TabsTrigger value="integrations">Integrations</TabsTrigger>
-          <TabsTrigger value="settings">Settings</TabsTrigger>
-          <TabsTrigger value="audit">Audit log</TabsTrigger>
-          <TabsTrigger value="pilot">Research pilot</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="team"><TeamPanel userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
-        <TabsContent value="overview"><Overview data={data} loading={overview.isLoading} /></TabsContent>
-        <TabsContent value="autopilot"><AutopilotPanel userId={user.id} say={say} refreshAll={refreshAll} openTab={(next) => { setTab(next); window.scrollTo({ top: 0 }); }} /></TabsContent>
-        <TabsContent value="phone"><PhonePanel userId={user.id} say={say} /></TabsContent>
-        <TabsContent value="results"><Results userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
-        <TabsContent value="leads"><Leads userId={user.id} say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} /></TabsContent>
-        <TabsContent value="approvals"><Approvals userId={user.id} say={say} refreshAll={refreshAll} publishers={publishers} reelPublishers={reelPublishers} /></TabsContent>
-        <TabsContent value="content"><ContentWriter say={say} refreshAll={refreshAll} aiAvailable={Boolean(data?.ai?.available)} settings={data?.settings} /></TabsContent>
-        <TabsContent value="agents"><Agents userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
-        <TabsContent value="email"><EmailPanel userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
-        <TabsContent value="analytics"><Analytics userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
-        <TabsContent value="integrations"><Integrations userId={user.id} say={say} refreshAll={refreshAll} /></TabsContent>
-        <TabsContent value="settings"><Settings settings={data?.settings} say={say} refreshAll={refreshAll} /></TabsContent>
-        <TabsContent value="audit"><AuditLog userId={user.id} /></TabsContent>
-        <TabsContent value="pilot"><ResearchPilotPanel say={say} /></TabsContent>
-      </Tabs>
+      <Toast notice={notice} onClose={closeNotice} />
     </Shell>
   );
 }
@@ -490,9 +481,9 @@ function PhonePanel({ userId, say }: { userId: string; say: (text: string, tone?
   );
 }
 
-function Shell({ children, back = { href: "/dashboard", label: "Back to the app" } }: { children: React.ReactNode; back?: { href: string; label: string } }) {
+function Shell({ children, back = { href: "/dashboard", label: "Back to the app" }, wide = false }: { children: React.ReactNode; back?: { href: string; label: string }; wide?: boolean }) {
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+    <main className={`mx-auto w-full space-y-5 px-4 py-6 sm:px-6 ${wide ? "max-w-7xl" : "max-w-6xl"}`}>
       <Link href={back.href} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="h-4 w-4" />{back.label}
       </Link>
@@ -501,47 +492,90 @@ function Shell({ children, back = { href: "/dashboard", label: "Back to the app"
   );
 }
 
-function Stat({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
-  return (
-    <Card>
-      <CardContent className="p-4">
-        <p className="text-sm text-muted-foreground">{label}</p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-        {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
-      </CardContent>
-    </Card>
+function Stat({ label, value, hint, onClick, action }: { label: string; value: string | number; hint?: string; onClick?: () => void; action?: string }) {
+  const body = (
+    <>
+      <p className="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-muted-foreground">{label}</p>
+      <p className="mt-2 font-mono text-3xl font-semibold tabular-nums tracking-tight">{value}</p>
+      {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
+      {onClick && action ? <p className="mt-3 text-xs font-medium text-primary">{action} →</p> : null}
+    </>
+  );
+  return onClick ? (
+    <button type="button" onClick={onClick} className="rounded-xl border bg-card p-4 text-left transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{body}</button>
+  ) : (
+    <div className="rounded-xl border bg-card p-4">{body}</div>
   );
 }
 
-function Overview({ data, loading }: { data: any; loading: boolean }) {
+const PIPELINE_TONES: Record<string, string> = {
+  new: "bg-slate-400", qualified: "bg-sky-500", contacted: "bg-cyan-500", replied: "bg-teal-500",
+  negotiating: "bg-amber-500", won: "bg-emerald-500", lost: "bg-red-400", do_not_contact: "bg-slate-300 dark:bg-slate-600",
+};
+
+function Overview({ data, loading, openTab }: { data: any; loading: boolean; openTab: (tab: string) => void }) {
   if (loading || !data) return <p className="text-sm text-muted-foreground">Loading…</p>;
   const byStatus = data.leads.byStatus ?? {};
   const actions = data.actions.byStatus ?? {};
+  const pipelineTotal = LEAD_STATUSES.reduce((sum, status) => sum + Number(byStatus[status] ?? 0), 0);
+  const systems = [
+    { name: "AI drafts", ok: Boolean(data.ai.available), text: data.ai.available ? `On (${data.ai.provider}), up to ${data.ai.dailyLimit} calls a day.` : "Off. Set GEMINI_API_KEY on the server to turn them on.", tab: "results" },
+    {
+      name: "Publishing",
+      ok: Boolean(data.publishers?.length),
+      text: data.publishers?.length
+        ? `Approved ${data.publishers.map((item: string) => PLATFORM_LABELS[item] ?? item).join(", ")} posts are published from Approvals, now or at a set time (checked every hour). Other platforms you post by hand.`
+        : "No publishing account is connected: you copy approved posts, post them yourself and mark them done. Connect LinkedIn, Facebook, X or TikTok under Integrations.",
+      tab: "integrations",
+    },
+    { name: "Connections", ok: data.integrations.connected > 0, text: `${data.integrations.connected} of ${data.integrations.total} integrations connected.`, tab: "integrations" },
+  ];
   return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Leads" value={data.leads.total} hint={`${byStatus.qualified ?? 0} qualified, ${byStatus.won ?? 0} won`} />
-        <Stat label="Follow-ups due" value={data.leads.followUpsDue} />
-        <Stat label="Waiting for approval" value={actions.pending ?? 0} hint={`${actions.approved ?? 0} approved, not yet published`} />
-        <Stat label="Integrations connected" value={`${data.integrations.connected} of ${data.integrations.total}`} />
+    <div className="space-y-5">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Leads" value={data.leads.total} hint={`${byStatus.qualified ?? 0} qualified, ${byStatus.won ?? 0} won`} onClick={() => openTab("leads")} action="Open leads" />
+        <Stat label="Follow-ups due" value={data.leads.followUpsDue} hint="Creators to write to again" onClick={() => openTab("leads")} action="See who" />
+        <Stat label="Waiting for approval" value={actions.pending ?? 0} hint={`${actions.approved ?? 0} approved, not yet published`} onClick={() => openTab("approvals")} action="Review now" />
+        <Stat label="Integrations" value={`${data.integrations.connected}/${data.integrations.total}`} hint="Accounts connected" onClick={() => openTab("integrations")} action="Manage" />
       </div>
+
       <Card>
-        <CardHeader><CardTitle className="text-base">Pipeline</CardTitle></CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
-          {LEAD_STATUSES.map((status) => (
-            <Badge key={status} variant="outline" className="font-normal">{STATUS_LABELS[status]}: {byStatus[status] ?? 0}</Badge>
-          ))}
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Lead pipeline</CardTitle>
+          <CardDescription>{pipelineTotal ? `${pipelineTotal} leads, from first find to won.` : "No leads yet. The creator agent adds them, or add one yourself under Leads."}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label={LEAD_STATUSES.map((status) => `${STATUS_LABELS[status]} ${byStatus[status] ?? 0}`).join(", ")}>
+            {pipelineTotal ? LEAD_STATUSES.map((status) => {
+              const count = Number(byStatus[status] ?? 0);
+              return count ? <span key={status} className={PIPELINE_TONES[status]} style={{ width: `${(count / pipelineTotal) * 100}%` }} /> : null;
+            }) : null}
+          </div>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+            {LEAD_STATUSES.map((status) => (
+              <div key={status} className="flex items-center gap-2 text-sm">
+                <span className={`h-2 w-2 shrink-0 rounded-full ${PIPELINE_TONES[status]}`} aria-hidden="true" />
+                <dt className="text-muted-foreground">{STATUS_LABELS[status]}</dt>
+                <dd className="ml-auto font-mono tabular-nums">{byStatus[status] ?? 0}</dd>
+              </div>
+            ))}
+          </dl>
         </CardContent>
       </Card>
+
       <Card>
-        <CardHeader><CardTitle className="text-base">What runs today</CardTitle></CardHeader>
-        <CardContent className="space-y-2 text-sm text-muted-foreground">
-          <p>AI drafts: {data.ai.available ? `on (${data.ai.provider}, up to ${data.ai.dailyLimit} a day)` : "off. Set GEMINI_API_KEY on the server to turn them on."}</p>
-          <p>
-            Publishing: {data.publishers?.length
-              ? `approved ${data.publishers.map((item: string) => PLATFORM_LABELS[item] ?? item).join(", ")} posts can be published from Approvals, now or at a set time (checked every hour). Other platforms you post by hand.`
-              : "no publishing account is connected, so approved posts are copied and posted by you, then marked done here. Connect LinkedIn, Facebook, X or TikTok under Integrations to publish from here."}
-          </p>
+        <CardHeader className="pb-3"><CardTitle className="text-base">Systems</CardTitle><CardDescription>What the team can use right now.</CardDescription></CardHeader>
+        <CardContent className="divide-y p-0">
+          {systems.map((system) => (
+            <div key={system.name} className="flex items-start gap-3 px-6 py-3.5">
+              <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${system.ok ? "bg-emerald-500" : "bg-amber-500"}`} aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">{system.name} <span className={`ml-1 text-xs font-normal ${system.ok ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`}>{system.ok ? "Ready" : "Needs a step"}</span></p>
+                <p className="mt-0.5 text-sm text-muted-foreground">{system.text}</p>
+              </div>
+              <Button variant="ghost" size="sm" className="shrink-0" onClick={() => openTab(system.tab)}>Open</Button>
+            </div>
+          ))}
         </CardContent>
       </Card>
     </div>
