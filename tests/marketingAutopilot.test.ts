@@ -127,7 +127,7 @@ describe("Autopilot plan", () => {
 
     expect(skippedReason(planAutopilot(state({ postsToday: { linkedin: 1 } })), "linkedin_post")!.reason).toContain("already done");
 
-    const piled = planAutopilot(state({ connectedChannels: [], waitingPosts: { linkedin: 3 } }));
+    const piled = planAutopilot(state({ connectedChannels: [], waitingPosts: { linkedin: 7 } }));
     expect(kinds(piled)).not.toContain("linkedin_post");
     expect(skippedReason(piled, "linkedin_post")).toMatchObject({ blocker: true });
 

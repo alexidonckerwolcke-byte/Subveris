@@ -280,7 +280,7 @@ A daily manager plans the marketing work and hands each task to the agent that o
 
 **What the manager plans, in this order** (each step checks the real state first):
 1. Finish a newsletter Autopilot started and could not send in one go.
-2. A LinkedIn post on posting days (0 to 7 a week; 3 = Mon, Wed, Fri). The topic is a search term from recent SEO suggestions, else the next unused topic from your list or the built-in one. Published right away only while LinkedIn is connected and the Social agent is on Automatic ("Publish LinkedIn posts without asking me"); otherwise it waits in Approvals. No new post while 3 earlier ones still wait.
+2. A LinkedIn post on posting days (0 to 7 a week; 3 = Mon, Wed, Fri). The topic is a search term from recent SEO suggestions, else the next unused topic from your list or the built-in one. Published right away only while LinkedIn is connected and the Social agent is on Automatic ("Publish LinkedIn posts without asking me"); otherwise it waits in Approvals. No new post while 7 earlier ones still wait (a week of daily posts).
 3. A newsletter every 14 to 90 days (default 28), only to users who turned on product news. The **first** newsletter always waits for you; later ones go out by themselves if "Send newsletters without asking me" is on.
 4. Follow-ups to contacted leads whose follow-up date passed (max 3 a run, one follow-up per lead, never past 2 unanswered emails) and first messages to new leads scoring 50 or more (max 2 a run). **Always drafts for your approval**: Autopilot never emails a lead.
 5. The SEO scan and the creator search when the Monday job did not run for 8 days.
@@ -476,7 +476,7 @@ A run with 4 channels now uses 2 calls for posts, 1 for the check, 1 to 3 for cr
 
 **Held items never stop the work:**
 - When the editor holds a draft for a reason a writer can fix, the writer writes it again once with that reason, and the editor rereads it (2 extra AI calls, only then). If it is held again, it waits in Approvals.
-- Held posts do not count toward the "3 posts wait for approval" stop, so posting goes on.
+- Held posts do not count toward the "7 posts wait for approval" stop, so posting goes on.
 - Held items nobody approves within 3 days are set aside (status rejected, with the reason) at the start of the next run, so a held newsletter does not block the next one. The daily email says how many.
 
 ## 19. Goal mode: the first paying customers

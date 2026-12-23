@@ -161,13 +161,13 @@ describe("Autopilot plan with several channels", () => {
 
   it("only plans the channels that are turned on, and counts per channel", () => {
     expect(planAutopilot(state({ config: readAutopilotConfig({ enabled: true, channels: ["x"] }) })).tasks.map((task) => task.kind)).toEqual(["x_post"]);
-    const plan = planAutopilot(state({ postsToday: { facebook: 1 }, waitingPosts: { x: 3 } }));
+    const plan = planAutopilot(state({ postsToday: { facebook: 1 }, waitingPosts: { x: 7 } }));
     const kinds = plan.tasks.map((task) => task.kind);
     expect(kinds).not.toContain("facebook_post");
     expect(kinds).not.toContain("x_post");
     expect(kinds).toContain("tiktok_post");
     expect(plan.skipped.find((item) => item.kind === "facebook_post")!.reason).toContain("Facebook post is already done");
-    expect(plan.skipped.find((item) => item.kind === "x_post")).toMatchObject({ blocker: true, reason: expect.stringContaining("3 earlier X posts") });
+    expect(plan.skipped.find((item) => item.kind === "x_post")).toMatchObject({ blocker: true, reason: expect.stringContaining("7 earlier X posts") });
   });
 
   it("validates the channel setting", () => {

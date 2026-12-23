@@ -58,7 +58,8 @@ export const emailCalls = (n: number) => Math.ceil(Math.max(0, n) / EMAILS_PER_C
 export const FIRST_MESSAGES_PER_RUN = 10;
 export const FIRST_MESSAGE_MIN_SCORE = 50;
 /** Unpublished Autopilot posts that may wait before the manager writes more. */
-export const MAX_WAITING_POSTS = 3;
+/** A week of daily posts may wait for approval before the manager stops writing more. */
+export const MAX_WAITING_POSTS = 7;
 /** The weekly agents run on Mondays; Autopilot catches up when they are this late. */
 export const SCAN_OVERDUE_DAYS = 8;
 /** First emails written right after a creator search (each is one AI call). */
