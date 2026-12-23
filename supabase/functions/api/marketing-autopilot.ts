@@ -26,7 +26,7 @@ import { pickLearnedTopic, type PostStat, type TopicStat } from "./marketing-lea
 import { type GrowthStage, nextPlannedPost, pickFormat, type PostFormat, type StrategyPlan } from "./marketing-strategy.ts";
 import { cleanReelChannels, REEL_CHANNEL_LABELS, REEL_CHANNELS, type ReelChannel } from "./marketing-reels.ts";
 import { EMAILS_PER_CALL } from "./marketing-pack.ts";
-import { cleanReelExamples, VIRAL_RULES } from "./marketing-viral.ts";
+import { cleanReelExamples, cleanViralSource, VIRAL_RULES, VIRAL_SOURCES, type ViralSource } from "./marketing-viral.ts";
 
 export const AUTOPILOT_DEFAULT_TOPICS = [
   "How to find subscriptions you forgot about",
@@ -103,6 +103,8 @@ export interface AutopilotConfig {
   reelChannels: ReelChannel[];
   /** Viral videos the founder wants the reels to learn from: a link per line, then what happens in it. */
   reelExamples: string[];
+  /** Where the weekly search for viral reels looks: Instagram hashtags (default), YouTube shorts or both. */
+  viralSource: ViralSource;
   /** First messages and follow-ups to creators with a public business email go out without approval. */
   autoOutreach: boolean;
   /** Replies from creators are answered by AI without approval (money and contracts always go to the founder). */
@@ -188,6 +190,7 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
     reelsPerWeek: intIn(raw.reelsPerWeek, AUTOPILOT_LIMITS.reelsPerWeek),
     reelChannels: cleanReelChannels(raw.reelChannels),
     reelExamples: cleanReelExamples(raw.reelExamples),
+    viralSource: cleanViralSource(raw.viralSource),
     autoOutreach: raw.autoOutreach === true,
     creatorReplies: raw.creatorReplies === true,
     checkCreatorEmails: raw.checkCreatorEmails !== false,
@@ -221,6 +224,10 @@ export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): {
   if ("language" in input) {
     if (input.language !== "en" && input.language !== "nl" && input.language !== "fr") return { ok: false, error: "language must be en, nl or fr" };
     next.language = input.language;
+  }
+  if ("viralSource" in input) {
+    if (!(VIRAL_SOURCES as readonly string[]).includes(input.viralSource as string)) return { ok: false, error: "viralSource must be instagram, youtube or both" };
+    next.viralSource = input.viralSource as ViralSource;
   }
   if ("reelExamples" in input) {
     if (!Array.isArray(input.reelExamples) || input.reelExamples.some((item) => typeof item !== "string")) return { ok: false, error: "reelExamples must be a list of text" };
@@ -358,7 +365,7 @@ export interface AutopilotState {
   /** Reel channels whose account is connected. */
   connectedReelChannels: ReelChannel[];
   /** Viral formats for the reels: when the search last ran, and founder examples not studied yet. */
-  viral?: { checkedAt: string | null; formats: number; examplesPending: number };
+  viral?: { checkedAt: string | null; formats: number; examplesPending: number; sourceReady: boolean; blocker: string | null };
   /** Measured results per topic of earlier posts (empty: no learning yet). */
   topicStats?: TopicStat[];
   /** How the topics of earlier Autopilot posts were picked, newest first. */
@@ -569,11 +576,11 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
   }
 
   // 2a. Viral formats: weekly, the formats of short videos that went viral on our topics.
-  const viral = state.viral ?? { checkedAt: null, formats: 0, examplesPending: 0 };
+  const viral = state.viral ?? { checkedAt: null, formats: 0, examplesPending: 0, sourceReady: false, blocker: null };
   const viralAge = daysSince(viral.checkedAt, now);
   if (config.reels && modes.social !== "manual" && state.llm) {
-    if (!state.youtube && !viral.examplesPending) {
-      if (!viral.formats) skip("viral_formats", "Connect Google with YouTube access (Integrations) so the reels can learn from short videos that went viral, or add example videos under Autopilot settings > Reels.", true);
+    if (!viral.sourceReady && !viral.examplesPending) {
+      if (!viral.formats) skip("viral_formats", viral.blocker ?? "Connect Instagram (Integrations) so the reels can learn from viral reels, or add example videos under Autopilot > Reels.", true);
     } else if (viral.examplesPending || viralAge === null || viralAge >= VIRAL_RULES.everyDays - 0.25) {
       wanted.push({
         kind: "viral_formats",

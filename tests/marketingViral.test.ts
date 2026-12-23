@@ -3,9 +3,10 @@ import { handleMarketingRequest, type MarketingContext } from "../supabase/funct
 import { type AutopilotState, parseAutopilotUpdate, planAutopilot, readAutopilotConfig } from "../supabase/functions/api/marketing-autopilot";
 import { encryptToken } from "../supabase/functions/api/marketing-crypto";
 import {
-  buildViralFormatPrompt, cleanReelExamples, formatGuide, isoSeconds, mergeFormats, nextFormat, parseViralFormats, pickViralVideos,
-  readStoredReels, splitExample, VIRAL_RULES, type ViralFormat, type ViralVideo, youTubeId,
+  buildViralFormatPrompt, cleanReelExamples, formatGuide, isoSeconds, mergeFormats, nextFormat, parseViralFormats, pickInstagramReels, pickViralVideos,
+  proofOf, readStoredReels, splitExample, VIRAL_RULES, type ViralFormat, type ViralVideo, youTubeId,
 } from "../supabase/functions/api/marketing-viral";
+import { parseReelScript } from "../supabase/functions/api/marketing-reels";
 import { makeMarketingFakeDb } from "./helpers/marketingFakeDb";
 
 const ADMIN = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -16,7 +17,8 @@ const NOW = new Date("2026-12-16T07:41:00Z");
 const video = (id: string, views: number, seconds: number | null): ViralVideo => ({ id, url: `https://www.youtube.com/shorts/${id}`, title: `Video ${id}`, channel: "Someone", views, seconds, publishedAt: null, description: "" });
 const format = (id: string, extra: Partial<ViralFormat> = {}): ViralFormat => ({
   id, name: `Format ${id}`, hook: "A surprising total", beats: ["Show the total", "List the culprits", "The fix"], onScreenText: "Big numbers", pacing: "Fast",
-  whyItWorks: "Viewers check their own", idea: "Your yearly subscription total", source: { url: `https://www.youtube.com/watch?v=${id}`, title: "T", views: 100_000, platform: "youtube" },
+  whyItWorks: "Viewers check their own", idea: "Your yearly subscription total", lines: [], seconds: null, tone: "", voice: null,
+  source: { url: `https://www.youtube.com/watch?v=${id}`, title: "T", views: 100_000, likes: null, platform: "youtube" },
   watched: true, addedAt: NOW.toISOString(), usedAt: null, ...extra,
 });
 
@@ -64,8 +66,8 @@ describe("viral formats", () => {
   });
 
   it("uses each format in turn and keeps a limited, fresh set", () => {
-    const fresh = format("a", { source: { url: "https://x.test/a", title: "", views: 50_000, platform: "youtube" } });
-    const big = format("b", { source: { url: "https://x.test/b", title: "", views: 900_000, platform: "youtube" } });
+    const fresh = format("a", { source: { url: "https://x.test/a", title: "", views: 50_000, likes: null, platform: "youtube" } });
+    const big = format("b", { source: { url: "https://x.test/b", title: "", views: 900_000, likes: null, platform: "youtube" } });
     const used = format("c", { usedAt: NOW.toISOString() });
     expect(nextFormat([used, fresh, big])!.id).toBe("b");
     expect(nextFormat([used])!.id).toBe("c");
@@ -76,9 +78,10 @@ describe("viral formats", () => {
     expect(merged[0].id).toBe("new");
     expect(merged.some((item) => item.id === "old0")).toBe(false);
     const guide = formatGuide(big);
-    expect(guide).toContain("Use only its structure");
+    expect(guide).toContain("Remake this viral reel closely for Subveris");
+    expect(guide).toContain("faceless");
     expect(guide).toContain("Show the total → List the culprits → The fix");
-    expect(guide).toContain("never copy lines");
+    expect(guide).toContain("Never copy lines");
   });
 });
 
@@ -94,30 +97,63 @@ function state(overrides: Partial<AutopilotState> = {}): AutopilotState {
   };
 }
 
+describe("close remakes from Instagram", () => {
+  it("keeps only Instagram videos with many likes, best first, none studied", () => {
+    const reel = (id: string, likes: number, isVideo = true) => ({ id, url: `https://www.instagram.com/reel/${id}/`, caption: "", likes, comments: 0, isVideo, postedAt: null });
+    expect(pickInstagramReels([reel("a", 9_000), reel("b", 120_000), reel("c", 300_000, false), reel("d", 800), reel("e", 40_000)], new Set(["e"])).map((item) => item.id)).toEqual(["b", "a"]);
+  });
+
+  it("asks for the original line by line, its length, tone and a matching voice", () => {
+    const prompt = buildViralFormatPrompt([{ id: "ig:1", url: "https://www.instagram.com/reel/1/", title: "x", views: null, likes: 120_000, platform: "instagram", about: "Caption: I added up my apps", video: false }]);
+    expect(prompt).toContain("120,000 likes");
+    expect(prompt).toContain('"lines"');
+    expect(prompt).toContain("Fenrir (excitable)");
+    expect(prompt).toContain("faceless");
+  });
+
+  it("mirrors the original line for line, at its length, and keeps only a real voice", () => {
+    const answer = JSON.stringify({ formats: [{ id: "ig:1", name: "Yearly total reveal", hook: "Shocking total first", beats: ["Total", "Culprits", "Fix"], lines: ["states a shocking yearly total", "names the first app nobody uses", "the twist: a forgotten free trial", "the fix in one tap"], seconds: 28, tone: "fast, half-joking", voice: "Puck", onScreenText: "Big numbers" }, { id: "ig:2", name: "X", hook: "Y", beats: ["a", "b"], voice: "Not a voice" }] });
+    const sources = [1, 2].map((n) => ({ id: `ig:${n}`, url: `https://www.instagram.com/reel/${n}/`, title: "", views: null, likes: 120_000, platform: "instagram" as const, about: "", video: false }));
+    const [first, second] = parseViralFormats(answer, sources, new Set(), NOW);
+    expect(first).toMatchObject({ voice: "Puck", seconds: 28, tone: "fast, half-joking", source: { likes: 120_000, platform: "instagram" } });
+    expect(second.voice).toBeNull();
+    expect(proofOf(first)).toBe("120k likes");
+    const guide = formatGuide(first);
+    expect(guide).toContain("1. states a shocking yearly total");
+    expect(guide).toContain("about 28 seconds");
+    expect(guide).toContain("Narrator: fast, half-joking");
+    // The voice is kept on the script, a made-up one is dropped.
+    const script = { title: "T", scenes: [{ caption: "a", voice: "b", shot: "dashboard" }, { caption: "c", voice: "d", shot: "usage" }, { caption: "e", voice: "f", shot: "end" }] };
+    expect(parseReelScript(JSON.stringify({ ...script, voice: "Puck" }))).toMatchObject({ ok: true, script: { voice: "Puck" } });
+    expect((parseReelScript(JSON.stringify({ ...script, voice: "Bob" })) as any).script.voice).toBeUndefined();
+  });
+});
+
 describe("Autopilot plans the viral formats", () => {
   it("studies viral shorts weekly, before the day's reel", () => {
-    const plan = planAutopilot(state());
+    const plan = planAutopilot(state({ viral: { checkedAt: null, formats: 0, examplesPending: 0, sourceReady: true, blocker: null } }));
     const kinds = plan.tasks.map((task) => task.kind);
     expect(kinds.indexOf("viral_formats")).toBeGreaterThanOrEqual(0);
     expect(kinds.indexOf("viral_formats")).toBeLessThan(kinds.indexOf("reel"));
     expect(plan.tasks.find((task) => task.kind === "viral_formats")).toMatchObject({ aiCalls: 1 });
-    const recent = planAutopilot(state({ viral: { checkedAt: new Date(NOW.getTime() - 2 * DAY).toISOString(), formats: 4, examplesPending: 0 } }));
+    const recent = planAutopilot(state({ viral: { checkedAt: new Date(NOW.getTime() - 2 * DAY).toISOString(), formats: 4, examplesPending: 0, sourceReady: true, blocker: null } }));
     expect(recent.tasks.map((task) => task.kind)).not.toContain("viral_formats");
-    const example = planAutopilot(state({ viral: { checkedAt: new Date(NOW.getTime() - 2 * DAY).toISOString(), formats: 4, examplesPending: 1 } }));
+    const example = planAutopilot(state({ viral: { checkedAt: new Date(NOW.getTime() - 2 * DAY).toISOString(), formats: 4, examplesPending: 1, sourceReady: true, blocker: null } }));
     expect(example.tasks.find((task) => task.kind === "viral_formats")!.reason).toContain("1 example video you added");
-    const noYouTube = planAutopilot(state({ youtube: false }));
-    expect(noYouTube.skipped.find((item) => item.kind === "viral_formats")).toMatchObject({ blocker: true });
+    const noSource = planAutopilot(state({ viral: { checkedAt: null, formats: 0, examplesPending: 0, sourceReady: false, blocker: "Connect Instagram (Integrations) so the reels can learn from viral Instagram reels." } }));
+    expect(noSource.skipped.find((item) => item.kind === "viral_formats")).toMatchObject({ blocker: true, reason: expect.stringContaining("Connect Instagram") });
     expect(planAutopilot(state({ config: readAutopilotConfig({ enabled: true, reels: false }) })).tasks.map((task) => task.kind)).not.toContain("viral_formats");
   });
 });
 
 type Call = { url: string };
 
-function setup(options: { watch?: boolean; watchFails?: boolean } = {}) {
+function setup(options: { watch?: boolean; watchFails?: boolean; hashtagDenied?: boolean } = {}) {
   const { db, tables } = makeMarketingFakeDb();
   const calls: Call[] = [];
   const prompts: string[] = [];
   const watched: string[][] = [];
+  const voices: (string | undefined)[] = [];
   const json = (body: unknown, init?: ResponseInit) => new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json" } });
   const details: Record<string, any> = {
     v1: { id: "v1", snippet: { title: "I cancelled 9 subscriptions in one day", channelTitle: "Creator A", description: "", publishedAt: "2026-11-01T00:00:00Z" }, statistics: { viewCount: "2400000" }, contentDetails: { duration: "PT38S" } },
@@ -127,6 +163,13 @@ function setup(options: { watch?: boolean; watchFails?: boolean } = {}) {
   };
   const fetch = async (url: string) => {
     calls.push({ url });
+    if (url.includes("/ig_hashtag_search")) return options.hashtagDenied ? json({ error: { code: 10, message: "Application does not have permission for this action" } }, { status: 400 }) : json({ data: [{ id: "17841562" }] });
+    if (url.includes("/17841562/top_media")) return json({ data: [
+      { id: "901", caption: "I added up every app I pay for... #subscriptions", media_type: "VIDEO", media_product_type: "REELS", like_count: 184000, comments_count: 2300, permalink: "https://www.instagram.com/reel/AAA901/", timestamp: "2026-11-30T10:00:00+0000" },
+      { id: "902", caption: "Budget with me", media_type: "CAROUSEL_ALBUM", like_count: 400000, comments_count: 10, permalink: "https://www.instagram.com/p/AAA902/" },
+      { id: "903", caption: "Small one", media_type: "VIDEO", like_count: 900, comments_count: 1, permalink: "https://www.instagram.com/reel/AAA903/" },
+      { id: "904", caption: "POV: the free trial ended", media_type: "VIDEO", like_count: 52000, comments_count: 400, permalink: "https://www.instagram.com/reel/AAA904/" },
+    ] });
     if (url.startsWith("https://www.googleapis.com/youtube/v3/search")) return json({ items: ["v1", "v2", "v3", "v4"].map((id) => ({ id: { videoId: id } })) });
     if (url.startsWith("https://www.googleapis.com/youtube/v3/videos")) {
       const ids = decodeURIComponent(new URL(url).searchParams.get("id") ?? "").split(",");
@@ -136,12 +179,12 @@ function setup(options: { watch?: boolean; watchFails?: boolean } = {}) {
   };
   const answer = (prompt: string) => {
     const ids = [...prompt.matchAll(/id (\S+) ·/g)].map((match) => match[1]);
-    return JSON.stringify({ formats: ids.map((id, index) => ({ id, name: `Format ${index + 1}`, hook: "Opens on a shocking yearly total", beats: ["Total on screen", "Three culprits", "One fix"], onScreenText: "Short lines, big numbers", pacing: "Cut every two seconds", whyItWorks: "People check their own", idea: "What your subscriptions cost per year" })) });
+    return JSON.stringify({ formats: ids.map((id, index) => ({ id, name: `Format ${index + 1}`, hook: "Opens on a shocking yearly total", beats: ["Total on screen", "Three culprits", "One fix"], lines: ["states a shocking yearly total", "names the culprits", "the fix"], seconds: 30, tone: "fast and amused", voice: "Puck", onScreenText: "Short lines, big numbers", pacing: "Cut every two seconds", whyItWorks: "People check their own", idea: "What your subscriptions cost per year" })) });
   };
   const llm: any = {
     name: "test",
     generate: async (prompt: string) => { prompts.push(prompt); return prompt.startsWith("You study short vertical videos") ? answer(prompt) : JSON.stringify({ title: "T", description: "D", scenes: [{ caption: "a", voice: "b", shot: "dashboard" }, { caption: "c", voice: "d", shot: "usage" }, { caption: "e", voice: "Try Subveris free at subveris.com.", shot: "end" }] }); },
-    speak: async () => ({ pcm: new Uint8Array(48_000), sampleRate: 24_000, model: "tts", inputTokens: 1, outputTokens: 1 }),
+    speak: async (_text: string, _language: string, voice?: string) => { voices.push(voice); return { pcm: new Uint8Array(48_000), sampleRate: 24_000, model: "tts", inputTokens: 1, outputTokens: 1 }; },
   };
   if (options.watch) llm.watch = async (prompt: string, urls: string[]) => { watched.push(urls); if (options.watchFails) throw new Error("Cannot open that video"); prompts.push(prompt); return answer(prompt); };
   const ctx = {
@@ -156,13 +199,15 @@ function setup(options: { watch?: boolean; watchFails?: boolean } = {}) {
     return { status: res!.status, body: text ? JSON.parse(text) : null };
   };
   const connectGoogle = async () => tables.marketing_integrations.push({ provider: "google", status: "connected", account_id: "g-1", scopes: ["https://www.googleapis.com/auth/youtube.readonly"], metadata: {}, access_token_encrypted: await encryptToken("g", TOKEN_KEY), refresh_token_encrypted: await encryptToken("r", TOKEN_KEY), token_expires_at: new Date(NOW.getTime() + 3_600_000).toISOString() });
-  return { tables, calls, prompts, watched, call, connectGoogle };
+  const connectInstagram = async () => tables.marketing_integrations.push({ provider: "instagram", status: "connected", account_id: "1784", scopes: ["instagram_basic", "instagram_content_publish"], metadata: { pageId: "111" }, access_token_encrypted: await encryptToken("i", TOKEN_KEY), refresh_token_encrypted: null, token_expires_at: null });
+  return { tables, calls, prompts, watched, voices, call, connectGoogle, connectInstagram };
 }
 
 describe("studying viral videos", () => {
   it("finds the most-viewed shorts on YouTube, watches them and saves their formats", async () => {
     const env = setup({ watch: true });
     await env.connectGoogle();
+    await env.call("POST", "/marketing/autopilot/config", { viralSource: "youtube" });
     const res = await env.call("POST", "/marketing/reels/formats/run");
     expect(res.status).toBe(200);
     expect(res.body.status).toBe("done");
@@ -178,7 +223,7 @@ describe("studying viral videos", () => {
     expect(env.tables.marketing_ai_calls.filter((row: any) => row.purpose === "viral_formats")).toHaveLength(1);
     // The page shows them.
     const list = await env.call("GET", "/marketing/reels/formats");
-    expect(list.body).toMatchObject({ youtube: true, canWatch: true, next: "v1" });
+    expect(list.body).toMatchObject({ youtube: true, canWatch: true, next: "v1", viralSource: "youtube", sourceReady: true });
     // A format can be removed.
     expect((await env.call("POST", "/marketing/reels/formats/remove", { id: "v2" })).status).toBe(200);
     expect((await env.call("GET", "/marketing/reels/formats")).body.formats).toHaveLength(1);
@@ -187,10 +232,10 @@ describe("studying viral videos", () => {
   it("works from titles when the AI cannot watch, and uses the founder's note for an Instagram reel", async () => {
     const env = setup({ watch: true, watchFails: true });
     await env.connectGoogle();
-    await env.call("POST", "/marketing/autopilot/config", { reelExamples: ["https://www.instagram.com/reel/DeZRiM5sYNb/ - she shows her yearly subscription total, then cancels three apps on screen", "https://www.instagram.com/reel/NoNote123/"] });
+    await env.call("POST", "/marketing/autopilot/config", { viralSource: "youtube", reelExamples: ["https://www.instagram.com/reel/DeZRiM5sYNb/ - she shows her yearly subscription total, then cancels three apps on screen", "https://www.instagram.com/reel/NoNote123/"] });
     const res = await env.call("POST", "/marketing/reels/formats/run");
     expect(res.body.status).toBe("done");
-    expect(res.body.note).toContain("from their titles and notes (the AI could not watch them)");
+    expect(res.body.note).toContain("from their captions, titles and notes (the AI could not watch them)");
     expect(res.body.note).toContain("add what happens in it after the link");
     const prompt = env.prompts.find((item) => item.startsWith("You study short vertical videos"))!;
     expect(prompt).toContain("she shows her yearly subscription total");
@@ -204,16 +249,63 @@ describe("studying viral videos", () => {
   it("writes the next reel in a saved format and moves on to another one after", async () => {
     const env = setup({ watch: true });
     await env.connectGoogle();
+    await env.call("POST", "/marketing/autopilot/config", { viralSource: "youtube" });
     await env.call("POST", "/marketing/reels/formats/run");
     await env.call("POST", "/marketing/autopilot/config", { enabled: true, postsPerWeek: 0, reels: true, reelsPerWeek: 7, reelChannels: ["instagram"] });
     const run = await env.call("POST", "/marketing/jobs/autopilot", {}, { isJob: true, userId: null });
     expect(run.status).toBe(200);
     const reelPrompt = env.prompts.find((item) => item.includes("vertical video (a reel"))!;
-    expect(reelPrompt).toContain('Follow this proven short-video format ("Format 1", from a short with 2,400,000 views)');
+    expect(reelPrompt).toContain('Remake this viral reel closely for Subveris ("Format 1", 2.4M views)');
+    expect(reelPrompt).toContain("1. states a shocking yearly total");
     const task = env.tables.marketing_autopilot_runs[0].tasks.find((item: any) => item.kind === "reel");
-    expect(task.note).toContain('It follows the format "Format 1"');
+    expect(task.note).toContain('It remakes the viral reel format "Format 1" (2.4M views) in its own words, with the Puck voice (upbeat)');
+    expect(env.tables.marketing_reels[0].script.voice).toBe("Puck");
+    // The voice-over is spoken in that voice.
+    await env.call("POST", "/marketing/jobs/reels/next", {}, { isJob: true, userId: null });
+    expect(env.voices.length).toBeGreaterThan(0);
+    expect(env.voices.every((voice) => voice === "Puck")).toBe(true);
     const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
     expect(stored.formats.find((item) => item.id === "v1")!.usedAt).toBe(NOW.toISOString());
     expect(nextFormat(stored.formats)!.id).toBe("v2");
+  });
+});
+
+describe("viral reels from Instagram", () => {
+  it("finds the top reels of two hashtags and saves their formats from caption and likes", async () => {
+    const env = setup({ watch: true });
+    await env.connectInstagram();
+    const page = await env.call("GET", "/marketing/reels/formats");
+    expect(page.body).toMatchObject({ viralSource: "instagram", sourceReady: true, instagram: true });
+    const res = await env.call("POST", "/marketing/reels/formats/run");
+    expect(res.body.status).toBe("done");
+    expect(res.body.note).toContain("from their captions and notes");
+    expect(res.body.note).toContain("(184k likes)");
+    expect(env.calls.filter((item) => item.url.includes("/ig_hashtag_search"))).toHaveLength(2);
+    expect(env.calls.some((item) => item.url.includes("youtube"))).toBe(false);
+    // No video goes to the AI for Instagram; the caption does.
+    expect(env.watched).toHaveLength(0);
+    const prompt = env.prompts.find((item) => item.startsWith("You study short vertical videos"))!;
+    expect(prompt).toContain("I added up every app I pay for");
+    expect(prompt).toContain("184,000 likes");
+    const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
+    // Video reels with enough likes only, best first; the same reel from both hashtags once.
+    expect(stored.formats.map((item) => item.source.url)).toEqual(["https://www.instagram.com/reel/AAA901/", "https://www.instagram.com/reel/AAA904/"]);
+    expect(stored.formats[0]).toMatchObject({ voice: "Puck", lines: ["states a shocking yearly total", "names the culprits", "the fix"], source: { likes: 184_000, platform: "instagram" } });
+  });
+
+  it("says plainly that Meta's approval is needed when the hashtag search is not allowed", async () => {
+    const env = setup({ hashtagDenied: true });
+    await env.connectInstagram();
+    const res = await env.call("POST", "/marketing/reels/formats/run");
+    expect(res.body.status).toBe("skipped");
+    expect(res.body.note).toContain("Instagram Public Content Access");
+    expect(readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value).problem).toContain("Instagram Public Content Access");
+    expect(env.tables.marketing_ai_calls).toHaveLength(0);
+  });
+
+  it("asks to connect Instagram when nothing can be searched", async () => {
+    const env = setup();
+    const res = await env.call("POST", "/marketing/reels/formats/run");
+    expect(res.body).toMatchObject({ status: "skipped", note: expect.stringContaining("Connect Instagram") });
   });
 });

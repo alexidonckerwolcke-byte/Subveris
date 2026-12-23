@@ -43,6 +43,7 @@ import { geminiUsage } from "./marketing-reports.ts";
 import { canJudgeLowUse, hasReliableNonUseEvidence } from "../../../shared/intelligence/index.ts";
 import { extractVerifiedBearerUserId } from "./auth.ts";
 import { openGmailToken, sealGmailToken } from "./gmail-token-store.ts";
+import { isReelVoice } from "./marketing-reels.ts";
 
 // A marketing AI call that takes longer is given up (the run then reports it as
 // failed), so one slow answer cannot push a job past Supabase's time limit.
@@ -2330,7 +2331,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
               };
             },
             // Reel voice-over: Gemini speech returns 16-bit mono PCM (24 kHz).
-            speak: async (text: string) => {
+            speak: async (text: string, _language: string, voice?: string) => {
               const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
               const models = Array.from(new Set([GEMINI_TTS_MODEL, "gemini-2.5-flash-preview-tts"]));
               let lastError: unknown = null;
@@ -2341,7 +2342,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
                     contents: [{ parts: [{ text }] }],
                     config: {
                       responseModalities: ["AUDIO"],
-                      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_TTS_VOICE } } },
+                      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: isReelVoice(voice) ? voice : GEMINI_TTS_VOICE } } },
                     },
                   });
                   const part = response?.candidates?.[0]?.content?.parts?.find((item: any) => item?.inlineData?.data);

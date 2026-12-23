@@ -26,6 +26,19 @@ export const REEL_LIMITS = {
 
 export const TTS_SAMPLE_RATE = 24_000;
 
+/** Gemini's prebuilt speech voices and how each sounds (Google's own descriptions). */
+export const REEL_VOICES: Record<string, string> = {
+  Zephyr: "bright", Puck: "upbeat", Charon: "informative", Kore: "firm", Fenrir: "excitable", Leda: "youthful", Orus: "firm", Aoede: "breezy",
+  Callirrhoe: "easy-going", Autonoe: "bright", Enceladus: "breathy", Iapetus: "clear", Umbriel: "easy-going", Algieba: "smooth", Despina: "smooth",
+  Erinome: "clear", Algenib: "gravelly", Rasalgethi: "informative", Laomedeia: "upbeat", Achernar: "soft", Alnilam: "firm", Schedar: "even",
+  Gacrux: "mature", Pulcherrima: "forward", Achird: "friendly", Zubenelgenubi: "casual", Vindemiatrix: "gentle", Sadachbia: "lively",
+  Sadaltager: "knowledgeable", Sulafat: "warm",
+};
+
+export function isReelVoice(value: unknown): value is string {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(REEL_VOICES, value);
+}
+
 export interface ReelScene {
   caption: string;
   voice: string;
@@ -36,6 +49,8 @@ export interface ReelScript {
   title: string;
   description: string;
   scenes: ReelScene[];
+  /** The speech voice, chosen to match the viral reel it remakes; the default voice when absent. */
+  voice?: string;
 }
 
 export function isReelChannel(value: unknown): value is ReelChannel {
@@ -111,7 +126,7 @@ export function parseReelScript(text: string | null | undefined): { ok: true; sc
     total += scenes[i].voice.length;
     if (total > REEL_LIMITS.totalVoice) return { ok: false, error: "The voice-over is too long for a reel." };
   }
-  return { ok: true, script: { title, description: description || title, scenes } };
+  return { ok: true, script: { title, description: description || title, scenes, ...(isReelVoice(parsed?.voice) ? { voice: parsed.voice } : {}) } };
 }
 
 /** 16-bit mono PCM (what Gemini speech returns) in a WAV file. */

@@ -39,6 +39,7 @@ import {
   searchConsoleReport,
   searchYouTubeChannels,
   searchViralShorts,
+  searchInstagramHashtagReels,
   youTubeVideos,
   youTubeChannelActivity,
   startOAuth,
@@ -238,6 +239,7 @@ import {
   reelPostText,
   type ReelScript,
   reelVideoPath,
+  REEL_VOICES,
 } from "./marketing-reels.ts";
 import {
   buildCreatorReplyPrompt,
@@ -279,7 +281,7 @@ import {
 } from "./marketing-seo-pages.ts";
 import { CHANNEL_GUIDES, CHANNEL_LABELS, isSocialChannel, type SocialChannel, tiktokSlides } from "./marketing-social.ts";
 import { buildPackPrompt, chunk, EMAILS_PER_CALL, type PackJob, parsePackAnswer } from "./marketing-pack.ts";
-import { buildViralFormatPrompt, type FormatSource, formatGuide, mergeFormats, nextFormat, parseViralFormats, pickViralVideos, platformOf, readStoredReels, splitExample, VIRAL_DEFAULT_QUERIES, VIRAL_RULES, type ViralFormat, type ViralVideo, youTubeId } from "./marketing-viral.ts";
+import { buildViralFormatPrompt, type FormatSource, formatGuide, type InstagramReel, mergeFormats, nextFormat, parseViralFormats, pickInstagramReels, pickViralVideos, platformOf, proofOf, readStoredReels, splitExample, VIRAL_DEFAULT_QUERIES, VIRAL_HASHTAGS, VIRAL_RULES, type ViralFormat, type ViralVideo, youTubeId } from "./marketing-viral.ts";
 
 type Json = (body: unknown, init?: ResponseInit) => Response;
 
@@ -305,7 +307,7 @@ export interface LlmProvider {
   /** The same with Google Search grounding: the answer plus the pages Google returned. Optional. */
   research?(prompt: string): Promise<ResearchResult>;
   /** Speech (the reel voice-over): 16-bit mono PCM. Optional. */
-  speak?(text: string, language: string): Promise<{ pcm: Uint8Array; sampleRate: number; model: string | null; inputTokens?: number | null; outputTokens?: number | null }>;
+  speak?(text: string, language: string, voice?: string): Promise<{ pcm: Uint8Array; sampleRate: number; model: string | null; inputTokens?: number | null; outputTokens?: number | null }>;
   /** The same as generate, with public YouTube videos the model watches first. Optional. */
   watch?(prompt: string, videoUrls: string[]): Promise<string | { text: string | null; inputTokens?: number | null; outputTokens?: number | null; model?: string | null } | null>;
 }
@@ -3178,9 +3180,21 @@ async function writeLeadMessages(ctx: MarketingContext, leadIds: string[], optio
   return { created, names, sentNames, problems, stoppedForTime };
 }
 
+/** Which viral sources can be searched now, and what blocks the chosen one. */
+function viralSources(rows: Map<string, any>, config: AutopilotConfig): { instagram: boolean; youtube: boolean; blocker: string | null } {
+  const instagramRow = rows.get("instagram")?.status === "connected" && rows.get("instagram")?.account_id;
+  const instagram = Boolean(instagramRow) && config.viralSource !== "youtube";
+  const youtube = hasGoogleScope(rows, GOOGLE_SCOPES.youtube) && config.viralSource !== "instagram";
+  const blocker = instagram || youtube ? null
+    : config.viralSource === "youtube" ? "Connect Google with YouTube access (Integrations) so the reels can learn from viral shorts, or add example videos under Autopilot > Reels."
+    : "Connect Instagram (Integrations) so the reels can learn from viral Instagram reels, or add example videos under Autopilot > Reels.";
+  return { instagram, youtube, blocker };
+}
+
 async function viralState(db: any, config: AutopilotConfig): Promise<NonNullable<AutopilotState["viral"]>> {
   const stored = readStoredReels(await readConfig(db, "reels"));
-  return { checkedAt: stored.checkedAt, formats: stored.formats.length, examplesPending: config.reelExamples.filter((line) => !stored.studiedExamples.includes(line)).length };
+  const sources = viralSources(await integrationRows(db), config);
+  return { checkedAt: stored.checkedAt, formats: stored.formats.length, examplesPending: config.reelExamples.filter((line) => !stored.studiedExamples.includes(line)).length, sourceReady: sources.instagram || sources.youtube, blocker: sources.blocker };
 }
 
 /** An AI call that watches public YouTube videos first. Counts against the same daily limit and cost overview. */
@@ -3205,21 +3219,24 @@ async function generateWatch(ctx: MarketingContext, prompt: string, videoUrls: s
 }
 
 /**
- * The formats of short videos that went viral on Subveris' topics: founder
- * examples first, then the most-viewed shorts YouTube finds. One AI call studies
- * them all (watching the YouTube ones); the formats are kept for the reels.
+ * The formats of reels that went viral on Subveris' topics: founder examples
+ * first, then the top Instagram reels of two hashtags (official hashtag search)
+ * and/or the most-viewed YouTube shorts. One AI call studies them all (watching
+ * the YouTube ones); the formats are kept for the reels.
  */
 export async function runViralFormats(ctx: MarketingContext, config: AutopilotConfig): Promise<{ status: "done" | "skipped" | "failed"; note: string; added: ViralFormat[] }> {
   const stored = readStoredReels(await readConfig(ctx.db, "reels"));
   const now = nowOf(ctx);
-  const youtube = hasGoogleScope(await integrationRows(ctx.db), GOOGLE_SCOPES.youtube);
-  const studied = new Set(stored.formats.map((format) => format.id));
+  const rows = await integrationRows(ctx.db);
+  const available = viralSources(rows, config);
+  const youtubeConnected = hasGoogleScope(rows, GOOGLE_SCOPES.youtube);
+  const studied = new Set([...stored.formats.map((format) => format.id), ...stored.studiedExamples]);
   const sources: FormatSource[] = [];
   const examples = config.reelExamples.filter((line) => !stored.studiedExamples.includes(line)).slice(0, VIRAL_RULES.studyMax);
   const problems: string[] = [];
   // The founder's examples.
   const exampleIds = examples.map((line) => youTubeId(splitExample(line).url)).filter((id): id is string => Boolean(id));
-  const exampleVideos = new Map((youtube && exampleIds.length ? await youTubeVideos(connectionContext(ctx), exampleIds).catch(() => []) : []).map((video) => [video.id, video]));
+  const exampleVideos = new Map((youtubeConnected && exampleIds.length ? await youTubeVideos(connectionContext(ctx), exampleIds).catch(() => []) : []).map((video) => [video.id, video]));
   for (const line of examples) {
     const { url, note } = splitExample(line);
     const id = youTubeId(url);
@@ -3232,10 +3249,29 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
       problems.push(`${platformOf(url) === "instagram" ? "Instagram" : platformOf(url) === "tiktok" ? "TikTok" : "This"} video cannot be watched by the AI: add what happens in it after the link (${url.slice(0, 60)}).`);
     }
   }
-  // The most-viewed shorts on our topics, two searches a week, a different two each week.
+  const week = Math.floor(now.getTime() / (7 * 86_400_000));
   let searched = 0;
-  if (youtube && sources.length < VIRAL_RULES.studyMax) {
-    const week = Math.floor(now.getTime() / (7 * 86_400_000));
+  // Instagram: the top reels of two hashtags a week, a different two each week.
+  if (available.instagram && sources.length < VIRAL_RULES.studyMax) {
+    const tags = Array.from({ length: VIRAL_RULES.hashtagsPerWeek }, (_, offset) => VIRAL_HASHTAGS[(week * VIRAL_RULES.hashtagsPerWeek + offset) % VIRAL_HASHTAGS.length]);
+    const found: InstagramReel[] = [];
+    for (const tag of tags) {
+      try {
+        found.push(...await searchInstagramHashtagReels(connectionContext(ctx), tag));
+        searched++;
+      } catch (error) {
+        problems.push(error instanceof ConnectionError ? error.message : "The Instagram hashtag search failed.");
+        break;
+      }
+    }
+    for (const reel of pickInstagramReels(found, studied, VIRAL_RULES.studyMax - sources.length)) {
+      const caption = reel.caption.replace(/\s+/g, " ").trim();
+      sources.push({ id: reel.id, url: reel.url, title: caption.slice(0, 80) || "Instagram reel", views: null, likes: reel.likes, platform: "instagram", about: `Caption: ${caption.slice(0, 400)} · ${reel.comments.toLocaleString("en")} comments`, video: false });
+      studied.add(reel.id);
+    }
+  }
+  // YouTube: the most-viewed shorts on our topics.
+  if (available.youtube && sources.length < VIRAL_RULES.studyMax) {
     const queries = [0, 1].map((offset) => VIRAL_DEFAULT_QUERIES[(week * 2 + offset) % VIRAL_DEFAULT_QUERIES.length]);
     const after = new Date(now.getTime() - VIRAL_RULES.days * 86_400_000).toISOString();
     const found: ViralVideo[] = [];
@@ -3243,7 +3279,7 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
       try {
         found.push(...await searchViralShorts(connectionContext(ctx), query, after));
         searched++;
-      } catch (error: any) {
+      } catch (error) {
         problems.push(error instanceof ConnectionError ? `The YouTube search failed: ${error.message}` : "The YouTube search failed.");
         break;
       }
@@ -3255,9 +3291,9 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
   const save = async (formats: ViralFormat[], problem: string | null) => writeConfig(ctx, "reels", { formats, checkedAt: now.toISOString(), studiedExamples: [...new Set([...stored.studiedExamples, ...examples])].slice(-40), problem } as unknown as Record<string, unknown>);
   if (!sources.length) {
     await save(stored.formats, problems[0] ?? null);
-    return { status: "skipped", note: problems[0] ?? (searched ? `No new short videos with ${VIRAL_RULES.minViews.toLocaleString("en")}+ views found this week; the reels keep using the ${stored.formats.length} formats they have.` : "Nothing to study."), added: [] };
+    return { status: "skipped", note: problems[0] ?? (searched ? `No new viral reels found this week; the reels keep using the ${stored.formats.length} formats they have.` : available.blocker ?? "Nothing to study."), added: [] };
   }
-  // Watch the YouTube videos; without that, work from the titles and notes.
+  // Watch the YouTube videos; the rest (and everything when watching fails) from captions, titles and notes.
   const videos = sources.filter((source) => source.video).map((source) => source.url);
   let watched = new Set<string>();
   let answer: DraftResult = { ok: false, status: 501, error: "" };
@@ -3271,14 +3307,14 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
     if (!answer.ok) return { status: "failed", note: answer.error, added: [] };
   }
   const added = parseViralFormats(answer.text, sources, watched, now);
-  if (!added.length) return { status: "failed", note: "The AI's answer about the viral videos could not be read. It is tried again on the next run.", added: [] };
+  if (!added.length) return { status: "failed", note: "The AI's answer about the viral reels could not be read. It is tried again on the next run.", added: [] };
   await save(mergeFormats(stored.formats, added), problems[0] ?? null);
   await audit(ctx, "reels.viral_formats", "config", "reels", { added: added.length, watched: watched.size });
-  const list = added.map((format) => `"${format.name}"${format.source.views ? ` (${compactViews(format.source.views)} views)` : ""}`).join(", ");
-  return { status: "done", note: `Studied ${added.length} viral ${added.length === 1 ? "video" : "videos"}${watched.size ? "" : " from their titles and notes (the AI could not watch them)"} and saved ${added.length === 1 ? "its format" : "their formats"} for the reels: ${list}.${problems.length ? ` ${problems[0]}` : ""}`, added };
+  const list = added.map((format) => `"${format.name}"${proofOf(format) ? ` (${proofOf(format)})` : ""}`).join(", ");
+  const how = watched.size ? "" : videos.length ? " from their captions, titles and notes (the AI could not watch them)" : " from their captions and notes";
+  return { status: "done", note: `Studied ${added.length} viral ${added.length === 1 ? "reel" : "reels"}${how} and saved ${added.length === 1 ? "its format" : "their formats"} for the reels: ${list}.${problems.length ? ` ${problems[0]}` : ""}`, added };
 }
 
-const compactViews = (views: number) => (views >= 1_000_000 ? `${(views / 1_000_000).toFixed(1).replace(/\.0$/, "")}M` : views >= 1000 ? `${Math.round(views / 1000)}k` : String(views));
 
 const POST_KINDS = new Set(["linkedin_post", "facebook_post", "x_post", "tiktok_post"]);
 
@@ -3362,14 +3398,14 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
     if (!draft.ok) return { ...base, status: "failed", note: draft.error };
     const parsed = parseReelScript(draft.text);
     if (!parsed.ok) return { ...base, status: "failed", note: `${parsed.error} It is tried again on the next run.` };
-    const { data: reel, error } = await db.from("marketing_reels").insert({ topic: topic.slice(0, 300), language: config.language, status: "ready_to_render", source: "autopilot", script: parsed.script, channels: config.reelChannels }).select("id").single();
+    const { data: reel, error } = await db.from("marketing_reels").insert({ topic: topic.slice(0, 300), language: config.language, status: "ready_to_render", source: "autopilot", script: format?.voice ? { ...parsed.script, voice: format.voice } : parsed.script, channels: config.reelChannels }).select("id").single();
     if (error) throw error;
     await audit(ctx, "reel.scripted", "reel", reel?.id ?? null, { topic, scenes: parsed.script.scenes.length, autopilot: true });
     if (format) {
       const formats = reels.formats.map((item) => (item.id === format.id ? { ...item, usedAt: nowOf(ctx).toISOString() } : item));
       await writeConfig(ctx, "reels", { ...reels, formats } as unknown as Record<string, unknown>);
     }
-    const formatNote = format ? ` It follows the format "${format.name}" of a short that went viral${format.source.views ? ` (${compactViews(format.source.views)} views)` : ""}, in its own words.` : "";
+    const formatNote = format ? ` It remakes the viral reel format "${format.name}"${proofOf(format) ? ` (${proofOf(format)})` : ""} in its own words${format.voice ? `, with the ${format.voice} voice (${REEL_VOICES[format.voice]}) to match the original's narrator` : ""}.` : "";
     return { ...base, status: "waiting", note: `Reel script written (topic: ${topic}).${formatNote} The reels workflow renders the video; then it ${task.publish ? "is published to the connected channels" : "waits in Approvals"}.` };
   }
 
@@ -3572,7 +3608,7 @@ async function speakReel(ctx: MarketingContext, script: ReelScript, language: st
   try {
     const audio: string[] = [];
     for (const scene of script.scenes) {
-      const result = await withAiRetries(ctx, () => speak(scene.voice, language));
+      const result = await withAiRetries(ctx, () => speak(scene.voice, language, script.voice));
       if (!(result?.pcm instanceof Uint8Array) || result.pcm.length < 4800) throw new Error("The AI returned no speech.");
       model = result.model ?? model;
       if (typeof result.inputTokens === "number" && typeof result.outputTokens === "number") {
@@ -6254,7 +6290,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       if (!draft.ok) return json({ error: draft.error }, { status: draft.status });
       const parsed = parseReelScript(draft.text);
       if (!parsed.ok) return json({ error: `${parsed.error} Try again.` }, { status: 502 });
-      const { data, error } = await db.from("marketing_reels").insert({ topic, language: config.language, status: "ready_to_render", source: "admin", script: parsed.script, channels: config.reelChannels }).select("*").single();
+      const { data, error } = await db.from("marketing_reels").insert({ topic, language: config.language, status: "ready_to_render", source: "admin", script: viralFormat?.voice ? { ...parsed.script, voice: viralFormat.voice } : parsed.script, channels: config.reelChannels }).select("*").single();
       if (error) throw error;
       await audit(ctx, "reel.scripted", "reel", data.id, { topic, scenes: parsed.script.scenes.length, autopilot: false });
       return json({ reel: mapReel(data) }, { status: 201 });
@@ -6492,7 +6528,9 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
     if (pathname === "/marketing/reels/formats" && method === "GET") {
       const stored = readStoredReels(await readConfig(db, "reels"));
       const config = readAutopilotConfig(await readConfig(db, "autopilot"));
-      return json({ ...stored, examples: config.reelExamples, next: nextFormat(stored.formats)?.id ?? null, canWatch: Boolean(ctx.llm?.watch), youtube: hasGoogleScope(await integrationRows(db), GOOGLE_SCOPES.youtube) });
+      const rows = await integrationRows(db);
+      const sources = viralSources(rows, config);
+      return json({ ...stored, examples: config.reelExamples, viralSource: config.viralSource, next: nextFormat(stored.formats)?.id ?? null, canWatch: Boolean(ctx.llm?.watch), sourceReady: sources.instagram || sources.youtube, blocker: sources.blocker, instagram: rows.get("instagram")?.status === "connected", youtube: hasGoogleScope(rows, GOOGLE_SCOPES.youtube), voices: REEL_VOICES });
     }
 
     if (pathname === "/marketing/reels/formats/run" && method === "POST") {

@@ -74,7 +74,7 @@ describe("Autopilot settings", () => {
       enabled: false, hold: false, autoNewsletter: true, autoLimits: true, digest: true,
       postsPerWeek: 3, newsletterEveryDays: 28, aiCallsPerRun: 12, language: "en", topics: [], channels: ["linkedin"],
       seoPages: false, seoPagesPerWeek: 2, pageTopics: [], aiVisibility: false, visibilityQuestions: [], instructions: [],
-      reels: false, reelsPerWeek: 2, reelChannels: ["tiktok", "youtube"], reelExamples: [], autoOutreach: false, creatorReplies: false, checkCreatorEmails: true,
+      reels: false, reelsPerWeek: 2, reelChannels: ["tiktok", "youtube"], reelExamples: [], viralSource: "instagram", autoOutreach: false, creatorReplies: false, checkCreatorEmails: true,
       fullAuto: false, guardNotes: [], backup: null,
     });
     // Out-of-range stored values fall back to the defaults.

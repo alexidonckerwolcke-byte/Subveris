@@ -6,7 +6,7 @@
 // (AES-GCM, MARKETING_TOKEN_KEY) and never leave the server.
 // Kept free of Deno-only APIs so it can be unit tested with vitest.
 
-import { isoSeconds, type ViralVideo } from "./marketing-viral.ts";
+import { type InstagramReel, isoSeconds, type ViralVideo } from "./marketing-viral.ts";
 import { findBusinessEmail } from "./marketing-creators.ts";
 import { decryptToken, encryptToken } from "./marketing-crypto.ts";
 
@@ -1352,6 +1352,47 @@ export async function lookupInstagramCreator(ctx: ConnectionContext, username: s
     lastPostAt: (Array.isArray(found.media?.data) ? found.media.data : []).map((item: any) => (typeof item?.timestamp === "string" ? item.timestamp : "")).filter(Boolean).sort().pop() ?? null,
     medianLikes: median((Array.isArray(found.media?.data) ? found.media.data : []).map((item: any) => item?.like_count).filter((value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0)),
   };
+}
+
+export const INSTAGRAM_HASHTAG_APPROVAL = "Instagram's hashtag search needs Meta's approval of the \"Instagram Public Content Access\" feature for your Meta app (App Review). Until then the reels learn from the example videos you add.";
+
+/**
+ * Top reels of a hashtag, through Instagram's official hashtag search (needs the
+ * Instagram Public Content Access feature; at most 30 different hashtags per 7 days).
+ * Instagram returns captions, likes and comments, never view counts or the video.
+ */
+export async function searchInstagramHashtagReels(ctx: ConnectionContext, hashtag: string): Promise<InstagramReel[]> {
+  const tag = hashtag.replace(/^#/, "").toLowerCase();
+  if (!/^[a-z0-9_]{2,60}$/.test(tag)) throw new ConnectionError("That is not a valid hashtag.", 400);
+  const { token, row } = await getAccessToken(ctx, "instagram");
+  if (!row.account_id) throw new ConnectionError("The Instagram connection has no account. Connect Instagram again.", 409);
+  const fail = async (response: Response, body: any, what: string) => {
+    const code = body?.error?.code;
+    if (code === 10 || code === 200 || code === 3 || /permission|public content|not.*access/i.test(String(body?.error?.message ?? ""))) return new ConnectionError(INSTAGRAM_HASHTAG_APPROVAL, 403);
+    if (code === 4 || code === 32 || code === 613 || body?.error?.error_subcode === 2207009) return new ConnectionError("Instagram's limit of 30 different hashtags a week is reached. It searches again next week.", 429);
+    return graphFailure(ctx, "instagram", body, response.status, what);
+  };
+  const found = await ctx.fetch(`${graphUrl(ctx, "ig_hashtag_search")}?${new URLSearchParams({ user_id: row.account_id, q: tag, access_token: token })}`, { headers: { Accept: "application/json" } });
+  const foundBody = await readJson(found);
+  if (!found.ok) throw await fail(found, foundBody, "Instagram did not find the hashtag");
+  const hashtagId = foundBody?.data?.[0]?.id;
+  if (typeof hashtagId !== "string" || !/^\d+$/.test(hashtagId)) return [];
+  const fields = "id,caption,media_type,media_product_type,like_count,comments_count,permalink,timestamp";
+  const media = await ctx.fetch(`${graphUrl(ctx, `${hashtagId}/top_media`)}?${new URLSearchParams({ user_id: row.account_id, fields, limit: "50", access_token: token })}`, { headers: { Accept: "application/json" } });
+  const body = await readJson(media);
+  if (!media.ok) throw await fail(media, body, "Instagram did not return the top reels");
+  const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0);
+  return (Array.isArray(body?.data) ? body.data : [])
+    .filter((item: any) => typeof item?.id === "string" && typeof item?.permalink === "string")
+    .map((item: any) => ({
+      id: `ig:${item.id}`,
+      url: item.permalink,
+      caption: typeof item.caption === "string" ? item.caption.slice(0, 600) : "",
+      likes: count(item.like_count),
+      comments: count(item.comments_count),
+      isVideo: item.media_type === "VIDEO" || item.media_product_type === "REELS",
+      postedAt: typeof item.timestamp === "string" ? item.timestamp : null,
+    }));
 }
 
 /** YouTube Short: a resumable upload of the vertical video. */
