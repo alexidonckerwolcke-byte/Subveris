@@ -25,6 +25,7 @@ import { cleanInstructions, VOICE_LIMITS } from "./marketing-voice.ts";
 import { pickLearnedTopic, type PostStat, type TopicStat } from "./marketing-learning.ts";
 import { type GrowthStage, nextPlannedPost, pickFormat, type PostFormat, type StrategyPlan } from "./marketing-strategy.ts";
 import { cleanReelChannels, REEL_CHANNEL_LABELS, REEL_CHANNELS, type ReelChannel } from "./marketing-reels.ts";
+import { EMAILS_PER_CALL } from "./marketing-pack.ts";
 
 export const AUTOPILOT_DEFAULT_TOPICS = [
   "How to find subscriptions you forgot about",
@@ -51,15 +52,17 @@ export const AUTOPILOT_LIMITS = {
 /** Reels written but not rendered yet; no new script while this many wait. */
 export const MAX_UNRENDERED_REELS = 2;
 /** Messages to leads drafted per run, so the queue stays reviewable. */
-export const FOLLOW_UPS_PER_RUN = 3;
-export const FIRST_MESSAGES_PER_RUN = 2;
+export const FOLLOW_UPS_PER_RUN = 10;
+/** AI calls for n emails: several are written in one call (marketing-pack.ts). */
+export const emailCalls = (n: number) => Math.ceil(Math.max(0, n) / EMAILS_PER_CALL);
+export const FIRST_MESSAGES_PER_RUN = 10;
 export const FIRST_MESSAGE_MIN_SCORE = 50;
 /** Unpublished Autopilot posts that may wait before the manager writes more. */
 export const MAX_WAITING_POSTS = 3;
 /** The weekly agents run on Mondays; Autopilot catches up when they are this late. */
 export const SCAN_OVERDUE_DAYS = 8;
 /** First emails written right after a creator search (each is one AI call). */
-export const CREATOR_DRAFTS_PER_SCAN = 3;
+export const CREATOR_DRAFTS_PER_SCAN = 10;
 /** Fewer creators than this waiting for a first email: search again the next day, not next week. */
 export const CREATOR_PIPELINE_MIN = 5;
 /** Instagram topics searched per Autopilot run (each is one AI call with Google Search); they rotate. */
@@ -506,6 +509,8 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
   // 2. Posts on posting days, one per chosen channel, all on the same topic.
   const days = postDays(config.postsPerWeek);
   let topic: string | null = null;
+  // All channels' posts of a day are written in one AI call and reviewed in one.
+  let postCalls = 2;
   for (const channel of config.channels) {
     const kind = `${channel}_post` as AutopilotTaskKind;
     const label = CHANNEL_LABELS[channel];
@@ -540,9 +545,10 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
           : connected
             ? `${week} The Social agent is on Approval, so the post waits for you.`
             : `${week} ${label} is not connected, so you post it by hand.`,
-        // Writing, then the editor's review.
-        aiCalls: 2,
+        // Writing, then the editor's review: shared by all of today's posts.
+        aiCalls: postCalls,
       });
+      postCalls = 0;
     }
   }
 
@@ -617,7 +623,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     else if (!state.llm) skip("follow_ups", noAi, true);
     else {
       const leads = state.followUps.slice(0, FOLLOW_UPS_PER_RUN);
-      wanted.push({ kind: "follow_ups", agent: "email", leadIds: leads.map((lead) => lead.id), send: autoSend, angle: strategy?.plan?.creatorAngle ?? null, reason: `${state.followUps.length === 1 ? "1 follow-up is" : `${state.followUps.length} follow-ups are`} due. ${autoSend ? "Follow-ups to creators with an email address go out by themselves; the rest wait for your approval." : checkNote}`, aiCalls: leads.length });
+      wanted.push({ kind: "follow_ups", agent: "email", leadIds: leads.map((lead) => lead.id), send: autoSend, angle: strategy?.plan?.creatorAngle ?? null, reason: `${state.followUps.length === 1 ? "1 follow-up is" : `${state.followUps.length} follow-ups are`} due. ${autoSend ? "Follow-ups to creators with an email address go out by themselves; the rest wait for your approval." : checkNote}`, aiCalls: emailCalls(leads.length) });
     }
   }
   if (state.newLeads.length) {
@@ -625,7 +631,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     else if (!state.llm) skip("first_messages", noAi, true);
     else {
       const leads = state.newLeads.slice(0, FIRST_MESSAGES_PER_RUN);
-      wanted.push({ kind: "first_messages", agent: "email", leadIds: leads.map((lead) => lead.id), send: autoSend, angle: strategy?.plan?.creatorAngle ?? null, reason: `${state.newLeads.length === 1 ? "1 new lead scores" : `${state.newLeads.length} new leads score`} ${FIRST_MESSAGE_MIN_SCORE} or more. ${autoSend ? "First emails to creators with a public business email go out by themselves; the rest wait for your approval." : checkNote}`, aiCalls: leads.length });
+      wanted.push({ kind: "first_messages", agent: "email", leadIds: leads.map((lead) => lead.id), send: autoSend, angle: strategy?.plan?.creatorAngle ?? null, reason: `${state.newLeads.length === 1 ? "1 new lead scores" : `${state.newLeads.length} new leads score`} ${FIRST_MESSAGE_MIN_SCORE} or more. ${autoSend ? "First emails to creators with a public business email go out by themselves; the rest wait for your approval." : checkNote}`, aiCalls: emailCalls(leads.length) });
     }
   }
 
@@ -668,7 +674,7 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
       ? "The creator search never ran."
       : creatorAge >= SCAN_OVERDUE_DAYS ? `The last creator search was ${Math.floor(creatorAge)} days ago.` : `Only ${waiting} new creator${waiting === 1 ? "" : "s"} with a business email ${waiting === 1 ? "waits" : "wait"} for a first email, so it looks for more today.`;
     const drafts = state.llm ? CREATOR_DRAFTS_PER_SCAN : 0;
-    wanted.push({ kind: "creator_scan", agent: "influencer", reason, send: autoSend, angle: strategy?.plan?.creatorAngle ?? null, maxDrafts: drafts, instagramTopics, aiCalls: searchCalls + drafts });
+    wanted.push({ kind: "creator_scan", agent: "influencer", reason, send: autoSend, angle: strategy?.plan?.creatorAngle ?? null, maxDrafts: drafts, instagramTopics, aiCalls: searchCalls + emailCalls(drafts) });
   }
 
   // 7. Weekly AI visibility check: read-only, one AI call per question.
@@ -690,17 +696,24 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
   // The AI budget of one run.
   let budget = config.aiCallsPerRun;
   const tasks: PlannedTask[] = [];
+  let postsOut = false;
   for (const task of wanted) {
+    const isPost = task.kind.endsWith("_post");
+    if (isPost && postsOut) {
+      skip(task.kind, `The AI budget of ${config.aiCallsPerRun} calls per run is used up. It continues on the next run.`);
+      continue;
+    }
     if (task.aiCalls > budget) {
+      if (isPost) postsOut = true;
       // The creator search still runs, with fewer first emails, when the search itself fits.
-      const searchOnly = task.kind === "creator_scan" ? task.aiCalls - (task.maxDrafts ?? 0) : Infinity;
+      const searchOnly = task.kind === "creator_scan" ? task.aiCalls - emailCalls(task.maxDrafts ?? 0) : Infinity;
       if (task.kind === "creator_scan" && budget >= searchOnly && budget > 0) {
-        tasks.push({ ...task, maxDrafts: budget - searchOnly, aiCalls: budget });
+        tasks.push({ ...task, maxDrafts: Math.min(task.maxDrafts ?? 0, (budget - searchOnly) * EMAILS_PER_CALL), aiCalls: budget });
         budget = 0;
         continue;
       }
       if (task.leadIds && budget > 0) {
-        tasks.push({ ...task, leadIds: task.leadIds.slice(0, budget), aiCalls: budget });
+        tasks.push({ ...task, leadIds: task.leadIds.slice(0, budget * EMAILS_PER_CALL), aiCalls: budget });
         budget = 0;
         continue;
       }

@@ -276,6 +276,7 @@ import {
   verifySources,
 } from "./marketing-seo-pages.ts";
 import { CHANNEL_GUIDES, CHANNEL_LABELS, isSocialChannel, type SocialChannel, tiktokSlides } from "./marketing-social.ts";
+import { buildPackPrompt, chunk, EMAILS_PER_CALL, type PackJob, parsePackAnswer } from "./marketing-pack.ts";
 
 type Json = (body: unknown, init?: ResponseInit) => Response;
 
@@ -939,6 +940,39 @@ async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purp
     // retry: a busy or slow Gemini is worth another try later; a bad key or the daily limit is not.
     return { ok: false, status: 502, error: aiFailure(error), retry: describeAiError(error).retry };
   }
+}
+
+type DraftResult = Awaited<ReturnType<typeof generateDraft>>;
+
+/**
+ * Several writing jobs in one AI call (marketing-pack.ts). A job the answer left
+ * out is written on its own, so nothing is lost when the AI skips one; a hard
+ * stop (daily limit, out of time, AI off) ends the rest.
+ */
+async function generatePack(ctx: MarketingContext, jobs: PackJob[], meta: { purpose: string; agent: string | null }): Promise<Map<string, DraftResult>> {
+  const results = new Map<string, DraftResult>();
+  if (!jobs.length) return results;
+  if (jobs.length > 1) {
+    const packed = await generateDraft(ctx, buildPackPrompt(jobs), meta);
+    if (packed.ok) {
+      const answers = parsePackAnswer(packed.text, jobs.map((job) => job.id));
+      for (const [id, text] of answers) results.set(id, { ok: true, text: text.slice(0, 20000) });
+    } else if (packed.status === 429 || packed.status === 503) {
+      for (const job of jobs) results.set(job.id, packed);
+      return results;
+    }
+  }
+  for (const job of jobs) {
+    if (results.has(job.id)) continue;
+    if (outOfTime(ctx)) break;
+    const single = await generateDraft(ctx, job.prompt, meta);
+    results.set(job.id, single);
+    if (!single.ok && (single.status === 429 || single.status === 503)) {
+      for (const rest of jobs) if (!results.has(rest.id)) results.set(rest.id, single);
+      break;
+    }
+  }
+  return results;
 }
 
 /** An AI call with Google Search. Counts against the same daily AI limit and cost overview. */
@@ -2804,39 +2838,80 @@ async function recentPostTexts(ctx: MarketingContext): Promise<Array<{ platform:
  * The editor rereads a draft before it is queued: approve, rewrite once, or hold
  * it for the founder. One AI call; without it the draft waits for approval.
  */
-async function editorReview(ctx: MarketingContext, input: { channel: string; draft: string; topic: string; format: PostFormat | null; language: string; learning?: Learning; agent: string }): Promise<EditorDecision> {
-  const maxLength = REVIEW_MAX_LENGTH[input.channel] ?? 3000;
+type ReviewInput = { channel: string; draft: string; topic: string; format: PostFormat | null; language: string; learning?: Learning; agent: string };
+
+/** The editor rereads several drafts; all of them in one AI call. */
+async function editorReviews(ctx: MarketingContext, items: Array<ReviewInput & { id: string }>): Promise<Map<string, EditorDecision>> {
+  const decisions = new Map<string, EditorDecision>();
+  if (!items.length) return decisions;
   const recent = await recentPostTexts(ctx);
-  const prompt = buildReviewPrompt({ channel: input.channel, draft: input.draft, topic: input.topic, format: input.format, stage: input.learning?.stage ?? null, plan: input.learning?.plan ?? null, recent, lessons: input.learning?.lessons ?? [], language: input.language, maxLength, mistakes: input.learning?.mistakes ?? [], facts: input.learning?.facts ?? "" });
-  const answer = await generateDraft(ctx, prompt, { purpose: "editor_review", agent: input.agent });
-  return editorDecision({ draft: input.draft, answer: answer.ok ? answer.text : null, failure: answer.ok ? undefined : answer.error, recent, maxLength });
+  const jobs = items.map((input) => ({ id: input.id, prompt: buildReviewPrompt({ channel: input.channel, draft: input.draft, topic: input.topic, format: input.format, stage: input.learning?.stage ?? null, plan: input.learning?.plan ?? null, recent, lessons: input.learning?.lessons ?? [], language: input.language, maxLength: REVIEW_MAX_LENGTH[input.channel] ?? 3000, mistakes: input.learning?.mistakes ?? [], facts: input.learning?.facts ?? "" }) }));
+  const answers = await generatePack(ctx, jobs, { purpose: "editor_review", agent: items[0].agent });
+  for (const input of items) {
+    const answer = answers.get(input.id);
+    decisions.set(input.id, editorDecision({ draft: input.draft, answer: answer?.ok ? answer.text : null, failure: answer ? (answer.ok ? undefined : answer.error) : NO_TIME_FOR_AI, recent, maxLength: REVIEW_MAX_LENGTH[input.channel] ?? 3000 }));
+  }
+  return decisions;
 }
 
 const reviewMeta = (review: EditorDecision) => ({ verdict: review.verdict, reason: review.reason, source: review.source });
 
+type WriteInput = { prompt: string; purpose: string; agent: string; channel: string; topic: string; format: PostFormat | null; language: string; learning?: Learning };
+type Written = { ok: false; error: string } | { ok: true; firstDraft: string; review: EditorDecision; heldFirst: string | null };
+
 /**
- * Writes a draft and has the editor reread it. When the editor holds it back for
- * a reason a writer can fix, the writer tries once more with that reason, and the
- * editor rereads the new draft. What the editor finds is kept as a mistake to avoid.
+ * Writes drafts and has the editor reread them; several drafts (the posts of all
+ * channels of a day) share one writing call and one editor call. When the editor
+ * holds a draft back for a reason a writer can fix, the writer tries once more
+ * with that reason, and the editor rereads the new draft. What the editor finds
+ * is kept as a mistake to avoid.
  */
-async function writeAndReview(ctx: MarketingContext, input: { prompt: string; purpose: string; agent: string; channel: string; topic: string; format: PostFormat | null; language: string; learning?: Learning }): Promise<{ ok: false; error: string } | { ok: true; firstDraft: string; review: EditorDecision; heldFirst: string | null }> {
-  const draft = await generateDraft(ctx, input.prompt, { purpose: input.purpose, agent: input.agent });
-  if (!draft.ok) return { ok: false, error: draft.error };
-  const reviewOf = (text: string) => editorReview(ctx, { channel: input.channel, draft: text, topic: input.topic, format: input.format, language: input.language, learning: input.learning, agent: input.agent });
-  const remember = (decision: EditorDecision) => {
+async function writeAndReviewAll(ctx: MarketingContext, inputs: Array<WriteInput & { id: string }>, purpose: string): Promise<Map<string, Written>> {
+  const out = new Map<string, Written>();
+  const byId = new Map(inputs.map((input) => [input.id, input]));
+  const remember = (decision: EditorDecision, input: WriteInput) => {
     const lesson = editorLesson(decision, input.channel);
     if (lesson) input.learning?.found?.push({ lesson, channel: input.channel });
   };
-  let review = await reviewOf(draft.text);
-  remember(review);
-  const fixable = review.verdict === "hold" && (review.source === "ai" || /^Too close to the /.test(review.reason));
-  if (!fixable || outOfTime(ctx)) return { ok: true, firstDraft: draft.text, review, heldFirst: null };
-  const second = await generateDraft(ctx, secondDraftPrompt(input.prompt, review.reason), { purpose: input.purpose, agent: input.agent });
-  if (!second.ok) return { ok: true, firstDraft: draft.text, review, heldFirst: null };
-  const heldFirst = review.reason;
-  review = await reviewOf(second.text);
-  if (review.verdict !== "approve") remember(review);
-  return { ok: true, firstDraft: draft.text, review, heldFirst };
+  const drafts = await generatePack(ctx, inputs.map((input) => ({ id: input.id, prompt: input.prompt })), { purpose, agent: inputs[0]?.agent ?? null });
+  const firsts = new Map<string, string>();
+  for (const input of inputs) {
+    const draft = drafts.get(input.id);
+    if (!draft) out.set(input.id, { ok: false, error: "Out of time for this run, so it is written on the next run." });
+    else if (!draft.ok) out.set(input.id, { ok: false, error: draft.error });
+    else firsts.set(input.id, draft.text);
+  }
+  const reviewItems = (texts: Map<string, string>) => [...texts].map(([id, draft]) => {
+    const input = byId.get(id)!;
+    return { id, channel: input.channel, draft, topic: input.topic, format: input.format, language: input.language, learning: input.learning, agent: input.agent };
+  });
+  const reviews = await editorReviews(ctx, reviewItems(firsts));
+  const again = new Map<string, string>();
+  for (const [id, review] of reviews) {
+    remember(review, byId.get(id)!);
+    const fixable = review.verdict === "hold" && (review.source === "ai" || /^Too close to the /.test(review.reason));
+    if (fixable) again.set(id, review.reason);
+    else out.set(id, { ok: true, firstDraft: firsts.get(id)!, review, heldFirst: null });
+  }
+  if (again.size && !outOfTime(ctx)) {
+    const seconds = await generatePack(ctx, [...again].map(([id, reason]) => ({ id, prompt: secondDraftPrompt(byId.get(id)!.prompt, reason) })), { purpose, agent: inputs[0].agent });
+    const secondTexts = new Map<string, string>();
+    for (const id of again.keys()) {
+      const second = seconds.get(id);
+      if (second?.ok) secondTexts.set(id, second.text);
+    }
+    const secondReviews = await editorReviews(ctx, reviewItems(secondTexts));
+    for (const [id, review] of secondReviews) {
+      if (review.verdict !== "approve") remember(review, byId.get(id)!);
+      out.set(id, { ok: true, firstDraft: firsts.get(id)!, review, heldFirst: again.get(id)! });
+    }
+  }
+  for (const id of again.keys()) if (!out.has(id)) out.set(id, { ok: true, firstDraft: firsts.get(id)!, review: reviews.get(id)!, heldFirst: null });
+  return out;
+}
+
+async function writeAndReview(ctx: MarketingContext, input: WriteInput): Promise<Written> {
+  return (await writeAndReviewAll(ctx, [{ ...input, id: "one" }], input.purpose)).get("one")!;
 }
 
 function reviewedNote(result: { review: EditorDecision; heldFirst: string | null }): string {
@@ -3017,50 +3092,81 @@ async function writeLeadMessages(ctx: MarketingContext, leadIds: string[], optio
   const sentNames: string[] = [];
   const problems: string[] = [];
   let stoppedForTime = false;
+  // The leads that get a message, each with its own full instructions.
+  const ready: Array<{ lead: any; agent: Agent; prompt: string }> = [];
   for (const leadId of leadIds) {
-    if (outOfTime(ctx)) {
-      stoppedForTime = true;
-      break;
-    }
     const { data: lead, error } = await ctx.db.from("marketing_leads").select("*").eq("id", leadId).maybeSingle();
     if (error) throw error;
     if (!lead || lead.status === "do_not_contact") continue;
     const agent: Agent = lead.kind === "creator" ? "influencer" : "email";
     if (settings[agent].mode === "manual") continue;
-    const draft = await generateDraft(ctx, buildOutreachPrompt(lead, { goal: followUp ? FOLLOW_UP_GOAL : FIRST_MESSAGE_GOAL, language: lead.kind === "creator" && creatorLanguage !== "any" ? creatorLanguage : options.language, angle: options.angle }), { purpose: followUp ? "follow_up_message" : "outreach_message", agent });
-    if (!draft.ok) {
-      problems.push(draft.error);
-      if (draft.status === 429 || draft.status === 503) break;
-      continue;
+    ready.push({ lead, agent, prompt: buildOutreachPrompt(lead, { goal: followUp ? FOLLOW_UP_GOAL : FIRST_MESSAGE_GOAL, language: lead.kind === "creator" && creatorLanguage !== "any" ? creatorLanguage : options.language, angle: options.angle }) });
+  }
+  // Several emails per AI call.
+  let stop = false;
+  for (const group of chunk(ready, EMAILS_PER_CALL)) {
+    if (stop) break;
+    if (outOfTime(ctx)) {
+      stoppedForTime = true;
+      break;
     }
-    const action = await queueAction(ctx, {
-      agent,
-      actionType: "outreach_message",
-      platform: lead.email ? "email" : lead.platform,
-      title: `${followUp ? "Follow-up to" : "Message to"} ${lead.name}`.slice(0, 200),
-      body: draft.text,
-      leadId: lead.id,
-      aiGenerated: true,
-      metadata: { autopilot: true, followUp },
-    });
-    // One follow-up per lead: the date is cleared so the draft is not written again.
-    if (followUp) await ctx.db.from("marketing_leads").update({ next_follow_up_at: null, updated_at: nowOf(ctx).toISOString() }).eq("id", lead.id);
-    created.push(action.id);
-    // Only creators with a public business email get it without approval.
-    if (options.send && lead.kind === "creator" && lead.email) {
-      const sent = await sendReplyAction(ctx, action.id);
-      if (sent.ok) {
-        sentNames.push(lead.name);
+    const drafts = await generatePack(ctx, group.map((item) => ({ id: String(item.lead.id), prompt: item.prompt })), { purpose: followUp ? "follow_up_message" : "outreach_message", agent: group[0].agent });
+    for (const { lead, agent } of group) {
+      const draft = drafts.get(String(lead.id));
+      if (!draft) continue;
+      if (!draft.ok) {
+        if (!problems.includes(draft.error)) problems.push(draft.error);
+        if (draft.status === 429 || draft.status === 503) stop = true;
         continue;
       }
-      problems.push(`${lead.name}: ${sent.error}`);
+      const action = await queueAction(ctx, {
+        agent,
+        actionType: "outreach_message",
+        platform: lead.email ? "email" : lead.platform,
+        title: `${followUp ? "Follow-up to" : "Message to"} ${lead.name}`.slice(0, 200),
+        body: draft.text,
+        leadId: lead.id,
+        aiGenerated: true,
+        metadata: { autopilot: true, followUp },
+      });
+      // One follow-up per lead: the date is cleared so the draft is not written again.
+      if (followUp) await ctx.db.from("marketing_leads").update({ next_follow_up_at: null, updated_at: nowOf(ctx).toISOString() }).eq("id", lead.id);
+      created.push(action.id);
+      // Only creators with a public business email get it without approval.
+      if (options.send && lead.kind === "creator" && lead.email) {
+        const sent = await sendReplyAction(ctx, action.id);
+        if (sent.ok) {
+          sentNames.push(lead.name);
+          continue;
+        }
+        problems.push(`${lead.name}: ${sent.error}`);
+      }
+      names.push(lead.name);
     }
-    names.push(lead.name);
   }
   return { created, names, sentNames, problems, stoppedForTime };
 }
 
-async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config: AutopilotConfig, learning?: Learning): Promise<TaskOutcome> {
+const POST_KINDS = new Set(["linkedin_post", "facebook_post", "x_post", "tiktok_post"]);
+
+/** What a post task asks the writer: the full instructions for its channel. */
+async function postPrompt(ctx: MarketingContext, task: PlannedTask, config: AutopilotConfig, learning?: Learning): Promise<WriteInput & { id: string }> {
+  const channel: SocialChannel = task.channel ?? (task.kind.replace(/_post$/, "") as SocialChannel);
+  const topic = task.topic ?? "Subscriptions";
+  const prompt = buildContentPrompt({ platform: channel, topic, language: config.language, guide: CHANNEL_GUIDES[channel], angle: config.instructions.length ? config.instructions.join(" ") : null, learning: learning?.notes, example: await examplePost(ctx, learning, channel), format: task.format ?? null, stage: learning?.stage ?? null, why: task.pickWhy ?? null, brief: learning?.brief ?? null, facts: learning?.facts || null, playbook: playbookFor(channel, learning?.stage ?? null) || null });
+  return { id: channel, prompt, purpose: `${channel}_draft`, agent: "social", channel, topic, format: task.format ?? null, language: config.language, learning };
+}
+
+/** The posts of all channels of the day: one writing call and one editor call for all of them. */
+async function writeDayPosts(ctx: MarketingContext, tasks: PlannedTask[], config: AutopilotConfig, learning?: Learning): Promise<Map<string, Written>> {
+  const posts = tasks.filter((task) => POST_KINDS.has(task.kind));
+  if (posts.length < 2) return new Map();
+  const inputs = [];
+  for (const task of posts) inputs.push(await postPrompt(ctx, task, config, learning));
+  return writeAndReviewAll(ctx, inputs, "posts_draft");
+}
+
+async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config: AutopilotConfig, learning?: Learning, prewritten?: Map<string, Written>): Promise<TaskOutcome> {
   const { db } = ctx;
   const base = { kind: task.kind, agent: task.agent, reason: task.reason };
 
@@ -3069,8 +3175,8 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
     const label = CHANNEL_LABELS[channel];
     const topic = task.topic ?? "Subscriptions";
     const kind = task.format ? `, ${FORMAT_LABELS[task.format].toLowerCase()}` : "";
-    const prompt = buildContentPrompt({ platform: channel, topic, language: config.language, guide: CHANNEL_GUIDES[channel], angle: config.instructions.length ? config.instructions.join(" ") : null, learning: learning?.notes, example: await examplePost(ctx, learning, channel), format: task.format ?? null, stage: learning?.stage ?? null, why: task.pickWhy ?? null, brief: learning?.brief ?? null, facts: learning?.facts || null, playbook: playbookFor(channel, learning?.stage ?? null) || null });
-    const written = await writeAndReview(ctx, { prompt, purpose: `${channel}_draft`, agent: "social", channel, topic, format: task.format ?? null, language: config.language, learning });
+    // Written together with the other channels' posts of today, or on its own.
+    const written = prewritten?.get(channel) ?? await writeAndReview(ctx, await postPrompt(ctx, task, config, learning));
     if (!written.ok) return { ...base, status: "failed", note: written.error };
     const review = written.review;
     const metadata: Record<string, unknown> = { autopilot: true, topic, pick: task.pick ?? null, pickWhy: task.pickWhy ?? null, format: task.format ?? null, stage: learning?.stage ?? null, review: reviewMeta(review), ...(review.text !== written.firstDraft ? { firstDraft: written.firstDraft.slice(0, 6000) } : {}), ...(written.heldFirst ? { heldFirst: written.heldFirst } : {}) };
@@ -3926,14 +4032,26 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
     for (const item of check.postponed) {
       outcomes.push({ kind: item.kind, agent: item.task.agent, reason: item.task.reason, status: "skipped", note: `Postponed by the head of marketing: ${item.why}` });
     }
+    // Today's posts for all channels are written and reviewed together (two AI calls),
+    // when the first post is due: after the research, so they use its statistics.
+    let dayPosts: Map<string, Written> | null = null;
     for (const task of check.tasks) {
+      if (POST_KINDS.has(task.kind) && !dayPosts && !outOfTime(runCtx)) {
+        dayPosts = new Map();
+        try {
+          await progress("Today's posts");
+          dayPosts = await writeDayPosts(runCtx, check.tasks, config, learning);
+        } catch (error: any) {
+          console.error("[Marketing] Writing today's posts together failed:", error?.message || error);
+        }
+      }
       if (outOfTime(runCtx)) {
         outcomes.push({ kind: task.kind, agent: task.agent, reason: task.reason, status: "skipped", note: "Out of time for this run. It is planned again on the next run." });
         continue;
       }
       await progress(TASK_LABELS[task.kind] ?? task.kind);
       try {
-        const outcome = await runAutopilotTask(runCtx, task, config, learning);
+        const outcome = await runAutopilotTask(runCtx, task, config, learning, dayPosts ?? undefined);
         outcomes.push(outcome);
         // New statistics are used by the writers later in this same run.
         if (task.kind === "research" && outcome.status === "done") learning.facts = factLines((await readResearch(db)).facts);

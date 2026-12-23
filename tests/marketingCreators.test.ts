@@ -511,17 +511,16 @@ describe("staying inside Supabase's time limit", () => {
     const realNow = Date.now.bind(Date);
     const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset);
     try {
+      const prompts: string[] = [];
+      // The head of marketing's check answers at once; each AI call that writes "takes" 80 s.
+      const writer = teamAi(() => "Subject: Subveris for your audience\n\nHi, would you like to try Subveris? Reply 'no thanks' and we stop.", { prompts });
       const generate = async (prompt: string) => {
-        // The head of marketing's check answers at once; each draft "takes" 80 s.
-        if (prompt.startsWith(CHECK_PROMPT_START)) return JSON.stringify({ decisions: [], note: "Go." });
-        offset += 80_000;
-        return "Subject: Subveris for your audience\n\nHi, would you like to try Subveris? Reply 'no thanks' and we stop.";
+        if (!prompt.startsWith(CHECK_PROMPT_START)) offset += 80_000;
+        return writer(prompt);
       };
       const env = setup({ ctx: { llm: { name: "test", generate } as any } });
-      env.tables.marketing_leads.push(
-        { id: "aaaa0001-0000-4000-8000-000000000001", name: "Lisa Budget", kind: "creator", email: "lisa.collabs@example.org", platform: "youtube", status: "new", score: 80, next_follow_up_at: null, topics: [] },
-        { id: "aaaa0002-0000-4000-8000-000000000002", name: "Tom Saves", kind: "creator", email: "tom.collabs@example.org", platform: "youtube", status: "new", score: 79, next_follow_up_at: null, topics: [] },
-      );
+      // Six creators: five emails fit in one AI call, the sixth needs a second call.
+      for (let i = 1; i <= 6; i++) env.tables.marketing_leads.push({ id: `aaaa000${i}-0000-4000-8000-00000000000${i}`, name: `Creator ${i}`, kind: "creator", email: `creator${i}.collabs@example.org`, platform: "youtube", status: "new", score: 90 - i, next_follow_up_at: null, topics: [] });
       await env.call("POST", "/marketing/autopilot/config", { enabled: true, postsPerWeek: 0, autoOutreach: true, checkCreatorEmails: false });
       // This week's plan is already made, so the run spends its time on the creator emails only.
       env.tables.marketing_config.push({ key: "strategy", value: { plan: { createdAt: new Date().toISOString(), stage: "foundation", focus: "Get found.", why: "", posts: [{ topic: "Free trials that renew", format: "value", why: "" }], avoid: [], creatorAngle: null, source: "rules" } } });
@@ -529,10 +528,13 @@ describe("staying inside Supabase's time limit", () => {
       expect(run.status).toBe(200);
       const tasks = env.tables.marketing_autopilot_runs[0].tasks as any[];
       const first = tasks.find((item) => item.kind === "first_messages");
-      expect(first.note).toContain("Sent 1 first message by email");
+      expect(first.note).toContain("Sent 5 first messages by email");
       expect(first.note).toContain("The other leads get their message on the next run.");
       const outreach = env.emails().filter((item) => /collabs@example\.org/.test(item.body.to[0]));
-      expect(outreach).toHaveLength(1);
+      expect(outreach).toHaveLength(5);
+      // Five personal emails, from one AI call.
+      expect(prompts.filter((prompt) => prompt.includes("outreach message"))).toHaveLength(5);
+      expect(env.tables.marketing_ai_calls.filter((row: any) => row.purpose === "outreach_message")).toHaveLength(1);
       for (const later of tasks.slice(tasks.indexOf(first) + 1)) expect(later.status).toBe("skipped");
     } finally {
       clock.mockRestore();

@@ -170,20 +170,23 @@ describe("Autopilot plan", () => {
     expect(kinds(planAutopilot(state({ subscribers: 0 })))).not.toContain("newsletter");
   });
 
-  it("drafts messages to leads for approval, a few per run", () => {
-    const leads = Array.from({ length: 5 }, (_, index) => ({ id: `lead-${index}`, name: `Lead ${index}`, score: 70 }));
-    const plan = planAutopilot(state({ followUps: leads, newLeads: leads }));
-    expect(plan.tasks.find((task) => task.kind === "follow_ups")!.leadIds).toHaveLength(3);
-    expect(plan.tasks.find((task) => task.kind === "first_messages")!.leadIds).toHaveLength(2);
+  it("drafts messages to leads for approval, five per AI call", () => {
+    const leads = Array.from({ length: 12 }, (_, index) => ({ id: `lead-${index}`, name: `Lead ${index}`, score: 70 }));
+    const plan = planAutopilot(state({ followUps: leads.slice(0, 5), newLeads: leads, config: readAutopilotConfig({ enabled: true, aiCallsPerRun: 30 }) }));
+    expect(plan.tasks.find((task) => task.kind === "follow_ups")).toMatchObject({ aiCalls: 1 });
+    expect(plan.tasks.find((task) => task.kind === "follow_ups")!.leadIds).toHaveLength(5);
+    // At most ten first messages a run: two AI calls.
+    expect(plan.tasks.find((task) => task.kind === "first_messages")).toMatchObject({ aiCalls: 2 });
+    expect(plan.tasks.find((task) => task.kind === "first_messages")!.leadIds).toHaveLength(10);
     expect(plan.tasks.find((task) => task.kind === "first_messages")!.reason).toContain("Each draft waits for your OK");
   });
 
   it("keeps to the AI budget of one run", () => {
     const leads = Array.from({ length: 5 }, (_, index) => ({ id: `lead-${index}`, name: `Lead ${index}`, score: 70 }));
     const plan = planAutopilot(state({ config: readAutopilotConfig({ enabled: true, aiCallsPerRun: 3 }), followUps: leads, newLeads: leads }));
-    // The post (written and reviewed: 2) + one follow-up fits; the newsletter (2) and first messages wait.
+    // The post (written and reviewed: 2) + the five follow-ups (one AI call) fit; the newsletter (2) and first messages wait.
     expect(kinds(plan)).toEqual(["linkedin_post", "follow_ups"]);
-    expect(plan.tasks.find((task) => task.kind === "follow_ups")!.leadIds).toEqual(["lead-0"]);
+    expect(plan.tasks.find((task) => task.kind === "follow_ups")!.leadIds).toHaveLength(5);
     expect(skippedReason(plan, "newsletter")!.reason).toContain("AI budget");
     expect(skippedReason(plan, "first_messages")!.reason).toContain("AI budget");
   });
@@ -202,7 +205,8 @@ describe("Autopilot plan", () => {
     const scan = fewWaiting.tasks.find((task) => task.kind === "creator_scan")!;
     expect(scan.reason).toMatch(/Only 2 new creators with a business email wait/);
     expect(scan.maxDrafts).toBeGreaterThanOrEqual(0);
-    expect(scan.aiCalls).toBe(1 + scan.maxDrafts!);
+    // One fit check, and five first emails per AI call.
+    expect(scan.aiCalls).toBe(1 + Math.ceil(scan.maxDrafts! / 5));
     // Not twice on the same day.
     expect(kinds(planAutopilot(state({ creatorsWaiting: 0, lastInfluencerRunAt: new Date(WEDNESDAY.getTime() - 3 * 3_600_000).toISOString() })))).not.toContain("creator_scan");
     // Enough creators waiting: weekly as before.
@@ -219,14 +223,24 @@ describe("Autopilot plan", () => {
     if (scan) {
       expect(scan.instagramTopics).toBe(2);
       // 1 fit check + 2 searches, plus the first emails that fit the budget.
-      expect(scan.aiCalls).toBe(3 + scan.maxDrafts!);
+      expect(scan.aiCalls).toBe(3 + Math.ceil(scan.maxDrafts! / 5));
     } else {
       expect(skippedReason(plan, "creator_scan")!.reason).toContain("AI budget");
     }
     const big = planAutopilot(state({ creatorsWaiting: 0, creatorPlatforms: "instagram", instagramCreators: true, influencerQueries: 5, config: readAutopilotConfig({ enabled: true, aiCallsPerRun: 50 }) }));
-    expect(big.tasks.find((task) => task.kind === "creator_scan")).toMatchObject({ instagramTopics: 2, maxDrafts: 3, aiCalls: 6 });
+    expect(big.tasks.find((task) => task.kind === "creator_scan")).toMatchObject({ instagramTopics: 2, maxDrafts: 10, aiCalls: 5 });
     const notConnected = planAutopilot(state({ creatorsWaiting: 0, creatorPlatforms: "instagram", instagramCreators: false }));
     expect(skippedReason(notConnected, "creator_scan")).toMatchObject({ blocker: true, reason: expect.stringContaining("Connect Instagram") });
+  });
+
+  it("counts two AI calls for the posts of all channels of a day together", () => {
+    const plan = planAutopilot(state({ config: readAutopilotConfig({ enabled: true, postsPerWeek: 7, channels: ["linkedin", "facebook", "x", "tiktok"] }) }));
+    const posts = plan.tasks.filter((task) => task.kind.endsWith("_post"));
+    expect(posts).toHaveLength(4);
+    expect(posts.reduce((sum, task) => sum + task.aiCalls, 0)).toBe(2);
+    // Too small a budget for the shared writing: none of the posts, not a free ride for the others.
+    const tight = planAutopilot(state({ config: readAutopilotConfig({ enabled: true, postsPerWeek: 7, channels: ["linkedin", "x"], aiCallsPerRun: 1 }) }));
+    expect(tight.tasks.filter((task) => task.kind.endsWith("_post"))).toHaveLength(0);
   });
 
   it("applies limit advice only when allowed", () => {

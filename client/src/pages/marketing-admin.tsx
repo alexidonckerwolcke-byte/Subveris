@@ -1659,7 +1659,7 @@ function Agents({ userId, say, refreshAll }: { userId: string; say: (text: strin
             <Button size="sm" disabled={run.isPending} onClick={() => run.mutate("influencer")}><Play className="mr-2 h-4 w-4" />{run.isPending && run.variables === "influencer" ? "Running…" : "Run now"}</Button>
           </div>
           <CardDescription>
-            Searches Instagram, YouTube or both (choose below). On Instagram it finds creators on your topics through Google Search and checks each one through Instagram's official API (followers, bio, recent posts and likes); on YouTube it searches recent videos. Creators who fit go to Leads, scored, with the business email from their channel, video descriptions or bio. Right after the search, up to 3 of them with an email get a first email that waits in Approvals; Run now never sends anything. Autopilot runs it weekly, and daily while fewer than 5 creators wait for a first email.
+            Searches Instagram, YouTube or both (choose below). On Instagram it finds creators on your topics through Google Search and checks each one through Instagram's official API (followers, bio, recent posts and likes); on YouTube it searches recent videos. Creators who fit go to Leads, scored, with the business email from their channel, video descriptions or bio. Right after the search, up to 10 of them with an email get a personal first email (five are written per AI call) that waits in Approvals; Run now never sends anything. Autopilot runs it weekly, and daily while fewer than 5 creators wait for a first email.
             Mode: {MODE_LABELS[data.influencer.mode]}, up to {data.influencer.dailyLimit} new leads a day.
           </CardDescription>
         </CardHeader>
