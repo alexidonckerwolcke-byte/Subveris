@@ -69,6 +69,42 @@ type Lead = {
   scoreReasons: string[]; notes: string | null; lastContactedAt: string | null; nextFollowUpAt: string | null; createdAt: string;
   affiliateId: string | null; affiliateStatus: string | null;
 };
+type ApprovalLead = {
+  id: string; name: string; kind: string | null; platform: string | null; handle: string | null; email: string | null;
+  audienceSize: number | null; country: string | null; score: number | null; status: string | null; profileUrl: string | null; notes: string | null;
+};
+
+/** Who an email goes to: the creator, their audience, their address and why they were picked. */
+function RecipientBox({ lead }: { lead: ApprovalLead }) {
+  const audienceWord = lead.platform === "instagram" ? "followers" : lead.platform === "youtube" ? "subscribers" : "audience";
+  const platform = lead.platform ? (lead.platform === "youtube" ? "YouTube" : lead.platform === "instagram" ? "Instagram" : lead.platform) : null;
+  const facts = [
+    platform,
+    lead.audienceSize ? `${lead.audienceSize.toLocaleString("en")} ${audienceWord}` : null,
+    lead.country,
+    lead.score !== null ? `score ${lead.score}` : null,
+  ].filter(Boolean).join(" · ");
+  return (
+    <div data-testid="recipient" className="space-y-1 rounded-md border bg-muted/30 p-3 text-sm">
+      <p>
+        <span className="text-muted-foreground">To: </span>
+        <span className="font-medium">{lead.name}</span>
+        {lead.handle && (lead.profileUrl
+          ? <> · <a className="inline-flex items-center gap-1 underline" href={lead.profileUrl} target="_blank" rel="noreferrer noopener">{lead.handle}<ExternalLink className="h-3 w-3" /></a></>
+          : <> · {lead.handle}</>)}
+      </p>
+      {facts && <p className="text-muted-foreground">{facts}</p>}
+      <p><span className="text-muted-foreground">Email: </span>{lead.email ?? <span className="text-amber-700">no email address yet: add it to the lead (Leads) before sending</span>}</p>
+      {lead.notes && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">Why this creator</summary>
+          <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{lead.notes}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
 type Action = {
   id: string; agent: string; actionType: string; platform: string | null; title: string; body: string; leadId: string | null;
   status: string; execution: string; aiGenerated: boolean; decidedAt: string | null; decisionNote: string | null;
@@ -76,6 +112,7 @@ type Action = {
   metadata: Record<string, any>;
   campaign: string | null;
   trackedBody: string | null;
+  lead?: ApprovalLead | null;
 };
 
 const emptyLead = { name: "", kind: "creator", email: "", website: "", platform: "", handle: "", audienceSize: "", country: "", topics: "", notes: "" };
@@ -1083,6 +1120,7 @@ function Approvals({ userId, say, refreshAll, publishers, reelPublishers }: { us
               <CardDescription>Created {formatDateTime(action.createdAt)}{action.decidedAt ? ` · decided ${formatDateTime(action.decidedAt)}` : ""}{action.executedAt ? ` · done ${formatDateTime(action.executedAt)}` : ""}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
+              {action.lead && <RecipientBox lead={action.lead} />}
               {action.metadata?.review?.reason && (
                 <p data-testid="editor-review" className={`rounded-md border px-3 py-2 text-sm ${action.metadata.review.verdict === "hold" ? "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" : "bg-muted/40"}`}>
                   <span className="font-medium">{action.metadata.review.verdict === "hold" ? "The editor held this back: " : action.metadata.review.verdict === "rewrite" ? "The editor rewrote this: " : "The editor approved this: "}</span>

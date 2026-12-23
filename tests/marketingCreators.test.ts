@@ -477,6 +477,13 @@ describe("Instagram creator search (Google Search, then Instagram's API)", () =>
     expect(lead.notes).toMatch(/AI check: yes, Family budgeting/);
     expect(res.body.run.summary.drafts).toMatchObject({ written: 1, waiting: 1 });
     expect(env.tables.marketing_actions.find((row: any) => row.lead_id === lead.id)).toMatchObject({ action_type: "outreach_message", status: "pending", platform: "email" });
+    // Approvals shows who it goes to next to the email.
+    const queue = await env.call("GET", "/marketing/actions?status=pending");
+    const item = queue.body.actions.find((row: any) => row.leadId === lead.id);
+    expect(item.body).toContain("Subveris");
+    expect(item.lead).toMatchObject({ name: "Lisa | Budget tips", platform: "instagram", handle: "@budgetwithlisa", email: "lisa.collabs@example.org", audienceSize: 48200, profileUrl: "https://www.instagram.com/budgetwithlisa/" });
+    expect(item.lead.notes).toMatch(/likes per recent post/);
+    expect(queue.body.actions.filter((row: any) => !row.leadId).every((row: any) => row.lead === null)).toBe(true);
     lisaLikes = undefined;
   });
 

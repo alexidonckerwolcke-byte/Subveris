@@ -1032,6 +1032,31 @@ function mapLead(row: any) {
   };
 }
 
+/** The recipient of an email, as the Approvals page shows it next to the draft. */
+export function approvalLead(row: any) {
+  const handle = typeof row.handle === "string" ? row.handle.trim() : "";
+  const username = handle.replace(/^@/, "");
+  const profileUrl = row.platform === "instagram" && /^[A-Za-z0-9._]{1,30}$/.test(username)
+    ? `https://www.instagram.com/${username}/`
+    : row.platform === "youtube" && typeof row.website === "string" && /^https:\/\/(www\.)?youtube\.com\//.test(row.website)
+      ? row.website
+      : row.platform === "youtube" && /^[A-Za-z0-9._-]{1,100}$/.test(username) ? `https://www.youtube.com/@${username}` : null;
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind ?? null,
+    platform: row.platform ?? null,
+    handle: handle || null,
+    email: row.email ?? null,
+    audienceSize: row.audience_size ?? null,
+    country: row.country ?? null,
+    score: row.score ?? null,
+    status: row.status ?? null,
+    profileUrl,
+    notes: typeof row.notes === "string" ? row.notes.slice(0, 1500) : null,
+  };
+}
+
 function mapAction(row: any) {
   return {
     id: row.id,
@@ -6345,7 +6370,15 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       if (status && (ACTION_STATUSES as readonly string[]).includes(status)) query = query.eq("status", status);
       const { data, error } = await query;
       if (error) throw error;
-      return json({ actions: (data ?? []).map(mapAction) });
+      // Who an email goes to, shown on the item in Approvals.
+      const leadIds = [...new Set((data ?? []).map((row: any) => row.lead_id).filter(Boolean))];
+      const leads = new Map<string, ReturnType<typeof approvalLead>>();
+      if (leadIds.length) {
+        const { data: rows, error: leadError } = await db.from("marketing_leads").select("id, name, kind, platform, handle, email, website, audience_size, country, score, notes, status").in("id", leadIds);
+        if (leadError) throw leadError;
+        for (const row of rows ?? []) leads.set(row.id, approvalLead(row));
+      }
+      return json({ actions: (data ?? []).map((row: any) => ({ ...mapAction(row), lead: row.lead_id ? leads.get(row.lead_id) ?? null : null })) });
     }
 
     if (pathname === "/marketing/actions" && method === "POST") {
