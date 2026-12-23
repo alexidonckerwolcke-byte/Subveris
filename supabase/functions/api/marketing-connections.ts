@@ -845,6 +845,17 @@ export interface YouTubeChannelCandidate {
   recentTitles: string[];
   /** The newest of those videos. */
   lastVideoAt: string | null;
+  /** Median views of those recent videos (null when YouTube gave none). */
+  medianViews: number | null;
+  /** Languages of their recent videos as YouTube reports them, and of the channel. */
+  languages: string[];
+}
+
+function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
 }
 
 /**
@@ -852,18 +863,20 @@ export interface YouTubeChannelCandidate {
  * names) finds channels by what they make now, and leaves out channels that
  * stopped posting. Same quota as a channel search (100 units).
  */
-export async function searchYouTubeChannels(ctx: ConnectionContext, query: string, regionCode: string | null, options: { publishedAfter?: string } = {}): Promise<YouTubeChannelCandidate[]> {
+export async function searchYouTubeChannels(ctx: ConnectionContext, query: string, regionCode: string | null, options: { publishedAfter?: string; language?: string | null } = {}): Promise<YouTubeChannelCandidate[]> {
   const { token, row } = await getAccessToken(ctx, "google");
   requireScope(row, GOOGLE_SCOPES.youtube, "YouTube");
   const params = new URLSearchParams({ part: "snippet", type: "video", q: query, maxResults: "40", order: "relevance" });
   if (options.publishedAfter) params.set("publishedAfter", options.publishedAfter);
+  if (options.language) params.set("relevanceLanguage", options.language);
   if (regionCode) params.set("regionCode", regionCode);
   const search = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/search?${params}`, token);
-  const byChannel = new Map<string, { titles: string[]; last: string | null }>();
+  const byChannel = new Map<string, { titles: string[]; last: string | null; videoIds: string[] }>();
   for (const item of search.items ?? []) {
     const channelId = item.snippet?.channelId ?? item.id?.channelId;
     if (typeof channelId !== "string" || !channelId) continue;
-    const entry = byChannel.get(channelId) ?? { titles: [], last: null };
+    const entry = byChannel.get(channelId) ?? { titles: [], last: null, videoIds: [] };
+    if (typeof item.id?.videoId === "string") entry.videoIds.push(item.id.videoId);
     const title = typeof item.snippet?.title === "string" ? item.snippet.title.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"') : "";
     if (title) entry.titles.push(title.slice(0, 150));
     const published = typeof item.snippet?.publishedAt === "string" ? item.snippet.publishedAt : null;
@@ -873,8 +886,29 @@ export async function searchYouTubeChannels(ctx: ConnectionContext, query: strin
   const ids = Array.from(byChannel.keys()).slice(0, 50);
   if (!ids.length) return [];
   const details = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&id=${ids.map(encodeURIComponent).join(",")}`, token);
+  // Views, language and the full description of the videos found (1 quota unit for up to 50).
+  const videoIds = Array.from(byChannel.values()).flatMap((entry) => entry.videoIds).slice(0, 50);
+  const videoStats = new Map<string, { views: number[]; languages: string[]; email: string | null }>();
+  if (videoIds.length) {
+    const videos = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=${videoIds.map(encodeURIComponent).join(",")}`, token);
+    for (const video of videos.items ?? []) {
+      const channelId = video.snippet?.channelId;
+      if (typeof channelId !== "string") continue;
+      const entry = videoStats.get(channelId) ?? { views: [], languages: [], email: null };
+      const views = Number(video.statistics?.viewCount);
+      if (Number.isFinite(views) && views >= 0) entry.views.push(views);
+      for (const language of [video.snippet?.defaultAudioLanguage, video.snippet?.defaultLanguage]) {
+        if (typeof language === "string" && language) entry.languages.push(language.toLowerCase());
+      }
+      // Creators often put "Business inquiries: name@..." under every video.
+      entry.email = entry.email ?? findBusinessEmail(String(video.snippet?.description ?? ""));
+      videoStats.set(channelId, entry);
+    }
+  }
   return (details.items ?? []).map((item: any) => {
-    const found = byChannel.get(item.id) ?? { titles: [], last: null };
+    const found = byChannel.get(item.id) ?? { titles: [], last: null, videoIds: [] };
+    const stats = videoStats.get(item.id) ?? { views: [], languages: [], email: null };
+    const channelLanguage = typeof item.snippet?.defaultLanguage === "string" ? [item.snippet.defaultLanguage.toLowerCase()] : [];
     return {
       channelId: item.id,
       name: String(item.snippet?.title ?? item.id),
@@ -884,18 +918,31 @@ export async function searchYouTubeChannels(ctx: ConnectionContext, query: strin
       videos: item.statistics?.videoCount !== undefined ? Number(item.statistics.videoCount) : null,
       country: typeof item.snippet?.country === "string" ? item.snippet.country.toUpperCase() : null,
       description: String(item.snippet?.description ?? "").slice(0, 600),
-      email: findBusinessEmail(String(item.snippet?.description ?? "")),
+      email: findBusinessEmail(String(item.snippet?.description ?? "")) ?? stats.email,
       recentTitles: found.titles.slice(0, 5),
       lastVideoAt: found.last,
+      medianViews: median(stats.views),
+      languages: Array.from(new Set([...stats.languages, ...channelLanguage])),
     };
   });
 }
 
 /** For a re-check of saved creators: the channel and its newest uploads (titles and dates). */
-export async function youTubeChannelActivity(ctx: ConnectionContext, channelIds: string[]): Promise<Map<string, { description: string; videos: number | null; subscribers: number | null; titles: string[]; lastVideoAt: string | null } | null>> {
+export interface ChannelActivity {
+  description: string;
+  videos: number | null;
+  subscribers: number | null;
+  titles: string[];
+  lastVideoAt: string | null;
+  medianViews: number | null;
+  languages: string[];
+}
+
+export async function youTubeChannelActivity(ctx: ConnectionContext, channelIds: string[]): Promise<Map<string, ChannelActivity | null>> {
   const { token, row } = await getAccessToken(ctx, "google");
   requireScope(row, GOOGLE_SCOPES.youtube, "YouTube");
-  const result = new Map<string, { description: string; videos: number | null; subscribers: number | null; titles: string[]; lastVideoAt: string | null } | null>();
+  const result = new Map<string, ChannelActivity | null>();
+  const videoOwner = new Map<string, string>();
   for (let index = 0; index < channelIds.length; index += 50) {
     const chunk = channelIds.slice(index, index + 50);
     const details = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,contentDetails&id=${chunk.map(encodeURIComponent).join(",")}`, token);
@@ -909,6 +956,8 @@ export async function youTubeChannelActivity(ctx: ConnectionContext, channelIds:
           const list = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails&maxResults=6&playlistId=${encodeURIComponent(uploads)}`, token);
           for (const video of list.items ?? []) {
             if (typeof video.snippet?.title === "string") titles.push(video.snippet.title.slice(0, 150));
+            const videoId = video.contentDetails?.videoId;
+            if (typeof videoId === "string" && videoId) videoOwner.set(videoId, item.id);
             const at = video.contentDetails?.videoPublishedAt ?? video.snippet?.publishedAt;
             if (typeof at === "string" && (!last || at > last)) last = at;
           }
@@ -923,8 +972,30 @@ export async function youTubeChannelActivity(ctx: ConnectionContext, channelIds:
         subscribers: item.statistics?.hiddenSubscriberCount ? null : Number(item.statistics?.subscriberCount ?? 0),
         titles,
         lastVideoAt: last,
+        medianViews: null,
+        languages: typeof item.snippet?.defaultLanguage === "string" ? [item.snippet.defaultLanguage.toLowerCase()] : [],
       });
     }
+  }
+  // Views and language of their newest uploads (1 quota unit per 50 videos).
+  const ids = Array.from(videoOwner.keys());
+  const views = new Map<string, number[]>();
+  for (let index = 0; index < ids.length; index += 50) {
+    const chunk = ids.slice(index, index + 50);
+    const videos = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=${chunk.map(encodeURIComponent).join(",")}`, token);
+    for (const video of videos.items ?? []) {
+      const owner = videoOwner.get(video.id);
+      const entry = owner ? result.get(owner) : null;
+      if (!owner || !entry) continue;
+      const count = Number(video.statistics?.viewCount);
+      if (Number.isFinite(count) && count >= 0) views.set(owner, [...(views.get(owner) ?? []), count]);
+      const language = video.snippet?.defaultAudioLanguage ?? video.snippet?.defaultLanguage;
+      if (typeof language === "string" && language) entry.languages.push(language.toLowerCase());
+    }
+  }
+  for (const [owner, list] of views) {
+    const entry = result.get(owner);
+    if (entry) entry.medianViews = median(list);
   }
   return result;
 }

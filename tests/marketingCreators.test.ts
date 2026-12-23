@@ -18,6 +18,7 @@ import {
   creatorActive,
   parseCreatorFit,
   buildCreatorFitPrompt,
+  speaksLanguage,
 } from "../supabase/functions/api/marketing-creators";
 import { encryptToken } from "../supabase/functions/api/marketing-crypto";
 import { makeMarketingFakeDb } from "./helpers/marketingFakeDb";
@@ -535,5 +536,24 @@ describe("creator fit", () => {
     const verdicts = parseCreatorFit('Sure: {"verdicts":[{"id":"c1","fit":"yes","why":"Money tips."},{"id":"zz","fit":"yes"},{"id":"c2","fit":"great"}]}', ["c1", "c2"]);
     expect([...verdicts.entries()]).toEqual([["c1", { fit: "yes", why: "Money tips." }]]);
     expect(parseCreatorFit("no json", ["c1"]).size).toBe(0);
+  });
+});
+
+describe("creator language", () => {
+  it("trusts YouTube's language tags first, by majority", () => {
+    expect(speaksLanguage([], ["en-US", "en", "en-GB"], "en")).toBe(true);
+    expect(speaksLanguage(["How to save money"], ["es", "es", "en"], "en")).toBe(false);
+    expect(speaksLanguage([], ["zxx"], "en")).toBe(null);
+    expect(speaksLanguage([], ["fr"], "any")).toBe(true);
+  });
+
+  it("reads the words when there are no tags", () => {
+    expect(speaksLanguage(["How I cancelled my subscriptions and saved money every month", "The best AI tools for your budget"], [], "en")).toBe(true);
+    expect(speaksLanguage(["Hoe ik mijn abonnementen opzegde en geld bespaar elke maand", "De beste apps voor je budget"], [], "en")).toBe(false);
+    expect(speaksLanguage(["Hoe ik mijn abonnementen opzegde en geld bespaar elke maand", "De beste apps voor je budget"], [], "nl")).toBe(true);
+    expect(speaksLanguage(["Cómo ahorrar dinero con las suscripciones este mes"], [], "en")).toBe(false);
+    expect(speaksLanguage(["सब्सक्रिप्शन पर पैसे कैसे बचाएं हर महीने ज़रूर देखें"], [], "en")).toBe(false);
+    // Too little to tell: the AI check decides.
+    expect(speaksLanguage(["ChatGPT"], [], "en")).toBe(null);
   });
 });

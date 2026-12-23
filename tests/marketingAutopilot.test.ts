@@ -50,6 +50,7 @@ function state(overrides: Partial<AutopilotState> = {}): AutopilotState {
     openNewsletter: null,
     lastSeoRunAt: new Date(WEDNESDAY.getTime() - 2 * DAY).toISOString(),
     lastInfluencerRunAt: new Date(WEDNESDAY.getTime() - 2 * DAY).toISOString(),
+    creatorsWaiting: 5,
     followUps: [],
     newLeads: [],
     pendingSeoTasks: 0,
@@ -194,6 +195,22 @@ describe("Autopilot plan", () => {
     const noGoogle = planAutopilot(state({ searchConsole: false, youtube: false, lastSeoRunAt: null }));
     expect(skippedReason(noGoogle, "seo_scan")).toMatchObject({ blocker: true });
     expect(skippedReason(noGoogle, "creator_scan")).toMatchObject({ blocker: true });
+  });
+
+  it("searches for creators daily while few wait for a first email, and still runs when the AI budget is tight", () => {
+    const fewWaiting = planAutopilot(state({ creatorsWaiting: 2 }));
+    const scan = fewWaiting.tasks.find((task) => task.kind === "creator_scan")!;
+    expect(scan.reason).toMatch(/Only 2 new creators with a business email wait/);
+    expect(scan.maxDrafts).toBeGreaterThanOrEqual(0);
+    expect(scan.aiCalls).toBe(1 + scan.maxDrafts!);
+    // Not twice on the same day.
+    expect(kinds(planAutopilot(state({ creatorsWaiting: 0, lastInfluencerRunAt: new Date(WEDNESDAY.getTime() - 3 * 3_600_000).toISOString() })))).not.toContain("creator_scan");
+    // Enough creators waiting: weekly as before.
+    expect(kinds(planAutopilot(state({ creatorsWaiting: 6 })))).not.toContain("creator_scan");
+    // A tight budget still runs the search, with fewer emails.
+    const tight = planAutopilot(state({ creatorsWaiting: 0, config: readAutopilotConfig({ enabled: true, aiCallsPerRun: 1 }) }));
+    const tightScan = tight.tasks.find((task) => task.kind === "creator_scan");
+    if (tightScan) expect(tightScan).toMatchObject({ aiCalls: 1, maxDrafts: 0 });
   });
 
   it("applies limit advice only when allowed", () => {

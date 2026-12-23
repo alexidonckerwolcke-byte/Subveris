@@ -942,6 +942,7 @@ function YouTubeSearch({ say, refreshAll }: { say: (text: string, tone?: "ok" | 
       platform: "youtube",
       handle: channel.handle,
       website: channel.url,
+      email: channel.email ?? undefined,
       audienceSize: channel.subscribers,
       country: channel.country,
       topics: channel.fitWords?.length ? channel.fitWords.slice(0, 5) : [query],
@@ -960,7 +961,7 @@ function YouTubeSearch({ say, refreshAll }: { say: (text: string, tone?: "ok" | 
     <Card>
       <CardHeader>
         <CardTitle className="text-base">Find YouTube creators</CardTitle>
-        <CardDescription>Searches videos from the last 60 days through the YouTube Data API (uses your Google connection), so you see who makes videos on the topic now. Channels whose videos and description fit Subveris come first. The API gives no email addresses: find their business contact on the channel's About page.</CardDescription>
+        <CardDescription>Searches videos from the last 60 days through the YouTube Data API (uses your Google connection), so you see who makes videos on the topic now. Channels that fit Subveris, get enough views and speak your language come first. A business email is shown when the creator put one in their channel or video descriptions; otherwise look on the channel's About page.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); search.mutate(); }}>
@@ -981,7 +982,8 @@ function YouTubeSearch({ say, refreshAll }: { say: (text: string, tone?: "ok" | 
               <li key={channel.channelId} className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm">
                 <div className="min-w-0 flex-1">
                   <a className="font-medium hover:underline" href={channel.url} target="_blank" rel="noreferrer noopener">{channel.name}</a>
-                  <p className="text-xs text-muted-foreground">{[channel.handle, channel.subscribers === null ? "subscribers hidden" : `${channel.subscribers.toLocaleString()} subscribers`, channel.country, `score ${channel.score}`, channel.lastVideoAt ? `last video ${String(channel.lastVideoAt).slice(0, 10)}` : null].filter(Boolean).join(" · ")}</p>
+                  <p className="text-xs text-muted-foreground">{[channel.handle, channel.subscribers === null ? "subscribers hidden" : `${channel.subscribers.toLocaleString()} subscribers`, channel.country, `score ${channel.score}`, channel.medianViews !== null && channel.medianViews !== undefined ? `about ${Number(channel.medianViews).toLocaleString()} views per video` : null, channel.lastVideoAt ? `last video ${String(channel.lastVideoAt).slice(0, 10)}` : null, channel.email ? "has a business email" : null].filter(Boolean).join(" · ")}</p>
+                  {(channel.enoughViews === false || channel.otherLanguage) && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{[channel.enoughViews === false ? `Fewer views than your minimum of ${Number(channel.minAvgViews).toLocaleString()} per video.` : null, channel.otherLanguage ? "Their videos are in another language." : null].filter(Boolean).join(" ")}</p>}
                   <p className={`mt-1 text-xs ${channel.fits ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`}>{channel.fits ? `Fits: ${(channel.fitWords ?? []).join(", ")}` : "Does not look like a fit: their videos and description are about something else."}</p>
                   {channel.recentTitles?.length > 0 && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">Recent: {channel.recentTitles.slice(0, 3).join(" / ")}</p>}
                   {channel.description && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{channel.description}</p>}
@@ -1558,13 +1560,23 @@ function runSummary(run: { status: string; summary: Record<string, any> }, agent
   const instagram = summary.instagram ?? null;
   const parts: string[] = [];
   if (youtube) {
-    parts.push(`YouTube: ${youtube.created ?? 0} new, ${youtube.alreadyLeads ?? 0} already known, ${youtube.outOfRange ?? 0} outside the subscriber range or hidden.${youtube.failed ? ` ${youtube.failed}` : youtube.failedQueries?.length ? ` Stopped early at "${youtube.failedQueries[0]}" (YouTube refused).` : ""}`);
+    const skippedFor = [
+      youtube.inactive ? `${youtube.inactive} no recent videos` : null,
+      youtube.lowViews ? `${youtube.lowViews} too few views` : null,
+      youtube.otherLanguage ? `${youtube.otherLanguage} another language` : null,
+      youtube.offTopic ? `${youtube.offTopic} about something else` : null,
+      youtube.aiRejected ? `${youtube.aiRejected} dropped by the AI check` : null,
+    ].filter(Boolean);
+    parts.push(`YouTube: ${youtube.created ?? 0} new (${youtube.withEmail ?? 0} with a business email), ${youtube.alreadyLeads ?? 0} already known, ${youtube.outOfRange ?? 0} outside the subscriber range or hidden${skippedFor.length ? `, ${skippedFor.join(", ")}` : ""}.${youtube.failed ? ` ${youtube.failed}` : youtube.failedQueries?.length ? ` Stopped early at "${youtube.failedQueries[0]}" (YouTube refused).` : ""}`);
   }
   if (instagram?.skipped) {
     parts.push(`Instagram: ${instagram.skipped}`);
   } else if (instagram) {
-    parts.push(`Instagram: ${instagram.found ?? 0} profiles found on Google, ${instagram.added ?? 0} new (${instagram.withEmail ?? 0} with a business email), ${instagram.outOfRange ?? 0} outside the follower range, ${instagram.notCreatorAccounts ?? 0} not a business or creator account, ${instagram.alreadyLeads ?? 0} already known.${instagram.failed ? ` ${instagram.failed}` : ""}`);
+    parts.push(`Instagram: ${instagram.found ?? 0} profiles found on Google, ${instagram.added ?? 0} new (${instagram.withEmail ?? 0} with a business email), ${instagram.outOfRange ?? 0} outside the follower range, ${(instagram.inactive ?? 0) + (instagram.offTopic ?? 0) + (instagram.otherLanguage ?? 0)} inactive, off-topic or in another language, ${instagram.notCreatorAccounts ?? 0} not a business or creator account, ${instagram.alreadyLeads ?? 0} already known.${instagram.failed ? ` ${instagram.failed}` : ""}`);
   }
+  const drafts = summary.drafts;
+  if (drafts?.written) parts.push(`${drafts.waiting ? `${drafts.waiting} first email${drafts.waiting === 1 ? " waits" : "s wait"} in Approvals.` : ""}${drafts.sent ? ` ${drafts.sent} sent.` : ""}`.trim());
+  else if (drafts?.note || drafts?.problem) parts.push(drafts.note ?? drafts.problem);
   return parts.length ? parts.join(" ") : `${summary.created ?? 0} new creator leads.`;
 }
 
@@ -1577,14 +1589,28 @@ function Agents({ userId, say, refreshAll }: { userId: string; say: (text: strin
   const [region, setRegion] = useState<string | null>(null);
   const [minSubs, setMinSubs] = useState<string | null>(null);
   const [maxSubs, setMaxSubs] = useState<string | null>(null);
+  const [minViews, setMinViews] = useState<string | null>(null);
+  const [language, setLanguage] = useState<string | null>(null);
   const run = useMutation({
     mutationFn: async (agent: string) => (await apiRequest("POST", "/api/marketing/agents/run", { agent })).json(),
     onSuccess: (result) => { say(`${result.run.agent === "seo" ? "SEO agent" : "Creator agent"}: ${RUN_STATUS[result.run.status]}. ${runSummary(result.run, result.run.agent)}`, result.run.status === "failed" ? "error" : "ok"); refreshAll(); },
     onError: (error) => say(errorMessage(error, "The agent could not run."), "error"),
   });
   const saveConfig = useMutation({
-    mutationFn: async () => (await apiRequest("POST", "/api/marketing/agents/config", { agent: "influencer", queries: topics ?? "", region: region ?? "", minSubscribers: minSubs ?? "", maxSubscribers: maxSubs ?? "" })).json(),
-    onSuccess: () => { say("Creator search saved."); setTopics(null); setRegion(null); setMinSubs(null); setMaxSubs(null); refreshAll(); },
+    // Fields left alone keep their saved value.
+    mutationFn: async () => {
+      const saved = agents.data?.influencer?.config ?? {};
+      return (await apiRequest("POST", "/api/marketing/agents/config", {
+        agent: "influencer",
+        queries: topics ?? (saved.queries ?? []).join("\n"),
+        region: region ?? saved.region ?? "",
+        minSubscribers: minSubs ?? saved.minSubscribers ?? "",
+        maxSubscribers: maxSubs ?? saved.maxSubscribers ?? "",
+        minAvgViews: minViews ?? saved.minAvgViews ?? "",
+        language: language ?? saved.language ?? "",
+      })).json();
+    },
+    onSuccess: () => { say("Creator search saved."); setTopics(null); setRegion(null); setMinSubs(null); setMaxSubs(null); setMinViews(null); setLanguage(null); refreshAll(); },
     onError: (error) => say(errorMessage(error, "Could not save."), "error"),
   });
   if (agents.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
@@ -1629,7 +1655,7 @@ function Agents({ userId, say, refreshAll }: { userId: string; say: (text: strin
             <Button size="sm" disabled={run.isPending} onClick={() => run.mutate("influencer")}><Play className="mr-2 h-4 w-4" />{run.isPending && run.variables === "influencer" ? "Running…" : "Run now"}</Button>
           </div>
           <CardDescription>
-            Searches YouTube for channels on your topics and, when Instagram is connected, finds Instagram creators on the same topics through Google Search and checks each one on Instagram. New creators in the follower range go to Leads, scored, with the business email from their channel description or bio. This search sends nothing; emails go out from Autopilot or your approvals.
+            Searches YouTube for recent videos on your topics and, when Instagram is connected, finds Instagram creators on the same topics through Google Search and checks each one on Instagram. Creators who fit go to Leads, scored, with the business email from their channel, video descriptions or bio. Right after the search, up to 3 of them with an email get a first email that waits in Approvals; Run now never sends anything. Autopilot runs it weekly, and daily while fewer than 5 creators wait for a first email.
             Mode: {MODE_LABELS[data.influencer.mode]}, up to {data.influencer.dailyLimit} new leads a day.
           </CardDescription>
         </CardHeader>
@@ -1638,15 +1664,26 @@ function Agents({ userId, say, refreshAll }: { userId: string; say: (text: strin
             <div className="space-y-1 sm:col-span-2">
               <Label htmlFor="agent-topics">Search topics, one per line (at most 5; used for YouTube and Instagram)</Label>
               <Textarea id="agent-topics" rows={4} placeholder={"subscriptions save money\nbest AI tools\nAI apps review\nbudgeting app\nabonnementen besparen"} value={topics ?? config.queries.join("\n")} onChange={(event) => setTopics(event.target.value)} />
-              <p className="text-xs text-muted-foreground">Left empty, it searches the topics shown above. Either way it only keeps creators who posted in the last 60 days and whose own recent videos or posts are about subscriptions, saving money, apps or AI tools; the AI then drops the ones whose audience would not care.</p>
+              <p className="text-xs text-muted-foreground">Left empty, it searches the topics shown above. Either way it only keeps creators who posted in the last 60 days, whose recent videos get at least the views below, who speak the language below, and whose own recent videos or posts are about subscriptions, saving money, apps or AI tools; the AI then drops the ones whose audience would not care. New creators with a business email get a first email right away, waiting in Approvals.</p>
             </div>
             <Field label="Country (2 letters, optional)" value={region ?? (config.region ?? "")} onChange={setRegion} />
             <div className="grid grid-cols-2 gap-3">
               <Field label="Min subscribers / followers" inputMode="numeric" value={minSubs ?? String(config.minSubscribers)} onChange={setMinSubs} />
               <Field label="Max subscribers / followers" inputMode="numeric" value={maxSubs ?? String(config.maxSubscribers)} onChange={setMaxSubs} />
             </div>
+            <Field label="Min views per recent video (YouTube)" inputMode="numeric" value={minViews ?? String(config.minAvgViews ?? 5000)} onChange={setMinViews} />
+            <div className="space-y-1">
+              <Label htmlFor="agent-language">Language they speak</Label>
+              <select id="agent-language" className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={language ?? config.language ?? "en"} onChange={(event) => setLanguage(event.target.value)}>
+                <option value="en">English</option>
+                <option value="nl">Dutch</option>
+                <option value="fr">French</option>
+                <option value="de">German</option>
+                <option value="any">Any language</option>
+              </select>
+            </div>
             <div className="sm:col-span-2">
-              <Button type="submit" variant="outline" size="sm" disabled={saveConfig.isPending || (topics === null && region === null && minSubs === null && maxSubs === null)}>{saveConfig.isPending ? "Saving…" : "Save search"}</Button>
+              <Button type="submit" variant="outline" size="sm" disabled={saveConfig.isPending || (topics === null && region === null && minSubs === null && maxSubs === null && minViews === null && language === null)}>{saveConfig.isPending ? "Saving…" : "Save search"}</Button>
             </div>
           </form>
           <RunList agent="influencer" />

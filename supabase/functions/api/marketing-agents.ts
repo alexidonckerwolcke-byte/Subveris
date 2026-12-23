@@ -128,9 +128,16 @@ export interface InfluencerConfig {
   region: string | null;
   minSubscribers: number;
   maxSubscribers: number;
+  /** Median views of their recent videos must reach this (YouTube). */
+  minAvgViews: number;
+  /** The language the creator speaks: "any" turns the check off. */
+  language: CreatorLanguage;
 }
 
-export const DEFAULT_INFLUENCER_CONFIG: InfluencerConfig = { queries: [], region: null, minSubscribers: 1_000, maxSubscribers: 250_000 };
+export const CREATOR_LANGUAGES = ["en", "nl", "fr", "de", "any"] as const;
+export type CreatorLanguage = typeof CREATOR_LANGUAGES[number];
+
+export const DEFAULT_INFLUENCER_CONFIG: InfluencerConfig = { queries: [], region: null, minSubscribers: 10_000, maxSubscribers: 1_000_000, minAvgViews: 5_000, language: "en" };
 
 export function readInfluencerConfig(raw: unknown): InfluencerConfig {
   const value = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -151,7 +158,11 @@ export function parseInfluencerConfig(body: Record<string, unknown>): { ok: true
   if (!Number.isInteger(min) || !Number.isInteger(max) || min < 0 || max < 1 || max > 1_000_000_000 || min >= max) {
     return { ok: false, error: "Subscriber range must be two whole numbers, the minimum below the maximum." };
   }
-  return { ok: true, value: { queries, region: regionRaw || null, minSubscribers: min, maxSubscribers: max } };
+  const views = body.minAvgViews === undefined || body.minAvgViews === null || body.minAvgViews === "" ? DEFAULT_INFLUENCER_CONFIG.minAvgViews : Number(body.minAvgViews);
+  if (!Number.isInteger(views) || views < 0 || views > 100_000_000) return { ok: false, error: "Minimum views must be a whole number." };
+  const language = body.language === undefined || body.language === null || body.language === "" ? DEFAULT_INFLUENCER_CONFIG.language : String(body.language).toLowerCase();
+  if (!(CREATOR_LANGUAGES as readonly string[]).includes(language)) return { ok: false, error: "Language must be en, nl, fr, de or any." };
+  return { ok: true, value: { queries, region: regionRaw || null, minSubscribers: min, maxSubscribers: max, minAvgViews: views, language: language as CreatorLanguage } };
 }
 
 export type ChannelCandidate = YouTubeChannelCandidate & { query: string };

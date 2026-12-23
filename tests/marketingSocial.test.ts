@@ -133,6 +133,7 @@ function state(overrides: Partial<AutopilotState> = {}): AutopilotState {
     openNewsletter: null,
     lastSeoRunAt: new Date(NOW.getTime() - DAY).toISOString(),
     lastInfluencerRunAt: new Date(NOW.getTime() - DAY).toISOString(),
+    creatorsWaiting: 5,
     followUps: [],
     newLeads: [],
     pendingSeoTasks: 0,

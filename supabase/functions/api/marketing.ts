@@ -212,6 +212,7 @@ import {
   type AutopilotState,
   buildAutopilotDigest,
   FIRST_MESSAGE_MIN_SCORE,
+  CREATOR_DRAFTS_PER_SCAN,
   type NeedsYou,
   needsYouTotal,
   type PlannedTask,
@@ -256,6 +257,7 @@ import {
   DEFAULT_CREATOR_QUERIES,
   type FitCandidate,
   parseCreatorFit,
+  speaksLanguage,
 } from "./marketing-creators.ts";
 import {
   analyzeVisibility,
@@ -488,6 +490,8 @@ export interface LeadScoreInput {
   country?: string | null;
   topics?: string[] | null;
   source?: string | null;
+  /** Median views of their recent videos. */
+  avgViews?: number | null;
 }
 
 /** Deterministic 0-100 score with the reasons shown to the admin. No AI involved. */
@@ -512,6 +516,14 @@ export function scoreLead(input: LeadScoreInput): { score: number; reasons: stri
     if (points) {
       score += points;
       reasons.push(`Audience ${audience.toLocaleString("en")}: +${points}`);
+    }
+  }
+  const views = Number(input.avgViews ?? 0);
+  if (views > 0) {
+    const points = views >= 50_000 ? 20 : views >= 10_000 ? 15 : views >= 3_000 ? 10 : views >= 1_000 ? 5 : 0;
+    if (points) {
+      score += points;
+      reasons.push(`About ${views.toLocaleString("en")} views per recent video: +${points}`);
     }
   }
   const country = (input.country ?? "").toUpperCase();
@@ -595,6 +607,8 @@ export type LeadInput = {
   source: string;
   lawfulBasis: string;
   notes: string | null;
+  /** Median views of recent videos, for the score (not stored as a column). */
+  avgViews?: number | null;
 };
 
 export function parseLeadInput(body: unknown, defaults: { source?: string } = {}): { ok: true; value: LeadInput } | { ok: false; error: string } {
@@ -1285,7 +1299,8 @@ export async function runSeoAgent(ctx: MarketingContext, trigger: "admin" | "sch
 export const INSTAGRAM_SCAN_MAX_LOOKUPS = 15;
 const INSTAGRAM_SCAN_PER_TOPIC = 6;
 
-export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin" | "schedule") {
+/** New creators with an email get their first email right after the search, so it waits in Approvals at once. */
+export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin" | "schedule", outreach: { send: boolean; angle: string | null; maxDrafts?: number } = { send: false, angle: null }) {
   const now = nowOf(ctx);
   const setting = (await getSettings(ctx.db)).influencer;
   const config = readInfluencerConfig(await getAgentConfig(ctx.db, "influencer"));
@@ -1319,6 +1334,21 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
     summary.instagram = instagram;
     summary.created = Number(summary.created ?? 0) + instagram.added;
     summary.withEmail = Number(summary.withEmail ?? 0) + instagram.withEmail;
+  }
+  // New creators with a business email get their first email now, to approve (or sent, with Autopilot's auto-send).
+  const newIds = [...((summary.youtube as any)?.leadIds ?? []), ...((summary.instagram as any)?.leadIds ?? [])];
+  if (newIds.length) {
+    const { data: fresh, error: freshError } = await ctx.db.from("marketing_leads").select("id, email, score").in("id", newIds);
+    if (freshError) throw freshError;
+    const withEmail = (fresh ?? []).filter((row: any) => row.email).sort((a: any, b: any) => Number(b.score) - Number(a.score)).map((row: any) => String(row.id));
+    const maxDrafts = outreach.maxDrafts ?? CREATOR_DRAFTS_PER_SCAN;
+    if (withEmail.length && !ctx.llm) summary.drafts = { written: 0, note: "No emails were written: the AI is off." };
+    else if (withEmail.length && maxDrafts <= 0) summary.drafts = { written: 0, note: "Their first emails are written on the next run (the AI budget of this run is used)." };
+    else if (withEmail.length) {
+      const autopilot = readAutopilotConfig(await readConfig(ctx.db, "autopilot"));
+      const written = await writeLeadMessages(ctx, withEmail.slice(0, maxDrafts), { followUp: false, send: outreach.send, angle: outreach.angle, language: autopilot.language });
+      summary.drafts = { written: written.created.length, sent: written.sentNames.length, waiting: written.names.length, actionIds: written.created, problem: written.problems[0] ?? null };
+    }
   }
   const youtubeFailed = (summary.youtube as any)?.failed;
   const instagramFailed = (summary.instagram as any)?.failed;
@@ -1358,6 +1388,7 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
     topics,
     maxAdded: remaining,
     agent: "influencer",
+    language: config.language,
   });
   const count = (status: string) => results.filter((item) => item.status === status).length;
   const lookupError = results.find((item) => item.status === "error")?.error ?? null;
@@ -1369,6 +1400,8 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
     outOfRange: count("out_of_range"),
     inactive: count("inactive"),
     offTopic: count("off_topic"),
+    otherLanguage: count("other_language"),
+    leadIds: results.filter((item) => item.status === "added" && item.leadId).map((item) => String(item.leadId)),
     notCreatorAccounts: count("not_found"),
     alreadyLeads: count("exists"),
     failedTopics,
@@ -1376,7 +1409,7 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
   };
 }
 
-const RECHECK_MARK = "Checked again: ";
+const RECHECK_MARK = "Checked again (views and language): ";
 const RECHECK_MAX = 50;
 
 /**
@@ -1387,7 +1420,8 @@ const RECHECK_MAX = 50;
 export async function recheckYouTubeCreators(ctx: MarketingContext, max = RECHECK_MAX): Promise<{ checked: number; kept: number; setAside: number; failed: string | null }> {
   const { data, error } = await ctx.db.from("marketing_leads").select("id, name, notes, youtube_channel_id, status, source").eq("source", "youtube_api").eq("status", "new");
   if (error) throw error;
-  const due = (data ?? []).filter((row: any) => row.youtube_channel_id && !String(row.notes ?? "").includes("Fits because") && !String(row.notes ?? "").includes(RECHECK_MARK)).slice(0, max);
+  // Leads from a search that already checked views and language are skipped.
+  const due = (data ?? []).filter((row: any) => row.youtube_channel_id && !String(row.notes ?? "").includes("views per recent video") && !String(row.notes ?? "").includes(RECHECK_MARK)).slice(0, max);
   if (!due.length) return { checked: 0, kept: 0, setAside: 0, failed: null };
   let activity;
   try {
@@ -1397,6 +1431,7 @@ export async function recheckYouTubeCreators(ctx: MarketingContext, max = RECHEC
     return { checked: 0, kept: 0, setAside: 0, failed: error.message };
   }
   const now = nowOf(ctx);
+  const config = readInfluencerConfig(await getAgentConfig(ctx.db, "influencer"));
   let kept = 0;
   let setAside = 0;
   for (const row of due) {
@@ -1405,6 +1440,8 @@ export async function recheckYouTubeCreators(ctx: MarketingContext, max = RECHEC
     let fit: ReturnType<typeof creatorFit> | null = null;
     if (!found) reason = "the channel no longer exists";
     else if (!creatorActive(found.lastVideoAt, now)) reason = found.lastVideoAt ? `no new video since ${found.lastVideoAt.slice(0, 10)}` : "no videos";
+    else if (found.medianViews === null || found.medianViews < config.minAvgViews) reason = `too few views (about ${Number(found.medianViews ?? 0).toLocaleString("en")} per recent video, the minimum is ${config.minAvgViews.toLocaleString("en")})`;
+    else if (speaksLanguage([found.description, ...found.titles], found.languages, config.language) === false) reason = "their videos are in another language";
     else {
       fit = creatorFit([found.description, ...found.titles]);
       if (!fit.fits) reason = `their recent videos are about something else${found.titles.length ? ` (${found.titles.slice(0, 2).join(" / ").slice(0, 160)})` : ""}`;
@@ -1412,7 +1449,7 @@ export async function recheckYouTubeCreators(ctx: MarketingContext, max = RECHEC
     const stamp = now.toISOString();
     const note = reason
       ? `${RECHECK_MARK}${stamp.slice(0, 10)}, set aside: ${reason}.`
-      : `${RECHECK_MARK}${stamp.slice(0, 10)}, still fits (${fit!.matched.join(", ")}); newest video ${found!.lastVideoAt!.slice(0, 10)}.`;
+      : `${RECHECK_MARK}${stamp.slice(0, 10)}, still fits (${fit!.matched.join(", ")}); newest video ${found!.lastVideoAt!.slice(0, 10)}, about ${Number(found!.medianViews).toLocaleString("en")} views per recent video.`;
     const update: Record<string, unknown> = { notes: `${note}\n\n${String(row.notes ?? "")}`.slice(0, 4000), updated_at: stamp };
     if (reason) update.status = "lost";
     else update.topics = fit!.matched.slice(0, 5);
@@ -1430,9 +1467,9 @@ export async function recheckYouTubeCreators(ctx: MarketingContext, max = RECHEC
  * from their recent titles or captions. Null when the AI is off or did not answer:
  * the rules alone decide then.
  */
-async function aiCreatorCheck(ctx: MarketingContext, candidates: FitCandidate[]): Promise<Map<string, { fit: "yes" | "maybe" | "no"; why: string }> | null> {
+async function aiCreatorCheck(ctx: MarketingContext, candidates: FitCandidate[], language: string): Promise<Map<string, { fit: "yes" | "maybe" | "no"; why: string }> | null> {
   if (!candidates.length || !ctx.llm) return null;
-  const answer = await generateDraft(ctx, buildCreatorFitPrompt(candidates), { purpose: "creator_fit", agent: "influencer" });
+  const answer = await generateDraft(ctx, buildCreatorFitPrompt(candidates, language), { purpose: "creator_fit", agent: "influencer" });
   if (!answer.ok) return null;
   const verdicts = parseCreatorFit(answer.text, candidates.map((item) => item.id));
   return verdicts.size ? verdicts : null;
@@ -1445,12 +1482,12 @@ async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<type
   for (const query of config.queries) {
     if (outOfTime(ctx)) break;
     try {
-      const channels = await searchYouTubeChannels(connectionContext(ctx), query, config.region, { publishedAfter: new Date(nowOf(ctx).getTime() - CREATOR_FIT_RULES.activeDays * DAY_MS).toISOString() });
+      const channels = await searchYouTubeChannels(connectionContext(ctx), query, config.region, { publishedAfter: new Date(nowOf(ctx).getTime() - CREATOR_FIT_RULES.activeDays * DAY_MS).toISOString(), language: config.language === "any" ? null : config.language });
       candidates.push(...channels.map((channel) => ({ ...channel, query })));
     } catch (error) {
       if (!(error instanceof ConnectionError)) throw error;
       // Quota or expiry: stop instead of burning more quota.
-      if (!candidates.length) return { channelsSeen: 0, outOfRange: 0, alreadyLeads: 0, inactive: 0, offTopic: 0, aiRejected: 0, created: 0, withEmail: 0, failedQueries: [query], failed: error.message };
+      if (!candidates.length) return { channelsSeen: 0, outOfRange: 0, alreadyLeads: 0, inactive: 0, offTopic: 0, lowViews: 0, otherLanguage: 0, aiRejected: 0, created: 0, withEmail: 0, leadIds: [] as string[], failedQueries: [query], failed: error.message };
       failedQueries.push(query);
       break;
     }
@@ -1466,6 +1503,8 @@ async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<type
   const now = nowOf(ctx);
   let inactive = 0;
   let offTopic = 0;
+  let lowViews = 0;
+  let otherLanguage = 0;
   const checked: any[] = [];
   const seenIds = new Set<string>();
   for (const candidate of candidates) {
@@ -1475,6 +1514,15 @@ async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<type
       inactive++;
       continue;
     }
+    // Popular: their recent videos get watched, not only an old subscriber count.
+    if (candidate.medianViews === null || candidate.medianViews < config.minAvgViews) {
+      lowViews++;
+      continue;
+    }
+    if (speaksLanguage([candidate.description, ...candidate.recentTitles], candidate.languages, config.language) === false) {
+      otherLanguage++;
+      continue;
+    }
     const fit = creatorFit([candidate.description, ...candidate.recentTitles]);
     if (!fit.fits) {
       offTopic++;
@@ -1482,17 +1530,19 @@ async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<type
     }
     checked.push({ ...candidate, fit });
   }
-  const toScore = (candidate: any) => ({ kind: "creator", audienceSize: candidate.subscribers, country: candidate.country, topics: candidate.fit.matched, website: candidate.url, source: "youtube_api" });
+  const toScore = (candidate: any) => ({ kind: "creator", audienceSize: candidate.subscribers, country: candidate.country, topics: candidate.fit.matched, website: candidate.url, source: "youtube_api", email: candidate.email, avgViews: candidate.medianViews });
   const { picked: shortlist, outOfRange, known: alreadyLeads } = pickChannels(checked, known, config, Math.min(CREATOR_FIT_RULES.aiCheckMax, remaining * 2), (candidate) => scoreLead(toScore(candidate)).score + candidate.fit.score);
-  const verdicts = await aiCreatorCheck(ctx, shortlist.map((channel) => ({ id: channel.channelId, name: channel.name, platform: "youtube" as const, audience: channel.subscribers, description: channel.description, recent: channel.recentTitles })));
+  const verdicts = await aiCreatorCheck(ctx, shortlist.map((channel) => ({ id: channel.channelId, name: channel.name, platform: "youtube" as const, audience: channel.subscribers, views: channel.medianViews, description: channel.description, recent: channel.recentTitles })), config.language);
   const aiRejected = shortlist.filter((channel) => verdicts?.get(channel.channelId)?.fit === "no").length;
   const rank = (id: string) => (verdicts?.get(id)?.fit === "yes" ? 0 : 1);
+  // Creators with a business email first: only they can get an email to approve.
   const picked = shortlist
     .filter((channel) => verdicts?.get(channel.channelId)?.fit !== "no")
-    .sort((a, b) => rank(a.channelId) - rank(b.channelId))
+    .sort((a, b) => rank(a.channelId) - rank(b.channelId) || Number(Boolean(b.email)) - Number(Boolean(a.email)))
     .slice(0, Math.max(0, remaining));
   let created = 0;
   let withEmail = 0;
+  const leadIds: string[] = [];
   for (const channel of picked) {
     // A business email the creator published in the channel description.
     let email = channel.email ?? findBusinessEmail(channel.description);
@@ -1505,11 +1555,12 @@ async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<type
       platform: "youtube",
       handle: channel.handle,
       audienceSize: channel.subscribers,
+      avgViews: channel.medianViews,
       country: channel.country,
       topics: channel.fit.matched.slice(0, 5),
       source: "youtube_api",
       lawfulBasis: "legitimate_interest",
-      notes: `Found by the influencer agent for "${channel.query}". Fits because their own videos and description mention: ${channel.fit.matched.join(", ")}. Newest video on the topic: ${channel.lastVideoAt ? channel.lastVideoAt.slice(0, 10) : "unknown"}.${verdicts?.get(channel.channelId) ? ` AI check: ${verdicts.get(channel.channelId)!.fit}${verdicts.get(channel.channelId)!.why ? `, ${verdicts.get(channel.channelId)!.why}` : ""}.` : ""}${channel.recentTitles.length ? `\nRecent videos: ${channel.recentTitles.slice(0, 3).join(" / ")}` : ""}\n${email ? "The email is the business contact in the channel description." : "No email in the channel description: look for a business email on the channel's About page."}${channel.description ? `\n\nChannel description: ${channel.description}` : ""}`,
+      notes: `Found by the influencer agent for "${channel.query}". Fits because their own videos and description mention: ${channel.fit.matched.join(", ")}. Newest video on the topic: ${channel.lastVideoAt ? channel.lastVideoAt.slice(0, 10) : "unknown"}. About ${Number(channel.medianViews).toLocaleString("en")} views per recent video.${verdicts?.get(channel.channelId) ? ` AI check: ${verdicts.get(channel.channelId)!.fit}${verdicts.get(channel.channelId)!.why ? `, ${verdicts.get(channel.channelId)!.why}` : ""}.` : ""}${channel.recentTitles.length ? `\nRecent videos: ${channel.recentTitles.slice(0, 3).join(" / ")}` : ""}\n${email ? "The email is the business contact the creator published in their channel or video descriptions." : "No business email in their channel or video descriptions: look for one on the channel's About page, then add it to this lead."}${channel.description ? `\n\nChannel description: ${channel.description}` : ""}`,
     };
     const { data, error } = await ctx.db.from("marketing_leads").insert({ ...leadRow(lead), youtube_channel_id: channel.channelId, created_by: ctx.userId }).select("id").single();
     if (error) {
@@ -1517,13 +1568,14 @@ async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<type
       throw error;
     }
     created++;
+    leadIds.push(String(data.id));
     if (email) {
       usedEmails.add(email);
       withEmail++;
     }
     await audit(ctx, "lead.created", "lead", data.id, { source: "youtube_api", agent: "influencer" });
   }
-  return { channelsSeen: new Set(candidates.map((item) => item.channelId)).size, outOfRange, alreadyLeads, inactive, offTopic, aiRejected, aiChecked: verdicts !== null, created, withEmail, failedQueries, failed: null as string | null };
+  return { channelsSeen: new Set(candidates.map((item) => item.channelId)).size, outOfRange, alreadyLeads, inactive, offTopic, lowViews, otherLanguage, aiRejected, aiChecked: verdicts !== null, created, withEmail, leadIds, failedQueries, failed: null as string | null };
 }
 
 function runAgent(ctx: MarketingContext, agent: RunnableAgent, trigger: "admin" | "schedule") {
@@ -1924,9 +1976,9 @@ async function retryInboundMessages(ctx: MarketingContext): Promise<number> {
 async function lookupInstagramCreators(
   ctx: MarketingContext,
   handles: string[],
-  options: { range?: { min: number; max: number }; topics?: Map<string, string>; maxAdded?: number; agent?: string } = {},
+  options: { range?: { min: number; max: number }; topics?: Map<string, string>; maxAdded?: number; agent?: string; language?: string } = {},
 ) {
-  const results: Array<{ handle: string; status: "added" | "exists" | "not_found" | "out_of_range" | "inactive" | "off_topic" | "error"; leadId?: string; email?: boolean; error?: string }> = [];
+  const results: Array<{ handle: string; status: "added" | "exists" | "not_found" | "out_of_range" | "inactive" | "off_topic" | "other_language" | "error"; leadId?: string; email?: boolean; error?: string }> = [];
   let added = 0;
   const { data: known, error } = await ctx.db.from("marketing_leads").select("id, platform, handle, email");
   if (error) throw error;
@@ -1962,6 +2014,10 @@ async function lookupInstagramCreators(
     if (options.range) {
       if (!creatorActive(found.lastPostAt, nowOf(ctx)) || (found.mediaCount !== null && found.mediaCount < CREATOR_FIT_RULES.minPosts)) {
         results.push({ handle, status: "inactive" });
+        continue;
+      }
+      if (options.language && speaksLanguage([found.biography, ...found.recentCaptions], [], options.language) === false) {
+        results.push({ handle, status: "other_language" });
         continue;
       }
       if (!fit.fits) {
@@ -2555,7 +2611,9 @@ async function autopilotState(ctx: MarketingContext, config: AutopilotConfig): P
     lastSeoRunAt: lastRun("seo"),
     lastInfluencerRunAt: lastRun("influencer"),
     followUps: followCandidates.filter(allowed).sort((a: any, b: any) => String(a.next_follow_up_at).localeCompare(String(b.next_follow_up_at))).map(ref),
-    newLeads: newCandidates.filter(allowed).sort((a: any, b: any) => Number(b.score) - Number(a.score)).map(ref),
+    // Leads with an email first: only they can get an email.
+    newLeads: newCandidates.filter(allowed).sort((a: any, b: any) => Number(Boolean(b.email)) - Number(Boolean(a.email)) || Number(b.score) - Number(a.score)).map(ref),
+    creatorsWaiting: (leads.data ?? []).filter((lead: any) => lead.kind === "creator" && (lead.status === "new" || lead.status === "qualified") && lead.email && !everMessaged.has(lead.id) && allowed(lead)).length,
     pendingSeoTasks: actionRows.filter((row) => row.agent === "seo" && row.status === "pending").length,
     advice: limitAdvice(resultData, settings, now),
     research: Boolean(ctx.llm?.research),
@@ -2867,6 +2925,63 @@ async function examplePost(ctx: MarketingContext, learning: Learning | undefined
   return data.body;
 }
 
+/**
+ * First messages or follow-ups for leads: an AI draft per lead, queued for approval.
+ * With send on, creators with a public business email get it right away.
+ */
+async function writeLeadMessages(ctx: MarketingContext, leadIds: string[], options: { followUp: boolean; send: boolean; angle: string | null; language: string | null }) {
+  const followUp = options.followUp;
+  const settings = await getSettings(ctx.db);
+  // Creators get their email in the language the creator search looks for.
+  const creatorLanguage = readInfluencerConfig(await getAgentConfig(ctx.db, "influencer")).language;
+  const created: string[] = [];
+  const names: string[] = [];
+  const sentNames: string[] = [];
+  const problems: string[] = [];
+  let stoppedForTime = false;
+  for (const leadId of leadIds) {
+    if (outOfTime(ctx)) {
+      stoppedForTime = true;
+      break;
+    }
+    const { data: lead, error } = await ctx.db.from("marketing_leads").select("*").eq("id", leadId).maybeSingle();
+    if (error) throw error;
+    if (!lead || lead.status === "do_not_contact") continue;
+    const agent: Agent = lead.kind === "creator" ? "influencer" : "email";
+    if (settings[agent].mode === "manual") continue;
+    const draft = await generateDraft(ctx, buildOutreachPrompt(lead, { goal: followUp ? FOLLOW_UP_GOAL : FIRST_MESSAGE_GOAL, language: lead.kind === "creator" && creatorLanguage !== "any" ? creatorLanguage : options.language, angle: options.angle }), { purpose: followUp ? "follow_up_message" : "outreach_message", agent });
+    if (!draft.ok) {
+      problems.push(draft.error);
+      if (draft.status === 429 || draft.status === 503) break;
+      continue;
+    }
+    const action = await queueAction(ctx, {
+      agent,
+      actionType: "outreach_message",
+      platform: lead.email ? "email" : lead.platform,
+      title: `${followUp ? "Follow-up to" : "Message to"} ${lead.name}`.slice(0, 200),
+      body: draft.text,
+      leadId: lead.id,
+      aiGenerated: true,
+      metadata: { autopilot: true, followUp },
+    });
+    // One follow-up per lead: the date is cleared so the draft is not written again.
+    if (followUp) await ctx.db.from("marketing_leads").update({ next_follow_up_at: null, updated_at: nowOf(ctx).toISOString() }).eq("id", lead.id);
+    created.push(action.id);
+    // Only creators with a public business email get it without approval.
+    if (options.send && lead.kind === "creator" && lead.email) {
+      const sent = await sendReplyAction(ctx, action.id);
+      if (sent.ok) {
+        sentNames.push(lead.name);
+        continue;
+      }
+      problems.push(`${lead.name}: ${sent.error}`);
+    }
+    names.push(lead.name);
+  }
+  return { created, names, sentNames, problems, stoppedForTime };
+}
+
 async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config: AutopilotConfig, learning?: Learning): Promise<TaskOutcome> {
   const { db } = ctx;
   const base = { kind: task.kind, agent: task.agent, reason: task.reason };
@@ -2958,52 +3073,7 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
 
   if (task.kind === "follow_ups" || task.kind === "first_messages") {
     const followUp = task.kind === "follow_ups";
-    const settings = await getSettings(db);
-    const created: string[] = [];
-    const names: string[] = [];
-    const sentNames: string[] = [];
-    const problems: string[] = [];
-    let stoppedForTime = false;
-    for (const leadId of task.leadIds ?? []) {
-      if (outOfTime(ctx)) {
-        stoppedForTime = true;
-        break;
-      }
-      const { data: lead, error } = await db.from("marketing_leads").select("*").eq("id", leadId).maybeSingle();
-      if (error) throw error;
-      if (!lead || lead.status === "do_not_contact") continue;
-      const agent: Agent = lead.kind === "creator" ? "influencer" : "email";
-      if (settings[agent].mode === "manual") continue;
-      const draft = await generateDraft(ctx, buildOutreachPrompt(lead, { goal: followUp ? FOLLOW_UP_GOAL : FIRST_MESSAGE_GOAL, language: config.language, angle: task.angle ?? null }), { purpose: followUp ? "follow_up_message" : "outreach_message", agent });
-      if (!draft.ok) {
-        problems.push(draft.error);
-        if (draft.status === 429 || draft.status === 503) break;
-        continue;
-      }
-      const action = await queueAction(ctx, {
-        agent,
-        actionType: "outreach_message",
-        platform: lead.email ? "email" : lead.platform,
-        title: `${followUp ? "Follow-up to" : "Message to"} ${lead.name}`.slice(0, 200),
-        body: draft.text,
-        leadId: lead.id,
-        aiGenerated: true,
-        metadata: { autopilot: true, followUp },
-      });
-      // One follow-up per lead: the date is cleared so the draft is not written again.
-      if (followUp) await db.from("marketing_leads").update({ next_follow_up_at: null, updated_at: nowOf(ctx).toISOString() }).eq("id", lead.id);
-      created.push(action.id);
-      // Only creators with a public business email get it without approval.
-      if (task.send && lead.kind === "creator" && lead.email) {
-        const sent = await sendReplyAction(ctx, action.id);
-        if (sent.ok) {
-          sentNames.push(lead.name);
-          continue;
-        }
-        problems.push(`${lead.name}: ${sent.error}`);
-      }
-      names.push(lead.name);
-    }
+    const { created, names, sentNames, problems, stoppedForTime } = await writeLeadMessages(ctx, task.leadIds ?? [], { followUp, send: Boolean(task.send), angle: task.angle ?? null, language: config.language });
     if (!created.length) return { ...base, status: problems.length ? "failed" : "skipped", note: problems[0] ?? (stoppedForTime ? OUT_OF_TIME_NOTE : "No lead needed a message after all.") };
     const what = followUp ? "follow-up" : "first message";
     const parts = [
@@ -3016,7 +3086,7 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
   }
 
   if (task.kind === "seo_scan" || task.kind === "creator_scan") {
-    const run = task.kind === "seo_scan" ? await runSeoAgent(ctx, "schedule") : await runInfluencerAgent(ctx, "schedule");
+    const run = task.kind === "seo_scan" ? await runSeoAgent(ctx, "schedule") : await runInfluencerAgent(ctx, "schedule", { send: Boolean(task.send), angle: task.angle ?? null, maxDrafts: task.maxDrafts ?? 0 });
     const summary: any = run.summary ?? {};
     if (run.status === "failed") return { ...base, status: "failed", note: String(summary.reason ?? "The agent failed.") };
     if (run.status === "skipped") return { ...base, status: "skipped", note: String(summary.reason ?? "Nothing to do.") };
@@ -3026,7 +3096,13 @@ async function runAutopilotTask(ctx: MarketingContext, task: PlannedTask, config
         ? { ...base, status: "waiting", note: `${created} SEO suggestions wait for you. Page changes are never published by Autopilot.` }
         : { ...base, status: "done", note: "No new SEO opportunities this week." };
     }
-    return { ...base, status: "done", note: created ? `Added ${created} creator leads.` : "No new creators matched this week." };
+    const drafts = summary.drafts ?? null;
+    const draftNote = drafts?.written
+      ? `${drafts.sent ? ` Sent ${drafts.sent} first email${drafts.sent === 1 ? "" : "s"}.` : ""}${drafts.waiting ? ` ${drafts.waiting} first email${drafts.waiting === 1 ? " waits" : "s wait"} for your approval.` : ""}`
+      : drafts?.note || drafts?.problem ? ` ${drafts.note ?? drafts.problem}` : "";
+    const noEmail = created - Number(summary.withEmail ?? 0);
+    const emailNote = noEmail > 0 ? ` ${noEmail} published no business email: add one on the lead to email them.` : "";
+    return { ...base, status: drafts?.waiting ? "waiting" : "done", note: created ? `Added ${created} creator leads.${draftNote}${emailNote}` : "No new creators matched this time.", ...(drafts?.actionIds?.length ? { actionIds: drafts.actionIds } : {}) };
   }
 
   if (task.kind === "limits") {
@@ -3794,7 +3870,7 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
       console.error("[Marketing] The editor's findings could not be saved:", error?.message || error);
     }
     // Creator emails that wait: the founder gets each one with its Send button.
-    const waitingCreatorDrafts = outcomes.filter((item) => (item.kind === "first_messages" || item.kind === "follow_ups") && item.status === "waiting").flatMap((item) => (item as any).actionIds ?? []);
+    const waitingCreatorDrafts = outcomes.filter((item) => (item.kind === "first_messages" || item.kind === "follow_ups" || item.kind === "creator_scan") && item.status === "waiting").flatMap((item) => (item as any).actionIds ?? []);
     let creatorCheck: { sent: number; drafts: number; reason?: string } = { sent: 0, drafts: 0 };
     try {
       creatorCheck = await sendCreatorApprovalEmail(ctx, waitingCreatorDrafts, runId);
@@ -5784,7 +5860,8 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       if (!query) return json({ error: "Write what the channels are about" }, { status: 400 });
       const regionRaw = cleanText(body?.region, 2)?.toUpperCase() ?? null;
       const region = regionRaw && /^[A-Z]{2}$/.test(regionRaw) ? regionRaw : null;
-      const channels = await searchYouTubeChannels(connectionContext(ctx), query, region, { publishedAfter: new Date(nowOf(ctx).getTime() - CREATOR_FIT_RULES.activeDays * DAY_MS).toISOString() });
+      const creatorConfig = readInfluencerConfig(await getAgentConfig(db, "influencer"));
+      const channels = await searchYouTubeChannels(connectionContext(ctx), query, region, { publishedAfter: new Date(nowOf(ctx).getTime() - CREATOR_FIT_RULES.activeDays * DAY_MS).toISOString(), language: creatorConfig.language === "any" ? null : creatorConfig.language });
       const { data: existing, error } = await db.from("marketing_leads").select("website");
       if (error) throw error;
       const known = new Set((existing ?? []).map((row: any) => row.website).filter(Boolean));
@@ -5792,9 +5869,11 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       return json({
         channels: channels.map((channel) => {
           const fit = creatorFit([channel.description, ...channel.recentTitles]);
-          const preview = scoreLead({ kind: "creator", audienceSize: channel.subscribers, country: channel.country, topics: fit.matched.length ? fit.matched : [query], website: channel.url, source: "youtube_api" });
-          return { ...channel, score: preview.score, fits: fit.fits, fitWords: fit.matched, alreadyLead: known.has(channel.url) };
-        }).sort((a, b) => Number(b.fits) - Number(a.fits) || b.score - a.score),
+          const preview = scoreLead({ kind: "creator", audienceSize: channel.subscribers, country: channel.country, topics: fit.matched.length ? fit.matched : [query], website: channel.url, source: "youtube_api", email: channel.email, avgViews: channel.medianViews });
+          const enoughViews = channel.medianViews !== null && channel.medianViews >= creatorConfig.minAvgViews;
+          const language = speaksLanguage([channel.description, ...channel.recentTitles], channel.languages, creatorConfig.language);
+          return { ...channel, score: preview.score, fits: fit.fits, fitWords: fit.matched, enoughViews, minAvgViews: creatorConfig.minAvgViews, otherLanguage: language === false, alreadyLead: known.has(channel.url) };
+        }).sort((a, b) => Number(b.fits && b.enoughViews && !b.otherLanguage) - Number(a.fits && a.enoughViews && !a.otherLanguage) || b.score - a.score),
       });
     }
 

@@ -312,6 +312,11 @@ describe("YouTube creator search", () => {
           { id: { videoId: "v2" }, snippet: { channelId: "UC1", title: "Cancel these subscriptions", publishedAt: "2026-12-10T10:00:00Z" } },
           { id: { videoId: "v3" }, snippet: { channelId: "UC2", title: "Saving tips", publishedAt: "2026-11-20T10:00:00Z" } },
         ] })],
+        [/youtube\/v3\/videos/, () => jsonResponse({ items: [
+          { id: "v1", snippet: { channelId: "UC1", defaultAudioLanguage: "nl", description: "Zakelijk: geld@gids.example" }, statistics: { viewCount: "4000" } },
+          { id: "v2", snippet: { channelId: "UC1", defaultAudioLanguage: "nl" }, statistics: { viewCount: "9000" } },
+          { id: "v3", snippet: { channelId: "UC2" }, statistics: { viewCount: "120" } },
+        ] })],
         [/youtube\/v3\/channels/, () => jsonResponse({ items: [
           { id: "UC1", snippet: { title: "Geld Gids", customUrl: "@geldgids", country: "be", description: "Budgeting tips" }, statistics: { subscriberCount: "12000", videoCount: "80", hiddenSubscriberCount: false } },
           { id: "UC2", snippet: { title: "Secret Saver" }, statistics: { hiddenSubscriberCount: true, videoCount: "3" } },
@@ -328,7 +333,10 @@ describe("YouTube creator search", () => {
     expect(calls[0].url).toContain("regionCode=BE");
     // Recent videos, not channel names: what creators make now.
     expect(calls[0].url).toContain("type=video");
-    expect(result.body.channels[0]).toMatchObject({ recentTitles: ["How I budget 1,000 euros", "Cancel these subscriptions"], lastVideoAt: "2026-12-10T10:00:00Z" });
+    expect(result.body.channels[0]).toMatchObject({ recentTitles: ["How I budget 1,000 euros", "Cancel these subscriptions"], lastVideoAt: "2026-12-10T10:00:00Z", medianViews: 6500, languages: ["nl"], email: "geld@gids.example" });
+    expect(result.body.channels[1]).toMatchObject({ medianViews: 120, languages: [] });
+    // One call for the views of all videos found.
+    expect(calls.filter((item) => item.url.includes("/videos?")).length).toBe(1);
     expect((await call("POST", "/marketing/youtube/search", { query: " " })).status).toBe(400);
   });
 });

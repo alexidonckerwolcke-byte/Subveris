@@ -58,6 +58,10 @@ export const FIRST_MESSAGE_MIN_SCORE = 50;
 export const MAX_WAITING_POSTS = 3;
 /** The weekly agents run on Mondays; Autopilot catches up when they are this late. */
 export const SCAN_OVERDUE_DAYS = 8;
+/** First emails written right after a creator search (each is one AI call). */
+export const CREATOR_DRAFTS_PER_SCAN = 3;
+/** Fewer creators than this waiting for a first email: search again the next day, not next week. */
+export const CREATOR_PIPELINE_MIN = 5;
 
 export type AutopilotLanguage = "en" | "nl" | "fr";
 
@@ -318,6 +322,8 @@ export interface AutopilotState {
   lastInfluencerRunAt: string | null;
   followUps: AutopilotLeadRef[];
   newLeads: AutopilotLeadRef[];
+  /** New creators with a business email who did not get a first email yet. */
+  creatorsWaiting?: number;
   /** Pending SEO suggestions; no new scan while many still wait. */
   pendingSeoTasks: number;
   advice: LimitAdvice[];
@@ -401,6 +407,8 @@ export interface PlannedTask {
   format?: PostFormat;
   /** How creators could mention Subveris this week (from the plan). */
   angle?: string | null;
+  /** Creator search: how many first emails it may write in this run. */
+  maxDrafts?: number;
 }
 
 export interface SkippedTask {
@@ -634,8 +642,16 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
   const creatorAge = daysSince(state.lastInfluencerRunAt, now);
   if (modes.influencer === "manual") skip("creator_scan", "The Creator agent is on Manual.");
   else if (!state.youtube && !state.instagramCreators) skip("creator_scan", "Connect Google with YouTube access, or Instagram (Integrations), so Autopilot can find creators.", true);
-  else if (creatorAge !== null && creatorAge < SCAN_OVERDUE_DAYS) { /* ran this week */ }
-  else wanted.push({ kind: "creator_scan", agent: "influencer", reason: creatorAge === null ? "The creator search never ran." : `The last creator search was ${Math.floor(creatorAge)} days ago.`, aiCalls: state.llm ? 1 : 0 });
+  else if (creatorAge !== null && creatorAge < 1) { /* ran today */ }
+  // Weekly, or daily while fewer than a handful of creators wait for a first email.
+  else if (creatorAge !== null && creatorAge < SCAN_OVERDUE_DAYS && (state.creatorsWaiting ?? 0) >= CREATOR_PIPELINE_MIN) { /* enough creators to email this week */ }
+  else {
+    const waiting = state.creatorsWaiting ?? 0;
+    const reason = creatorAge === null
+      ? "The creator search never ran."
+      : creatorAge >= SCAN_OVERDUE_DAYS ? `The last creator search was ${Math.floor(creatorAge)} days ago.` : `Only ${waiting} new creator${waiting === 1 ? "" : "s"} with a business email ${waiting === 1 ? "waits" : "wait"} for a first email, so it looks for more today.`;
+    wanted.push({ kind: "creator_scan", agent: "influencer", reason, send: autoSend, angle: strategy?.plan?.creatorAngle ?? null, maxDrafts: state.llm ? CREATOR_DRAFTS_PER_SCAN : 0, aiCalls: state.llm ? 1 + CREATOR_DRAFTS_PER_SCAN : 0 });
+  }
 
   // 7. Weekly AI visibility check: read-only, one AI call per question.
   const visibilityAge = daysSince(state.lastVisibilityAt, now);
@@ -658,6 +674,12 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
   const tasks: PlannedTask[] = [];
   for (const task of wanted) {
     if (task.aiCalls > budget) {
+      // The creator search still runs, with fewer first emails.
+      if (task.kind === "creator_scan" && budget > 0) {
+        tasks.push({ ...task, maxDrafts: budget - 1, aiCalls: budget });
+        budget = 0;
+        continue;
+      }
       if (task.leadIds && budget > 0) {
         tasks.push({ ...task, leadIds: task.leadIds.slice(0, budget), aiCalls: budget });
         budget = 0;
