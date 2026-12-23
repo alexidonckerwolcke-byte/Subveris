@@ -135,7 +135,7 @@ export function applyGuardTrips(config: AutopilotConfig, trips: GuardTrip[], now
 // The team: who does what, and how it is going
 // ---------------------------------------------------------------------------
 
-export type MemberId = "manager" | "social" | "reels" | "newsletter" | "creators" | "seo_writer" | "seo_analyst" | "ai_visibility" | "analyst";
+export type MemberId = "manager" | "social" | "reels" | "newsletter" | "creators" | "seo_writer" | "seo_analyst" | "ai_visibility" | "analyst" | "research" | "conversion";
 /**
  * done: the latest run today did its work; due: it gets work on the next run;
  * waiting: nothing is due; blocked: a setup step is missing.
@@ -158,6 +158,8 @@ export const TEAM: TeamMember[] = [
   { id: "seo_writer", title: "SEO writer", what: "Writes new cancellation guides from official sources. A GitHub workflow publishes a guide only when the type check, the tests and the build pass.", kinds: [] },
   { id: "seo_analyst", title: "SEO analyst", what: "Reads Google Search Console and lists search terms to write about. Those terms also feed the topics of the posts.", kinds: ["seo_scan"] },
   { id: "ai_visibility", title: "AI visibility analyst", what: "Asks Google's AI the questions people ask about subscriptions and records whether subveris.com is cited. It only reads.", kinds: ["ai_visibility"] },
+  { id: "research", title: "Research desk", what: "In goal mode, once a week: looks up recent statistics about subscriptions and spending with Google Search. A statistic is kept only when its source is a page Google returned and the number is really on that page. The writers may quote only these, with the source named.", kinds: ["research"] },
+  { id: "conversion", title: "Conversion", what: "In goal mode: free users who turned on \"Product news and tips\" get one email about Premium, with their own numbers and the real prices. You approve the text once; it never goes to paying customers or to anyone twice.", kinds: ["conversion_emails"] },
   { id: "analyst", title: "Analyst", what: "Counts visits and sign-ups per post and per agent from the tagged links, and sends the weekly report on Mondays.", kinds: [] },
 ];
 
@@ -188,6 +190,8 @@ export interface TeamInput {
   seoPages: { notDue: string | null; lastPublishedAt: string | null; lastFailed: string | null; lastFailedTopic?: string | null; lastFailedAt?: string | null; failedInARow?: number };
   weeklyReport: { enabled: boolean; emailReady: boolean; lastSentAt: string | null; lastFailed?: { at: string; error: string } | null };
   results: Record<string, { created: number; published: number; visits: number; signups: number; emailsSent: number }>;
+  /** Goal mode: off makes the goal members "off". */
+  goal?: { on: boolean };
   /** The time the view is made (UTC days decide "today"). */
   now?: Date;
 }
@@ -284,6 +288,12 @@ export function buildTeamView(input: TeamInput): MemberView[] {
       }
       return { ...member, when, state: "waiting", status: `Counts visits and sign-ups as they come in. Next weekly report by email: ${shortDay(nextMonday(now, false))}. It only reads; nothing comes to Approvals.`, last: lastDone, fix: [], results: memberResults(input, []) };
     }
+
+    if ((member.id === "research" || member.id === "conversion") && !input.goal?.on) {
+      return { ...member, when: member.id === "research" ? "Once a week, in goal mode" : "Every day, in goal mode", state: "off", status: "Goal mode is off. Turn it on under Team > Goal.", last, fix: [], results: memberResults(input, []) };
+    }
+    if (member.id === "research") when = "Once a week";
+    if (member.id === "conversion") when = "Every day, once per user";
 
     if (member.id === "social") agents = ["social", "content"];
     if (member.id === "reels") agents = [];

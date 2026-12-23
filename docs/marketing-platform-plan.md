@@ -459,3 +459,23 @@ Code: `marketing-strategy.ts` (stages, weekly plan, stored readings and look-bac
 - When the editor holds a draft for a reason a writer can fix, the writer writes it again once with that reason, and the editor rereads it (2 extra AI calls, only then). If it is held again, it waits in Approvals.
 - Held posts do not count toward the "3 posts wait for approval" stop, so posting goes on.
 - Held items nobody approves within 3 days are set aside (status rejected, with the reason) at the start of the next run, so a held newsletter does not block the next one. The daily email says how many.
+
+## 19. Goal mode: the first paying customers
+
+Turn it on under Marketing > Team > Goal (default goal: 100 paying customers). Turning it on also turns the Autopilot on, unless marketing is stopped.
+
+**What counts as a paying customer.** A Premium or Family plan that is active and has a Stripe subscription. A family counts once (its members share one Stripe subscription). Trials are shown apart and not counted. Admin accounts are left out. If the plans cannot be read, nothing is counted or guessed. Every run stores the day's count, so the pace (net new per week over 28 days) and the weeks left are measured, not estimated.
+
+**The funnel (last 28 days).** Visits from the team's tagged links, new accounts, accounts that added a subscription, accounts at the free limit (3), and those sign-ups who pay now. The weakest step decides the team's focus (reach, sign-up, activation or conversion), and the goal, the count and that focus go into the team brief: the weekly plan, every writer and the editor see it.
+
+**Research desk (weekly, 1 AI call).** Gemini with Google Search looks for recent statistics about subscriptions and spending. A statistic is kept only when its source is a page Google returned, the claim has a number, and that number is really on the page (the page is fetched and checked). At most 24 are kept, each for about a year. Writers may quote only these, with the source named; the editor treats any other number as a broken fact. Without facts, posts use no statistics.
+
+**Channel playbooks.** Each writer gets the rules of its channel and stage. LinkedIn, for example: a hook before "see more", the founder's voice, one researched number with its source, no engagement bait, no link or sales pitch while the audience is being built, and a link only once the stage is conversion.
+
+**Premium email (no AI).** A fixed text with the person's own numbers (how many subscriptions they track and what they cost a month, in euro only) and the prices from the pricing page. The founder approves the text once under Team > Goal; a new text version needs a new approval. It goes only to free users who turned on "Product news and tips", have had their account for 3 days and track a subscription. Never to paying customers (if the plans cannot be read, nobody gets it), never twice (a row in `marketing_conversion_emails` is claimed before sending), not to suppressed addresses, at most 20 a run, with the unsubscribe link and headers. It respects the stop switch and the Email agent's Manual mode. Its links carry the approval's campaign tag, so sign-ups and payments from it are counted for the Email agent.
+
+**Opt-in.** Free users with at least one subscription see a small card on the dashboard: "Send me tips" turns on product news (with the consent time stored), "No thanks" hides it on that device.
+
+**Learning from payments.** A paying customer from a post's link weighs 100, a sign-up 20, a visit 1, so topics that bring paying customers come back first.
+
+**Setup.** Run `supabase/migrations/20261223_000000_marketing_goal.sql` in the Supabase SQL editor (new config keys `goal` and `research`, and the table `marketing_conversion_emails`), then deploy the API.

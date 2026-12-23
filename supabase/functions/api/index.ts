@@ -2284,6 +2284,23 @@ runtimeDeno?.serve?.(async (req: Request) => {
         const { data, error } = await supabase.auth.admin.getUserById(userId);
         return error ? null : data?.user?.created_at ?? null;
       },
+      // Accounts made since a moment, for goal mode's funnel. Every page is read (the
+      // order of the list is not guaranteed), up to 20,000 accounts; null on any error.
+      listSignups: async (sinceIso: string) => {
+        const since = new Date(sinceIso).getTime();
+        const found: Array<{ id: string; createdAt: string }> = [];
+        for (let page = 1; page <= 20; page++) {
+          const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
+          if (error) return null;
+          const users = data?.users ?? [];
+          for (const user of users) {
+            const created = new Date(user.created_at ?? "").getTime();
+            if (Number.isFinite(created) && created >= since) found.push({ id: user.id, createdAt: user.created_at });
+          }
+          if (users.length < 1000) return found;
+        }
+        return found;
+      },
       resendWebhookSecret: runtimeDeno?.env?.get("RESEND_WEBHOOK_SECRET")?.trim() || null,
       voice: runtimeDeno?.env?.get("TWILIO_ACCOUNT_SID")?.trim() && runtimeDeno?.env?.get("TWILIO_AUTH_TOKEN")?.trim() && runtimeDeno?.env?.get("TWILIO_PHONE_NUMBER")?.trim()
         ? {

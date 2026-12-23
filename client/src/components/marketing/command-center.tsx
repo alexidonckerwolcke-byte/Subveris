@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
+import type { GoalData } from "./goal-panel";
 
 export type SectionId =
   | "team" | "overview" | "approvals" | "results"
@@ -134,6 +135,19 @@ export function CommandHeader({ userId, overview, onRefresh, onOpen }: { userId:
     queryFn: async () => (await apiRequest("GET", "/api/marketing/team")).json(),
     retry: false,
   });
+  const goalQuery = useQuery<GoalData>({
+    queryKey: ["/api/marketing/goal", userId],
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/goal")).json(),
+    retry: false,
+  });
+  const g = goalQuery.data;
+  const goal: { value: string; detail: string; tone: Tone } = !g
+    ? { value: goalQuery.isError ? "Unknown" : "…", detail: "Paying customers", tone: "idle" }
+    : {
+        value: `${g.progress.paying ?? "–"} / ${g.progress.target}`,
+        detail: !g.goal.on ? "Goal mode is off" : g.progress.reached ? "Goal reached" : g.progress.perWeek ? `+${g.progress.perWeek} a week` : "Goal mode is on",
+        tone: !g.goal.on ? "idle" : g.progress.paying === null ? "warn" : "good",
+      };
   const pending = Number(overview?.actions?.byStatus?.pending ?? 0);
   const t = team.data;
   const autopilot: { value: string; detail: string; tone: Tone } = !t
@@ -183,7 +197,8 @@ export function CommandHeader({ userId, overview, onRefresh, onOpen }: { userId:
           </Button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6">
+          <Readout label="Paying customers" value={goal.value} detail={goal.detail} tone={goal.tone} onClick={() => onOpen("team")} />
           <Readout label="Autopilot" value={autopilot.value} detail={autopilot.detail} tone={autopilot.tone} onClick={() => onOpen("team")} />
           <Readout
             label="Waiting for you"
@@ -212,7 +227,6 @@ export function CommandHeader({ userId, overview, onRefresh, onOpen }: { userId:
             detail="Integrations connected"
             tone={overview?.integrations?.connected ? "good" : "warn"}
             onClick={() => onOpen("integrations")}
-            className="col-span-2 lg:col-span-1"
           />
         </div>
       </div>

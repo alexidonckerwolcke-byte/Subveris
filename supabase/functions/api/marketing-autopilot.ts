@@ -349,6 +349,16 @@ export interface AutopilotState {
     /** Questions Google's AI answers without citing Subveris. */
     aiQuestions: string[];
   };
+  /** Goal mode ("first paying customers"), when it is on. */
+  goal?: {
+    on: boolean;
+    /** The research desk is due (weekly). */
+    researchDue: boolean;
+    /** The founder approved the current Premium email text. */
+    conversionApproved: boolean;
+    /** Free users who asked for tips and are due the Premium email (null: not known). */
+    conversionDue: number | null;
+  };
 }
 
 export type AutopilotTaskKind =
@@ -365,6 +375,8 @@ export type AutopilotTaskKind =
   | "seo_scan"
   | "creator_scan"
   | "ai_visibility"
+  | "research"
+  | "conversion_emails"
   | "limits";
 
 export interface PlannedTask {
@@ -412,6 +424,8 @@ export const TASK_LABELS: Record<AutopilotTaskKind, string> = {
   seo_scan: "SEO scan",
   creator_scan: "Creator search",
   ai_visibility: "AI visibility check",
+  research: "Research desk (statistics with sources)",
+  conversion_emails: "Premium email to free users",
   limits: "Daily limits",
 };
 
@@ -466,6 +480,13 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
   const open = state.openNewsletter;
   if (open && open.status === "approved" && open.autopilot && modes.email !== "manual") {
     wanted.push({ kind: "newsletter_continue", agent: "email", reason: open.error ?? "The newsletter has subscribers left.", actionId: open.id, aiCalls: 0 });
+  }
+
+  // 1b. Goal mode: the research desk finds statistics with a checked source first, so today's writers can use them.
+  const goal = state.goal?.on ? state.goal : null;
+  if (goal?.researchDue) {
+    if (!state.research) skip("research", noAi, true);
+    else wanted.push({ kind: "research", agent: "manager", reason: "Goal mode: the writers need fresh statistics with a source (weekly).", aiCalls: 1 });
   }
 
   // 2. Posts on posting days, one per chosen channel, all on the same topic.
@@ -594,6 +615,14 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     }
   }
 
+  // 3b. Goal mode: free users who asked for tips get the approved Premium email once (no AI).
+  if (goal) {
+    if (modes.email === "manual") skip("conversion_emails", "The Email agent is on Manual.");
+    else if (state.newsletterSetupMissing.length) skip("conversion_emails", `Email is not set up: add ${state.newsletterSetupMissing.join(", ")} in Supabase.`, true);
+    else if (!goal.conversionApproved) skip("conversion_emails", "Approve the Premium email once (Team > Goal); afterwards it goes out by itself.", true);
+    else if (goal.conversionDue) wanted.push({ kind: "conversion_emails", agent: "email", reason: `${goal.conversionDue} free ${goal.conversionDue === 1 ? "user who asked" : "users who asked"} for tips ${goal.conversionDue === 1 ? "is" : "are"} due the Premium email.`, aiCalls: 0 });
+  }
+
   // 6. The weekly scans, when the Monday job did not run.
   const seoAge = daysSince(state.lastSeoRunAt, now);
   if (modes.seo === "manual") skip("seo_scan", "The SEO agent is on Manual.");
@@ -678,7 +707,7 @@ export function needsYouTotal(needs: NeedsYou): number {
 }
 
 /** The daily email: what Autopilot did and what waits for the admin. */
-export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome[]; blockers: SkippedTask[]; needs: NeedsYou; stops?: string[]; pauseUrl?: string | null; check?: { note: string | null; postponed: Array<{ kind: AutopilotTaskKind; why: string }> } | null; expired?: number; founderLessons?: number }, appOrigin: string): { subject: string; text: string; html: string } {
+export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome[]; blockers: SkippedTask[]; needs: NeedsYou; stops?: string[]; pauseUrl?: string | null; check?: { note: string | null; postponed: Array<{ kind: AutopilotTaskKind; why: string }> } | null; expired?: number; founderLessons?: number; goal?: string | null }, appOrigin: string): { subject: string; text: string; html: string } {
   const origin = appOrigin.replace(/\/+$/, "");
   const done = input.outcomes.filter((item) => item.status === "done");
   const waiting = input.outcomes.filter((item) => item.status === "waiting");
@@ -686,6 +715,7 @@ export function buildAutopilotDigest(input: { day: string; outcomes: TaskOutcome
   const needCount = needsYouTotal(input.needs);
   const subject = `Subveris Autopilot ${input.day}: ${done.length} done, ${needCount} ${needCount === 1 ? "item needs" : "items need"} you`;
   const lines: string[] = [];
+  if (input.goal) lines.push(`The goal: ${input.goal}`, "");
   if (input.stops?.length) {
     lines.push("Safety stops today:");
     for (const stop of input.stops) lines.push(`- ${stop}`);

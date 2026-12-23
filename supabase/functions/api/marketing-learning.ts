@@ -43,6 +43,8 @@ export interface PostStat {
   createdAt: string;
   visits: number;
   signups: number;
+  /** Sign-ups from this post's link who pay now. */
+  paid?: number;
 }
 
 export interface TopicStat {
@@ -50,23 +52,28 @@ export interface TopicStat {
   posts: number;
   visits: number;
   signups: number;
+  /** Sign-ups from these posts who pay now. */
+  paid?: number;
   lastUsedAt: string;
   channels: string[];
 }
 
-function score(item: { visits: number; signups: number }): number {
-  return item.signups * 20 + item.visits;
+/** A paying customer is the goal, a sign-up is a step towards it, a visit a smaller one. */
+function score(item: { visits: number; signups: number; paid?: number }): number {
+  return (item.paid ?? 0) * 100 + item.signups * 20 + item.visits;
 }
 
 /** Joins posts with the visits and sign-ups their links brought. */
-export function postPerformance(posts: PostRecord[], visits: Array<{ campaign: string; visits: number }>, signups: Array<{ campaign: string }>): PostStat[] {
+export function postPerformance(posts: PostRecord[], visits: Array<{ campaign: string; visits: number }>, signups: Array<{ campaign: string }>, paid: Array<{ campaign: string }> = []): PostStat[] {
+  const paidBy = new Map<string, number>();
+  for (const row of paid) paidBy.set(row.campaign, (paidBy.get(row.campaign) ?? 0) + 1);
   const visitsBy = new Map<string, number>();
   for (const row of visits) visitsBy.set(row.campaign, (visitsBy.get(row.campaign) ?? 0) + (Number(row.visits) || 0));
   const signupsBy = new Map<string, number>();
   for (const row of signups) signupsBy.set(row.campaign, (signupsBy.get(row.campaign) ?? 0) + 1);
   return posts.map((post) => {
     const campaign = campaignFor(post.agent, post.id);
-    return { id: post.id, agent: post.agent, platform: post.platform, topic: post.topic, createdAt: post.createdAt, visits: visitsBy.get(campaign) ?? 0, signups: signupsBy.get(campaign) ?? 0 };
+    return { id: post.id, agent: post.agent, platform: post.platform, topic: post.topic, createdAt: post.createdAt, visits: visitsBy.get(campaign) ?? 0, signups: signupsBy.get(campaign) ?? 0, paid: paidBy.get(campaign) ?? 0 };
   });
 }
 
@@ -77,10 +84,11 @@ export function topicPerformance(posts: PostStat[]): TopicStat[] {
     const topic = post.topic?.trim();
     if (!topic) continue;
     const key = topic.toLowerCase();
-    const item = byTopic.get(key) ?? { topic, posts: 0, visits: 0, signups: 0, lastUsedAt: post.createdAt, channels: [] };
+    const item = byTopic.get(key) ?? { topic, posts: 0, visits: 0, signups: 0, paid: 0, lastUsedAt: post.createdAt, channels: [] };
     item.posts++;
     item.visits += post.visits;
     item.signups += post.signups;
+    item.paid = (item.paid ?? 0) + (post.paid ?? 0);
     if (post.createdAt > item.lastUsedAt) item.lastUsedAt = post.createdAt;
     if (post.platform && !item.channels.includes(post.platform)) item.channels.push(post.platform);
     byTopic.set(key, item);
@@ -89,7 +97,7 @@ export function topicPerformance(posts: PostStat[]): TopicStat[] {
 }
 
 export function isWinner(stat: TopicStat): boolean {
-  return stat.signups > 0 || stat.visits >= LEARNING.winnerMinVisits;
+  return (stat.paid ?? 0) > 0 || stat.signups > 0 || stat.visits >= LEARNING.winnerMinVisits;
 }
 
 export function isLoser(stat: TopicStat): boolean {
@@ -128,7 +136,8 @@ export function pickLearnedTopic(input: {
   const recentWinner = input.recentPicks.slice(0, LEARNING.exploitEvery - 1).includes("winner");
   if (winners.length && !recentWinner) {
     const best = winners[0];
-    return { topic: best.topic, pick: "winner", why: `Earlier posts on this topic brought ${best.visits} ${best.visits === 1 ? "visit" : "visits"} and ${best.signups} ${best.signups === 1 ? "sign-up" : "sign-ups"}.` };
+    const paid = best.paid ?? 0;
+    return { topic: best.topic, pick: "winner", why: `Earlier posts on this topic brought ${best.visits} ${best.visits === 1 ? "visit" : "visits"} and ${best.signups} ${best.signups === 1 ? "sign-up" : "sign-ups"}${paid ? `, ${paid} of them ${paid === 1 ? "pays" : "pay"} now` : ""}.` };
   }
   const used = new Set(input.recentTopics.slice(0, LEARNING.freshWindow).map(lower));
   const fromSearch = input.searchQueries.slice(0, 3).map((query) => `What people search for: ${query}`);
@@ -162,7 +171,7 @@ export function learningNotes(stats: TopicStat[]): string | null {
   const worst = stats.filter(isLoser).slice(0, 3);
   if (!best.length && !worst.length) return null;
   const lines = ["What earlier posts taught us (measured visits and sign-ups from the links in each post; do not mention these numbers):"];
-  for (const stat of best) lines.push(`- Worked: "${stat.topic}" (${stat.posts} ${stat.posts === 1 ? "post" : "posts"}, ${stat.visits} visits, ${stat.signups} sign-ups).`);
+  for (const stat of best) lines.push(`- Worked: "${stat.topic}" (${stat.posts} ${stat.posts === 1 ? "post" : "posts"}, ${stat.visits} visits, ${stat.signups} sign-ups${stat.paid ? `, ${stat.paid} paying customers` : ""}).`);
   for (const stat of worst) lines.push(`- Did not work: "${stat.topic}" (${stat.posts} posts, no visits).`);
   lines.push("Use what made the posts that worked work (the angle, the hook, the length), but write something new. Never repeat sentences from earlier posts.");
   return lines.join("\n");

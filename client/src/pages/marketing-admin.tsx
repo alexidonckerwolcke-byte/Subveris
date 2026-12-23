@@ -1977,6 +1977,8 @@ const TASK_LABELS: Record<string, string> = {
   seo_scan: "SEO scan",
   creator_scan: "Creator search",
   ai_visibility: "AI visibility check",
+  research: "Research desk (statistics with sources)",
+  conversion_emails: "Premium email to free users",
   limits: "Daily limits",
 };
 const PAGE_STATUS: Record<string, { label: string; tone: string }> = {

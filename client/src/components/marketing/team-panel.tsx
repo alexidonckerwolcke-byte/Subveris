@@ -17,6 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Switch } from "@/components/ui/switch";
 import { apiRequest } from "@/lib/queryClient";
 import { StrategyPanel, type StrategyData } from "./strategy-panel";
+import { GoalPanel } from "./goal-panel";
 
 type MemberState = "done" | "tried" | "due" | "waiting" | "blocked" | "off" | "problem";
 
@@ -175,6 +176,7 @@ export function TeamPanel({ userId, say, refreshAll }: { userId: string; say: (t
 
   return (
     <div className="space-y-5">
+      <GoalPanel userId={userId} say={say} refreshAll={refreshAll} />
       <Card>
         <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between sm:space-y-0">
           <div className="space-y-1.5">
