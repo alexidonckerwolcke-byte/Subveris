@@ -385,9 +385,16 @@ X gets no reels. Setup: run the migration (it creates the bucket), deploy the `a
 ## 16. Creators: finding them and talking to them
 
 What is possible through official channels only:
-- **YouTube**: the weekly creator scan (Agents) finds channels by topic. When a channel description lists a business email, it is stored on the lead.
+- **YouTube**: the weekly creator scan (Agents) finds channels that made videos on the topic recently. When a channel description lists a business email, it is stored on the lead.
 - **Instagram**: Instagram has no search by topic for apps. The weekly creator search therefore asks Gemini with Google Search for public Instagram creator profiles on each search topic (up to 6 per topic, 15 per run), then checks every username through Instagram's Business Discovery API: followers, bio, website and the business email in the bio. Only business and creator accounts in the follower range become leads. instagram.com itself is never fetched and nobody gets a DM. Usernames the AI gets wrong simply fail the lookup. Needs Instagram connected (with instagram_manage_insights) and `GEMINI_API_KEY`; Meta may require app review before Business Discovery works for accounts other than your own.
 - On the Leads tab, "Instagram creators" still looks up usernames you found yourself (up to 10 at a time).
+- **Only creators who fit** (YouTube and the automatic Instagram search):
+  - **Active:** the search looks at videos from the last 60 days, not at channel names. A channel with no video in 60 days, or with fewer than 10 videos or posts, is left out. On Instagram the 6 newest posts are read.
+  - **On topic:** their own description or bio and recent titles or captions must be about subscriptions, saving money, budgeting, apps or AI tools. Weak words ("tech", "tips", "cancel", "Gemini") only count together with a strong one, and a creator who mostly posts about something else (gaming, music, makeup, betting…) is left out.
+  - **AI check:** one AI call per scan reads the shortlist and drops creators whose audience would not care about Subveris. If the AI is off or does not answer, the rules above decide alone.
+  - Each lead says why it fits and lists its recent videos.
+  - Without search topics of its own, the scan uses topics that fit Subveris (subscriptions, AI tools, AI apps, budgeting apps, abonnementen besparen).
+- **Saved creators are checked again:** creators found before these rules, and not contacted yet, are looked at again at the start of the next scan, or under Leads > Find YouTube creators > "Check saved creators again". A creator who stopped posting or posts about something else is set to lost, with the reason in the notes. Nothing is deleted.
 - **TikTok**: there is no creator search or messaging API. Add TikTok creators by hand (Add a lead) with their business email.
 - **DMs**: Instagram, TikTok and X do not allow cold DMs from apps. Creators are contacted by email only.
 

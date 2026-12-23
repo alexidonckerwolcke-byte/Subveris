@@ -37,6 +37,7 @@ import {
   searchConsoleQueryPages,
   searchConsoleReport,
   searchYouTubeChannels,
+  youTubeChannelActivity,
   startOAuth,
 } from "./marketing-connections.ts";
 import {
@@ -248,6 +249,13 @@ import {
   threadHeaders,
   buildInstagramDiscoveryPrompt,
   instagramHandlesFromText,
+  buildCreatorFitPrompt,
+  creatorActive,
+  creatorFit,
+  CREATOR_FIT_RULES,
+  DEFAULT_CREATOR_QUERIES,
+  type FitCandidate,
+  parseCreatorFit,
 } from "./marketing-creators.ts";
 import {
   analyzeVisibility,
@@ -1282,7 +1290,8 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
   const setting = (await getSettings(ctx.db)).influencer;
   const config = readInfluencerConfig(await getAgentConfig(ctx.db, "influencer"));
   if (trigger === "schedule" && setting.mode === "manual") return recordRun(ctx, "influencer", trigger, "skipped", { reason: "Manual mode: this agent only runs when you press Run now." });
-  if (!config.queries.length) return recordRun(ctx, "influencer", trigger, "skipped", { reason: "Add at least one search topic first." });
+  // Without topics of its own, it searches the topics that fit Subveris.
+  if (!config.queries.length) config.queries = [...DEFAULT_CREATOR_QUERIES];
   const { data: todayLeads, error: todayError } = await ctx.db.from("marketing_leads").select("id").in("source", ["youtube_api", "instagram_api"]).gte("created_at", startOfUtcDay(now));
   if (todayError) throw todayError;
   let remaining = setting.dailyLimit - (todayLeads ?? []).length;
@@ -1295,6 +1304,9 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
   }
   const summary: Record<string, unknown> = { queries: config.queries.length };
   if (youtubeReady) {
+    // Leads saved before the fit check are looked at again first.
+    const recheck = await recheckYouTubeCreators(ctx);
+    if (recheck.checked || recheck.failed) summary.recheck = recheck;
     const youtube = await youtubeCreatorScan(ctx, config, remaining);
     summary.youtube = youtube;
     summary.created = youtube.created;
@@ -1355,11 +1367,75 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
     added: count("added"),
     withEmail: results.filter((item) => item.status === "added" && item.email).length,
     outOfRange: count("out_of_range"),
+    inactive: count("inactive"),
+    offTopic: count("off_topic"),
     notCreatorAccounts: count("not_found"),
     alreadyLeads: count("exists"),
     failedTopics,
     failed: lookupError && !count("added") ? lookupError : failed,
   };
+}
+
+const RECHECK_MARK = "Checked again: ";
+const RECHECK_MAX = 50;
+
+/**
+ * Creator leads saved before the fit check: looked at again by what the channel
+ * posts now. Not contacted yet only. One that stopped posting or makes videos
+ * about something else is set to lost with the reason, never deleted.
+ */
+export async function recheckYouTubeCreators(ctx: MarketingContext, max = RECHECK_MAX): Promise<{ checked: number; kept: number; setAside: number; failed: string | null }> {
+  const { data, error } = await ctx.db.from("marketing_leads").select("id, name, notes, youtube_channel_id, status, source").eq("source", "youtube_api").eq("status", "new");
+  if (error) throw error;
+  const due = (data ?? []).filter((row: any) => row.youtube_channel_id && !String(row.notes ?? "").includes("Fits because") && !String(row.notes ?? "").includes(RECHECK_MARK)).slice(0, max);
+  if (!due.length) return { checked: 0, kept: 0, setAside: 0, failed: null };
+  let activity;
+  try {
+    activity = await youTubeChannelActivity(connectionContext(ctx), due.map((row: any) => String(row.youtube_channel_id)));
+  } catch (error) {
+    if (!(error instanceof ConnectionError)) throw error;
+    return { checked: 0, kept: 0, setAside: 0, failed: error.message };
+  }
+  const now = nowOf(ctx);
+  let kept = 0;
+  let setAside = 0;
+  for (const row of due) {
+    const found = activity.get(String(row.youtube_channel_id));
+    let reason: string | null = null;
+    let fit: ReturnType<typeof creatorFit> | null = null;
+    if (!found) reason = "the channel no longer exists";
+    else if (!creatorActive(found.lastVideoAt, now)) reason = found.lastVideoAt ? `no new video since ${found.lastVideoAt.slice(0, 10)}` : "no videos";
+    else {
+      fit = creatorFit([found.description, ...found.titles]);
+      if (!fit.fits) reason = `their recent videos are about something else${found.titles.length ? ` (${found.titles.slice(0, 2).join(" / ").slice(0, 160)})` : ""}`;
+    }
+    const stamp = now.toISOString();
+    const note = reason
+      ? `${RECHECK_MARK}${stamp.slice(0, 10)}, set aside: ${reason}.`
+      : `${RECHECK_MARK}${stamp.slice(0, 10)}, still fits (${fit!.matched.join(", ")}); newest video ${found!.lastVideoAt!.slice(0, 10)}.`;
+    const update: Record<string, unknown> = { notes: `${note}\n\n${String(row.notes ?? "")}`.slice(0, 4000), updated_at: stamp };
+    if (reason) update.status = "lost";
+    else update.topics = fit!.matched.slice(0, 5);
+    const { error: updateError } = await ctx.db.from("marketing_leads").update(update).eq("id", row.id).eq("status", "new");
+    if (updateError) throw updateError;
+    if (reason) setAside++;
+    else kept++;
+  }
+  await audit(ctx, "creators.rechecked", "lead", null, { checked: due.length, kept, setAside });
+  return { checked: due.length, kept, setAside, failed: null };
+}
+
+/**
+ * One AI call per scan: would the creator's audience care about Subveris, judged
+ * from their recent titles or captions. Null when the AI is off or did not answer:
+ * the rules alone decide then.
+ */
+async function aiCreatorCheck(ctx: MarketingContext, candidates: FitCandidate[]): Promise<Map<string, { fit: "yes" | "maybe" | "no"; why: string }> | null> {
+  if (!candidates.length || !ctx.llm) return null;
+  const answer = await generateDraft(ctx, buildCreatorFitPrompt(candidates), { purpose: "creator_fit", agent: "influencer" });
+  if (!answer.ok) return null;
+  const verdicts = parseCreatorFit(answer.text, candidates.map((item) => item.id));
+  return verdicts.size ? verdicts : null;
 }
 
 /** The YouTube Data API search by topic. */
@@ -1369,12 +1445,12 @@ async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<type
   for (const query of config.queries) {
     if (outOfTime(ctx)) break;
     try {
-      const channels = await searchYouTubeChannels(connectionContext(ctx), query, config.region);
+      const channels = await searchYouTubeChannels(connectionContext(ctx), query, config.region, { publishedAfter: new Date(nowOf(ctx).getTime() - CREATOR_FIT_RULES.activeDays * DAY_MS).toISOString() });
       candidates.push(...channels.map((channel) => ({ ...channel, query })));
     } catch (error) {
       if (!(error instanceof ConnectionError)) throw error;
       // Quota or expiry: stop instead of burning more quota.
-      if (!candidates.length) return { channelsSeen: 0, outOfRange: 0, alreadyLeads: 0, created: 0, withEmail: 0, failedQueries: [query], failed: error.message };
+      if (!candidates.length) return { channelsSeen: 0, outOfRange: 0, alreadyLeads: 0, inactive: 0, offTopic: 0, aiRejected: 0, created: 0, withEmail: 0, failedQueries: [query], failed: error.message };
       failedQueries.push(query);
       break;
     }
@@ -1386,8 +1462,35 @@ async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<type
     channelIds: new Set<string>((leads ?? []).map((row: any) => row.youtube_channel_id).filter(Boolean)),
     urls: new Set<string>((leads ?? []).map((row: any) => row.website).filter(Boolean)),
   };
-  const toScore = (candidate: any) => ({ kind: "creator", audienceSize: candidate.subscribers, country: candidate.country, topics: [candidate.query], website: candidate.url, source: "youtube_api" });
-  const { picked, outOfRange, known: alreadyLeads } = pickChannels(candidates, known, config, remaining, (candidate) => scoreLead(toScore(candidate)).score);
+  // Only creators who posted recently, about what Subveris is about (their own titles and description).
+  const now = nowOf(ctx);
+  let inactive = 0;
+  let offTopic = 0;
+  const checked: any[] = [];
+  const seenIds = new Set<string>();
+  for (const candidate of candidates) {
+    if (seenIds.has(candidate.channelId)) continue;
+    seenIds.add(candidate.channelId);
+    if (!creatorActive(candidate.lastVideoAt, now) || (candidate.videos !== null && candidate.videos < CREATOR_FIT_RULES.minPosts)) {
+      inactive++;
+      continue;
+    }
+    const fit = creatorFit([candidate.description, ...candidate.recentTitles]);
+    if (!fit.fits) {
+      offTopic++;
+      continue;
+    }
+    checked.push({ ...candidate, fit });
+  }
+  const toScore = (candidate: any) => ({ kind: "creator", audienceSize: candidate.subscribers, country: candidate.country, topics: candidate.fit.matched, website: candidate.url, source: "youtube_api" });
+  const { picked: shortlist, outOfRange, known: alreadyLeads } = pickChannels(checked, known, config, Math.min(CREATOR_FIT_RULES.aiCheckMax, remaining * 2), (candidate) => scoreLead(toScore(candidate)).score + candidate.fit.score);
+  const verdicts = await aiCreatorCheck(ctx, shortlist.map((channel) => ({ id: channel.channelId, name: channel.name, platform: "youtube" as const, audience: channel.subscribers, description: channel.description, recent: channel.recentTitles })));
+  const aiRejected = shortlist.filter((channel) => verdicts?.get(channel.channelId)?.fit === "no").length;
+  const rank = (id: string) => (verdicts?.get(id)?.fit === "yes" ? 0 : 1);
+  const picked = shortlist
+    .filter((channel) => verdicts?.get(channel.channelId)?.fit !== "no")
+    .sort((a, b) => rank(a.channelId) - rank(b.channelId))
+    .slice(0, Math.max(0, remaining));
   let created = 0;
   let withEmail = 0;
   for (const channel of picked) {
@@ -1403,10 +1506,10 @@ async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<type
       handle: channel.handle,
       audienceSize: channel.subscribers,
       country: channel.country,
-      topics: [channel.query.toLowerCase().slice(0, 60)],
+      topics: channel.fit.matched.slice(0, 5),
       source: "youtube_api",
       lawfulBasis: "legitimate_interest",
-      notes: `Found by the influencer agent for "${channel.query}". ${email ? "The email is the business contact in the channel description." : "No email in the channel description: look for a business email on the channel's About page."}${channel.description ? `\n\nChannel description: ${channel.description}` : ""}`,
+      notes: `Found by the influencer agent for "${channel.query}". Fits because their own videos and description mention: ${channel.fit.matched.join(", ")}. Newest video on the topic: ${channel.lastVideoAt ? channel.lastVideoAt.slice(0, 10) : "unknown"}.${verdicts?.get(channel.channelId) ? ` AI check: ${verdicts.get(channel.channelId)!.fit}${verdicts.get(channel.channelId)!.why ? `, ${verdicts.get(channel.channelId)!.why}` : ""}.` : ""}${channel.recentTitles.length ? `\nRecent videos: ${channel.recentTitles.slice(0, 3).join(" / ")}` : ""}\n${email ? "The email is the business contact in the channel description." : "No email in the channel description: look for a business email on the channel's About page."}${channel.description ? `\n\nChannel description: ${channel.description}` : ""}`,
     };
     const { data, error } = await ctx.db.from("marketing_leads").insert({ ...leadRow(lead), youtube_channel_id: channel.channelId, created_by: ctx.userId }).select("id").single();
     if (error) {
@@ -1420,7 +1523,7 @@ async function youtubeCreatorScan(ctx: MarketingContext, config: ReturnType<type
     }
     await audit(ctx, "lead.created", "lead", data.id, { source: "youtube_api", agent: "influencer" });
   }
-  return { channelsSeen: new Set(candidates.map((item) => item.channelId)).size, outOfRange, alreadyLeads, created, withEmail, failedQueries, failed: null as string | null };
+  return { channelsSeen: new Set(candidates.map((item) => item.channelId)).size, outOfRange, alreadyLeads, inactive, offTopic, aiRejected, aiChecked: verdicts !== null, created, withEmail, failedQueries, failed: null as string | null };
 }
 
 function runAgent(ctx: MarketingContext, agent: RunnableAgent, trigger: "admin" | "schedule") {
@@ -1823,7 +1926,7 @@ async function lookupInstagramCreators(
   handles: string[],
   options: { range?: { min: number; max: number }; topics?: Map<string, string>; maxAdded?: number; agent?: string } = {},
 ) {
-  const results: Array<{ handle: string; status: "added" | "exists" | "not_found" | "out_of_range" | "error"; leadId?: string; email?: boolean; error?: string }> = [];
+  const results: Array<{ handle: string; status: "added" | "exists" | "not_found" | "out_of_range" | "inactive" | "off_topic" | "error"; leadId?: string; email?: boolean; error?: string }> = [];
   let added = 0;
   const { data: known, error } = await ctx.db.from("marketing_leads").select("id, platform, handle, email");
   if (error) throw error;
@@ -1854,6 +1957,18 @@ async function lookupInstagramCreators(
       results.push({ handle, status: "out_of_range" });
       continue;
     }
+    // The automatic search also needs a recent post and a bio and posts about what Subveris is about.
+    const fit = creatorFit([found.biography, ...found.recentCaptions]);
+    if (options.range) {
+      if (!creatorActive(found.lastPostAt, nowOf(ctx)) || (found.mediaCount !== null && found.mediaCount < CREATOR_FIT_RULES.minPosts)) {
+        results.push({ handle, status: "inactive" });
+        continue;
+      }
+      if (!fit.fits) {
+        results.push({ handle, status: "off_topic" });
+        continue;
+      }
+    }
     const topic = options.topics?.get(handle) ?? null;
     let email = findBusinessEmail(found.biography);
     if (email && (usedEmails.has(email) || (await suppressedSet(ctx.db, [email])).has(email))) email = null;
@@ -1866,7 +1981,7 @@ async function lookupInstagramCreators(
       handle: `@${found.username}`,
       audienceSize: found.followers,
       country: null,
-      topics: topic ? [topic.toLowerCase().slice(0, 60)] : [],
+      topics: fit.matched.length ? fit.matched.slice(0, 5) : topic ? [topic.toLowerCase().slice(0, 60)] : [],
       source: "instagram_api",
       lawfulBasis: "legitimate_interest",
       notes: `${topic ? `Found by the creator search on Google for "${topic}", then checked on Instagram. ` : ""}Looked up on Instagram (@${found.username}${found.mediaCount !== null ? `, ${found.mediaCount} posts` : ""}).${email ? " The email is the one in their public bio." : " No email in their bio: Instagram does not allow cold DMs from apps, so reach out by hand or find a business email."}${found.biography ? `\n\nBio: ${found.biography}` : ""}`.slice(0, 4000),
@@ -5657,22 +5772,29 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       return json(await bingQueryReport(connectionContext(ctx), ctx.bing.apiKey, ctx.bing.siteUrl, clampDays(url.searchParams.get("days"))));
     }
 
+    if (pathname === "/marketing/creators/recheck" && method === "POST") {
+      const result = await recheckYouTubeCreators(ctx);
+      if (result.failed) return json({ error: result.failed }, { status: 502 });
+      return json(result);
+    }
+
     if (pathname === "/marketing/youtube/search" && method === "POST") {
       const body = await readBody(req);
       const query = cleanText(body?.query, 100);
       if (!query) return json({ error: "Write what the channels are about" }, { status: 400 });
       const regionRaw = cleanText(body?.region, 2)?.toUpperCase() ?? null;
       const region = regionRaw && /^[A-Z]{2}$/.test(regionRaw) ? regionRaw : null;
-      const channels = await searchYouTubeChannels(connectionContext(ctx), query, region);
+      const channels = await searchYouTubeChannels(connectionContext(ctx), query, region, { publishedAfter: new Date(nowOf(ctx).getTime() - CREATOR_FIT_RULES.activeDays * DAY_MS).toISOString() });
       const { data: existing, error } = await db.from("marketing_leads").select("website");
       if (error) throw error;
       const known = new Set((existing ?? []).map((row: any) => row.website).filter(Boolean));
       await audit(ctx, "youtube.search", "lead", null, { query, region, results: channels.length });
       return json({
         channels: channels.map((channel) => {
-          const preview = scoreLead({ kind: "creator", audienceSize: channel.subscribers, country: channel.country, topics: [query], website: channel.url, source: "youtube_api" });
-          return { ...channel, score: preview.score, alreadyLead: known.has(channel.url) };
-        }),
+          const fit = creatorFit([channel.description, ...channel.recentTitles]);
+          const preview = scoreLead({ kind: "creator", audienceSize: channel.subscribers, country: channel.country, topics: fit.matched.length ? fit.matched : [query], website: channel.url, source: "youtube_api" });
+          return { ...channel, score: preview.score, fits: fit.fits, fitWords: fit.matched, alreadyLead: known.has(channel.url) };
+        }).sort((a, b) => Number(b.fits) - Number(a.fits) || b.score - a.score),
       });
     }
 

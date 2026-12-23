@@ -841,28 +841,92 @@ export interface YouTubeChannelCandidate {
   description: string;
   /** A business email from the full channel description, if the creator published one. */
   email: string | null;
+  /** Titles of their recent videos on the topic (newest first). */
+  recentTitles: string[];
+  /** The newest of those videos. */
+  lastVideoAt: string | null;
 }
 
-export async function searchYouTubeChannels(ctx: ConnectionContext, query: string, regionCode: string | null): Promise<YouTubeChannelCandidate[]> {
+/**
+ * Creators who made a video on the topic recently. Searching videos (not channel
+ * names) finds channels by what they make now, and leaves out channels that
+ * stopped posting. Same quota as a channel search (100 units).
+ */
+export async function searchYouTubeChannels(ctx: ConnectionContext, query: string, regionCode: string | null, options: { publishedAfter?: string } = {}): Promise<YouTubeChannelCandidate[]> {
   const { token, row } = await getAccessToken(ctx, "google");
   requireScope(row, GOOGLE_SCOPES.youtube, "YouTube");
-  const params = new URLSearchParams({ part: "snippet", type: "channel", q: query, maxResults: "15" });
+  const params = new URLSearchParams({ part: "snippet", type: "video", q: query, maxResults: "40", order: "relevance" });
+  if (options.publishedAfter) params.set("publishedAfter", options.publishedAfter);
   if (regionCode) params.set("regionCode", regionCode);
   const search = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/search?${params}`, token);
-  const ids: string[] = (search.items ?? []).map((item: any) => item.id?.channelId ?? item.snippet?.channelId).filter(Boolean);
+  const byChannel = new Map<string, { titles: string[]; last: string | null }>();
+  for (const item of search.items ?? []) {
+    const channelId = item.snippet?.channelId ?? item.id?.channelId;
+    if (typeof channelId !== "string" || !channelId) continue;
+    const entry = byChannel.get(channelId) ?? { titles: [], last: null };
+    const title = typeof item.snippet?.title === "string" ? item.snippet.title.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"') : "";
+    if (title) entry.titles.push(title.slice(0, 150));
+    const published = typeof item.snippet?.publishedAt === "string" ? item.snippet.publishedAt : null;
+    if (published && (!entry.last || published > entry.last)) entry.last = published;
+    byChannel.set(channelId, entry);
+  }
+  const ids = Array.from(byChannel.keys()).slice(0, 50);
   if (!ids.length) return [];
   const details = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&id=${ids.map(encodeURIComponent).join(",")}`, token);
-  return (details.items ?? []).map((item: any) => ({
-    channelId: item.id,
-    name: String(item.snippet?.title ?? item.id),
-    handle: item.snippet?.customUrl ?? null,
-    url: `https://www.youtube.com/channel/${item.id}`,
-    subscribers: item.statistics?.hiddenSubscriberCount ? null : Number(item.statistics?.subscriberCount ?? 0),
-    videos: item.statistics?.videoCount !== undefined ? Number(item.statistics.videoCount) : null,
-    country: typeof item.snippet?.country === "string" ? item.snippet.country.toUpperCase() : null,
-    description: String(item.snippet?.description ?? "").slice(0, 300),
-    email: findBusinessEmail(String(item.snippet?.description ?? "")),
-  }));
+  return (details.items ?? []).map((item: any) => {
+    const found = byChannel.get(item.id) ?? { titles: [], last: null };
+    return {
+      channelId: item.id,
+      name: String(item.snippet?.title ?? item.id),
+      handle: item.snippet?.customUrl ?? null,
+      url: `https://www.youtube.com/channel/${item.id}`,
+      subscribers: item.statistics?.hiddenSubscriberCount ? null : Number(item.statistics?.subscriberCount ?? 0),
+      videos: item.statistics?.videoCount !== undefined ? Number(item.statistics.videoCount) : null,
+      country: typeof item.snippet?.country === "string" ? item.snippet.country.toUpperCase() : null,
+      description: String(item.snippet?.description ?? "").slice(0, 600),
+      email: findBusinessEmail(String(item.snippet?.description ?? "")),
+      recentTitles: found.titles.slice(0, 5),
+      lastVideoAt: found.last,
+    };
+  });
+}
+
+/** For a re-check of saved creators: the channel and its newest uploads (titles and dates). */
+export async function youTubeChannelActivity(ctx: ConnectionContext, channelIds: string[]): Promise<Map<string, { description: string; videos: number | null; subscribers: number | null; titles: string[]; lastVideoAt: string | null } | null>> {
+  const { token, row } = await getAccessToken(ctx, "google");
+  requireScope(row, GOOGLE_SCOPES.youtube, "YouTube");
+  const result = new Map<string, { description: string; videos: number | null; subscribers: number | null; titles: string[]; lastVideoAt: string | null } | null>();
+  for (let index = 0; index < channelIds.length; index += 50) {
+    const chunk = channelIds.slice(index, index + 50);
+    const details = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,contentDetails&id=${chunk.map(encodeURIComponent).join(",")}`, token);
+    for (const id of chunk) result.set(id, null); // not returned: deleted or closed
+    for (const item of details.items ?? []) {
+      const uploads = item.contentDetails?.relatedPlaylists?.uploads;
+      let titles: string[] = [];
+      let last: string | null = null;
+      if (typeof uploads === "string" && uploads) {
+        try {
+          const list = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails&maxResults=6&playlistId=${encodeURIComponent(uploads)}`, token);
+          for (const video of list.items ?? []) {
+            if (typeof video.snippet?.title === "string") titles.push(video.snippet.title.slice(0, 150));
+            const at = video.contentDetails?.videoPublishedAt ?? video.snippet?.publishedAt;
+            if (typeof at === "string" && (!last || at > last)) last = at;
+          }
+        } catch (error) {
+          if (!(error instanceof ConnectionError) || error.status !== 404) throw error;
+          titles = [];
+        }
+      }
+      result.set(item.id, {
+        description: String(item.snippet?.description ?? "").slice(0, 600),
+        videos: item.statistics?.videoCount !== undefined ? Number(item.statistics.videoCount) : null,
+        subscribers: item.statistics?.hiddenSubscriberCount ? null : Number(item.statistics?.subscriberCount ?? 0),
+        titles,
+        lastVideoAt: last,
+      });
+    }
+  }
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -1144,6 +1208,9 @@ export interface InstagramCreator {
   website: string | null;
   followers: number | null;
   mediaCount: number | null;
+  /** Captions of the newest posts, and when the newest went up. */
+  recentCaptions: string[];
+  lastPostAt: string | null;
 }
 
 /**
@@ -1158,7 +1225,7 @@ export async function lookupInstagramCreator(ctx: ConnectionContext, username: s
   if (!Array.isArray(row.scopes) || !row.scopes.includes("instagram_manage_insights")) {
     throw new ConnectionError("The Instagram connection cannot look up other accounts (instagram_manage_insights missing). Connect Instagram again.", 409);
   }
-  const fields = `business_discovery.username(${username}){username,name,biography,website,followers_count,media_count}`;
+  const fields = `business_discovery.username(${username}){username,name,biography,website,followers_count,media_count,media.limit(6){timestamp,caption}}`;
   const response = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(row.account_id))}?${new URLSearchParams({ fields, access_token: token })}`, { headers: { Accept: "application/json" } });
   const body = await readJson(response);
   if (!response.ok) {
@@ -1178,6 +1245,8 @@ export async function lookupInstagramCreator(ctx: ConnectionContext, username: s
     website: website && /^https?:\/\//i.test(website) ? website : null,
     followers: count(found.followers_count),
     mediaCount: count(found.media_count),
+    recentCaptions: (Array.isArray(found.media?.data) ? found.media.data : []).map((item: any) => text(item?.caption, 200)).filter((item: string | null): item is string => Boolean(item)).slice(0, 6),
+    lastPostAt: (Array.isArray(found.media?.data) ? found.media.data : []).map((item: any) => (typeof item?.timestamp === "string" ? item.timestamp : "")).filter(Boolean).sort().pop() ?? null,
   };
 }
 

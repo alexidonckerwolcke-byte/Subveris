@@ -187,11 +187,13 @@ describe("SEO agent", () => {
 // Influencer agent and the creator program
 // ---------------------------------------------------------------------------
 
-const channel = (id: string, subscribers: number | null, country = "BE") => ({
+const channel = (id: string, subscribers: number | null, country = "BE", description = `Budgeting and saving money, every week. About ${id}`) => ({
   id,
-  snippet: { title: `Channel ${id}`, customUrl: `@${id}`, country, description: `About ${id}` },
+  snippet: { title: `Channel ${id}`, customUrl: `@${id}`, country, description },
   statistics: subscribers === null ? { hiddenSubscriberCount: true } : { subscriberCount: String(subscribers), videoCount: "40" },
 });
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+const video = (channelId: string, title: string, days = 5) => ({ id: { videoId: `${channelId}-${title.length}` }, snippet: { channelId, title, publishedAt: daysAgo(days) } });
 
 describe("influencer agent", () => {
   it("validates its options", () => {
@@ -201,29 +203,98 @@ describe("influencer agent", () => {
     expect(parseInfluencerConfig({ queries: "budget tips\nbudget tips\n geld besparen ", region: "be" })).toEqual({ ok: true, value: { queries: ["budget tips", "geld besparen"], region: "BE", minSubscribers: 1000, maxSubscribers: 250000 } });
   });
 
-  it("needs search topics, then adds new creators in range as leads, once", async () => {
+  it("only adds active creators whose own videos fit Subveris, in range, once", async () => {
     const { call, tables, calls } = setup({
       routes: [
-        [/youtube\/v3\/search/, () => jsonResponse({ items: ["c1", "c2", "c3", "c4", "c5"].map((id) => ({ id: { channelId: id } })) })],
-        [/youtube\/v3\/channels/, () => jsonResponse({ items: [channel("c1", 12000), channel("c2", 500), channel("c3", null), channel("c4", 80000, "NL"), channel("c5", 30000)] })],
+        [/youtube\/v3\/search/, () => jsonResponse({ items: [
+          video("c1", "I cancelled 6 subscriptions and saved 40 euros"),
+          video("c2", "Budget tips"),
+          video("c3", "Budget tips"),
+          video("c4", "Best AI tools for students: ChatGPT vs Claude"),
+          video("c5", "Budgeting app review"),
+          video("c6", "Minecraft gameplay part 12"),
+          video("c7", "Saving money on streaming", 200),
+        ] })],
+        [/youtube\/v3\/channels/, () => jsonResponse({ items: [
+          channel("c1", 12000), channel("c2", 500), channel("c3", null), channel("c4", 80000, "NL", "AI apps and productivity tools reviewed"), channel("c5", 30000),
+          channel("c6", 40000, "BE", "Gaming every day: Minecraft, Fortnite and Roblox"), channel("c7", 20000),
+        ] })],
       ],
     });
     await connectGoogle(tables);
-    expect((await call("POST", "/marketing/agents/run", { agent: "influencer" })).body.run.summary.reason).toMatch(/search topic/);
-    const saved = await call("POST", "/marketing/agents/config", { agent: "influencer", queries: ["budget tips"], region: "BE" });
-    expect(saved.status).toBe(200);
     tables.marketing_leads.push({ id: "00000000-0000-4000-8000-0000000000ff", name: "Known", website: "https://www.youtube.com/channel/c5", status: "new" });
 
-    const run = await call("POST", "/marketing/agents/run", { agent: "influencer" });
-    expect(run.body.run.summary).toMatchObject({ created: 2, youtube: { created: 2, outOfRange: 2, alreadyLeads: 1 } });
+    // Without topics of its own, it searches the default topics that fit Subveris.
+    const first = await call("POST", "/marketing/agents/run", { agent: "influencer" });
+    expect(first.body.run.status).toBe("ok");
+    const searches = calls.filter((item) => item.url.includes("/search?"));
+    expect(searches.length).toBeGreaterThan(0);
+    const url = new URL(searches[0].url);
+    expect(url.searchParams.get("type")).toBe("video");
+    expect(new Date(url.searchParams.get("publishedAfter")!).getTime()).toBeLessThan(Date.now() - 59 * 86_400_000);
+    expect(first.body.run.summary.youtube).toMatchObject({ created: 2, outOfRange: 2, alreadyLeads: 1, inactive: 1, offTopic: 1 });
     const leads = tables.marketing_leads.filter((row) => row.source === "youtube_api");
     expect(leads.map((row) => row.youtube_channel_id).sort()).toEqual(["c1", "c4"]);
-    expect(leads[0]).toMatchObject({ kind: "creator", platform: "youtube", email: null, lawful_basis: "legitimate_interest", status: "new" });
-    expect(leads[0].notes).toMatch(/No email in the channel description/);
-    expect(calls.find((item) => item.url.includes("/search?"))!.url).toContain("regionCode=BE");
+    const c4 = leads.find((row) => row.youtube_channel_id === "c4")!;
+    expect(c4).toMatchObject({ kind: "creator", platform: "youtube", email: null, lawful_basis: "legitimate_interest", status: "new" });
+    expect(c4.topics).toEqual(expect.arrayContaining(["ai tools", "chatgpt"]));
+    expect(c4.notes).toMatch(/Fits because their own videos and description mention/);
+    expect(c4.notes).toMatch(/Best AI tools for students/);
+    expect(c4.notes).toMatch(/No email in the channel description/);
 
+    const saved = await call("POST", "/marketing/agents/config", { agent: "influencer", queries: ["budget tips"], region: "BE" });
+    expect(saved.status).toBe(200);
     const rerun = await call("POST", "/marketing/agents/run", { agent: "influencer" });
     expect(rerun.body.run.summary.created).toBe(0);
+    expect(calls.filter((item) => item.url.includes("/search?")).pop()!.url).toContain("regionCode=BE");
+  });
+
+  it("drops creators the AI judges unfit, and keeps the rules' pick when the AI is off", async () => {
+    const routes: any = [
+      [/youtube\/v3\/search/, () => jsonResponse({ items: [video("a1", "Save money on subscriptions"), video("a2", "Budget tips for 2027")] })],
+      [/youtube\/v3\/channels/, () => jsonResponse({ items: [channel("a1", 15000), channel("a2", 25000)] })],
+    ];
+    const llm = { name: "test", generate: async () => JSON.stringify({ verdicts: [{ id: "a1", fit: "yes", why: "Videos about cutting subscriptions." }, { id: "a2", fit: "no", why: "Sells a trading course." }] }) };
+    const { call, tables } = setup({ routes, ctx: { llm } as any });
+    await connectGoogle(tables);
+    await call("POST", "/marketing/agents/config", { agent: "influencer", queries: ["budget tips"] });
+    const run = await call("POST", "/marketing/agents/run", { agent: "influencer" });
+    expect(run.body.run.summary.youtube).toMatchObject({ created: 1, aiRejected: 1, aiChecked: true });
+    const lead = tables.marketing_leads.find((row) => row.source === "youtube_api")!;
+    expect(lead.youtube_channel_id).toBe("a1");
+    expect(lead.notes).toMatch(/AI check: yes, Videos about cutting subscriptions/);
+  });
+
+  it("looks again at saved creators: sets aside those who stopped or post about something else", async () => {
+    const { call, tables, calls } = setup({
+      routes: [
+        [/youtube\/v3\/channels/, () => jsonResponse({ items: ["r1", "r2", "r3"].map((id) => ({ id, snippet: { description: id === "r3" ? "Daily gaming streams" : "Money and budgeting" }, statistics: { subscriberCount: "9000", videoCount: "50" }, contentDetails: { relatedPlaylists: { uploads: `UU${id}` } } })) })],
+        [/playlistId=UUr1/, () => jsonResponse({ items: [{ snippet: { title: "Cancel these 5 subscriptions" }, contentDetails: { videoPublishedAt: daysAgo(3) } }] })],
+        [/playlistId=UUr2/, () => jsonResponse({ items: [{ snippet: { title: "Budget tips" }, contentDetails: { videoPublishedAt: daysAgo(400) } }] })],
+        [/playlistId=UUr3/, () => jsonResponse({ items: [{ snippet: { title: "Fortnite ranked gameplay" }, contentDetails: { videoPublishedAt: daysAgo(1) } }] })],
+      ],
+    });
+    await connectGoogle(tables);
+    const lead = (id: string, extra: Record<string, unknown> = {}) => ({ id: `00000000-0000-4000-8000-00000000${id}`, name: id, kind: "creator", source: "youtube_api", status: "new", youtube_channel_id: id.startsWith("c") ? `r${id.slice(1)}` : id, notes: "Found by the influencer agent.", ...extra });
+    tables.marketing_leads.push(lead("c001"), lead("c002"), lead("c003"), lead("c004", { status: "contacted", youtube_channel_id: "r9" }), lead("c005", { youtube_channel_id: "r8", notes: "Fits because their own videos..." }));
+    tables.marketing_leads[0].youtube_channel_id = "r1";
+    tables.marketing_leads[1].youtube_channel_id = "r2";
+    tables.marketing_leads[2].youtube_channel_id = "r3";
+
+    const result = await call("POST", "/marketing/creators/recheck");
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({ checked: 3, kept: 1, setAside: 2, failed: null });
+    const byName = (name: string) => tables.marketing_leads.find((row) => row.name === name)!;
+    expect(byName("c001")).toMatchObject({ status: "new" });
+    expect(byName("c001").notes).toMatch(/^Checked again: .*still fits/);
+    expect(byName("c002")).toMatchObject({ status: "lost" });
+    expect(byName("c002").notes).toMatch(/set aside: no new video since/);
+    expect(byName("c003")).toMatchObject({ status: "lost" });
+    expect(byName("c003").notes).toMatch(/about something else \(Fortnite ranked gameplay\)/);
+    // Contacted and already-checked creators are left alone, and nobody is checked twice.
+    expect(byName("c004").status).toBe("contacted");
+    expect(calls.filter((item) => item.url.includes("/channels?"))[0].url).not.toContain("r9");
+    expect((await call("POST", "/marketing/creators/recheck")).body.checked).toBe(0);
   });
 
   it("only invites creators who answered, and links their application", async () => {

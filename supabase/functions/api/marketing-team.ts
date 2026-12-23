@@ -362,8 +362,8 @@ export function readiness(input: {
     { label: "Email sending (Resend)", ok: input.email && input.unsubscribe && input.sender, fix: "Set RESEND_API_KEY, UNSUBSCRIBE_TOKEN_SECRET and MARKETING_SENDER_ADDRESS in Supabase. Needed for the daily email to you, the newsletter and creator emails.", required: true },
     { label: "At least one social account connected", ok: input.social.length > 0, fix: "Connect LinkedIn, a Facebook Page or X under Integrations. Without one, posts wait for you to post them by hand.", required: true },
     { label: "Google Search Console", ok: input.searchConsole, fix: "Connect Google with Search Console access (Integrations), so topics follow what people search for.", required: false },
-    { label: "YouTube (creator search)", ok: input.youtube && input.creatorTopics > 0, fix: input.youtube ? "Add creator search topics (Agents tab)." : "Connect Google with YouTube access (Integrations), and add creator search topics.", required: false },
-    { label: "Instagram (creator search)", ok: Boolean(input.instagram) && input.creatorTopics > 0, fix: input.instagram ? "Add creator search topics (Agents tab)." : "Connect Instagram (Integrations) with a business or creator account. The creator search then also finds Instagram creators through Google Search.", required: false },
+    { label: "YouTube (creator search)", ok: input.youtube, fix: "Connect Google with YouTube access (Integrations).", required: false },
+    { label: "Instagram (creator search)", ok: Boolean(input.instagram), fix: "Connect Instagram (Integrations) with a business or creator account. The creator search then also finds Instagram creators through Google Search.", required: false },
     { label: "Replies from creators reach the AI", ok: input.replyTo, fix: "Set MARKETING_REPLY_TO to your Resend receiving address and turn on the email.received webhook event.", required: false },
     { label: "Reels (voice and video)", ok: input.speech && input.reels.length > 0, fix: input.speech ? "Connect a reel channel (Instagram, Facebook or YouTube) under Integrations." : "Reels need Gemini speech and Supabase storage.", required: false },
   ];

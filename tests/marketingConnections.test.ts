@@ -307,7 +307,11 @@ describe("YouTube creator search", () => {
   it("maps channels, hides hidden subscriber counts and flags existing leads", async () => {
     const { call, tables, calls } = setup({
       routes: [
-        [/youtube\/v3\/search/, () => jsonResponse({ items: [{ id: { channelId: "UC1" } }, { id: { channelId: "UC2" } }] })],
+        [/youtube\/v3\/search/, () => jsonResponse({ items: [
+          { id: { videoId: "v1" }, snippet: { channelId: "UC1", title: "How I budget 1,000 euros", publishedAt: "2026-12-01T10:00:00Z" } },
+          { id: { videoId: "v2" }, snippet: { channelId: "UC1", title: "Cancel these subscriptions", publishedAt: "2026-12-10T10:00:00Z" } },
+          { id: { videoId: "v3" }, snippet: { channelId: "UC2", title: "Saving tips", publishedAt: "2026-11-20T10:00:00Z" } },
+        ] })],
         [/youtube\/v3\/channels/, () => jsonResponse({ items: [
           { id: "UC1", snippet: { title: "Geld Gids", customUrl: "@geldgids", country: "be", description: "Budgeting tips" }, statistics: { subscriberCount: "12000", videoCount: "80", hiddenSubscriberCount: false } },
           { id: "UC2", snippet: { title: "Secret Saver" }, statistics: { hiddenSubscriberCount: true, videoCount: "3" } },
@@ -322,7 +326,9 @@ describe("YouTube creator search", () => {
     expect(result.body.channels[0].score).toBeGreaterThan(0);
     expect(result.body.channels[1]).toMatchObject({ subscribers: null, alreadyLead: false });
     expect(calls[0].url).toContain("regionCode=BE");
-    expect(calls[0].url).toContain("type=channel");
+    // Recent videos, not channel names: what creators make now.
+    expect(calls[0].url).toContain("type=video");
+    expect(result.body.channels[0]).toMatchObject({ recentTitles: ["How I budget 1,000 euros", "Cancel these subscriptions"], lastVideoAt: "2026-12-10T10:00:00Z" });
     expect((await call("POST", "/marketing/youtube/search", { query: " " })).status).toBe(400);
   });
 });

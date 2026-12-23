@@ -944,18 +944,23 @@ function YouTubeSearch({ say, refreshAll }: { say: (text: string, tone?: "ok" | 
       website: channel.url,
       audienceSize: channel.subscribers,
       country: channel.country,
-      topics: [query],
+      topics: channel.fitWords?.length ? channel.fitWords.slice(0, 5) : [query],
       source: "youtube_api",
-      notes: channel.description || null,
+      notes: [channel.fits ? `Fits because their own videos and description mention: ${(channel.fitWords ?? []).join(", ")}.` : null, channel.recentTitles?.length ? `Recent videos: ${channel.recentTitles.slice(0, 3).join(" / ")}` : null, channel.description || null].filter(Boolean).join("\n") || null,
     })).json(),
     onSuccess: (result, channel) => { setAdded((current) => ({ ...current, [channel.channelId]: true })); say(`Added ${result.lead.name} (score ${result.lead.score}).`); refreshAll(); },
     onError: (error) => say(errorMessage(error, "Could not add the channel."), "error"),
+  });
+  const recheck = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/creators/recheck")).json(),
+    onSuccess: (result: any) => { say(result.checked ? `Checked ${result.checked} saved creators: ${result.kept} still fit, ${result.setAside} set aside as lost.` : "Every saved creator who was not contacted yet is already checked."); refreshAll(); },
+    onError: (error) => say(errorMessage(error, "Could not check the saved creators."), "error"),
   });
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base">Find YouTube creators</CardTitle>
-        <CardDescription>Searches public channels through the YouTube Data API (uses your Google connection). The API gives no email addresses: find their business contact on the channel's About page.</CardDescription>
+        <CardDescription>Searches videos from the last 60 days through the YouTube Data API (uses your Google connection), so you see who makes videos on the topic now. Channels whose videos and description fit Subveris come first. The API gives no email addresses: find their business contact on the channel's About page.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); search.mutate(); }}>
@@ -968,6 +973,7 @@ function YouTubeSearch({ say, refreshAll }: { say: (text: string, tone?: "ok" | 
             <Input id="yt-region" className="w-20" maxLength={2} value={region} onChange={(event) => setRegion(event.target.value.toUpperCase())} />
           </div>
           <Button type="submit" disabled={!query.trim() || search.isPending}>{search.isPending ? "Searching…" : "Search"}</Button>
+          <Button type="button" variant="outline" disabled={recheck.isPending} onClick={() => recheck.mutate()}>{recheck.isPending ? "Checking…" : "Check saved creators again"}</Button>
         </form>
         {search.data?.channels && (search.data.channels.length === 0 ? <p className="text-sm text-muted-foreground">No channels found.</p> : (
           <ul className="divide-y rounded-md border">
@@ -975,7 +981,9 @@ function YouTubeSearch({ say, refreshAll }: { say: (text: string, tone?: "ok" | 
               <li key={channel.channelId} className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm">
                 <div className="min-w-0 flex-1">
                   <a className="font-medium hover:underline" href={channel.url} target="_blank" rel="noreferrer noopener">{channel.name}</a>
-                  <p className="text-xs text-muted-foreground">{[channel.handle, channel.subscribers === null ? "subscribers hidden" : `${channel.subscribers.toLocaleString()} subscribers`, channel.country, `score ${channel.score}`].filter(Boolean).join(" · ")}</p>
+                  <p className="text-xs text-muted-foreground">{[channel.handle, channel.subscribers === null ? "subscribers hidden" : `${channel.subscribers.toLocaleString()} subscribers`, channel.country, `score ${channel.score}`, channel.lastVideoAt ? `last video ${String(channel.lastVideoAt).slice(0, 10)}` : null].filter(Boolean).join(" · ")}</p>
+                  <p className={`mt-1 text-xs ${channel.fits ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`}>{channel.fits ? `Fits: ${(channel.fitWords ?? []).join(", ")}` : "Does not look like a fit: their videos and description are about something else."}</p>
+                  {channel.recentTitles?.length > 0 && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">Recent: {channel.recentTitles.slice(0, 3).join(" / ")}</p>}
                   {channel.description && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{channel.description}</p>}
                 </div>
                 <Button size="sm" variant="outline" disabled={channel.alreadyLead || added[channel.channelId] || add.isPending} onClick={() => add.mutate(channel)}>
@@ -1629,7 +1637,8 @@ function Agents({ userId, say, refreshAll }: { userId: string; say: (text: strin
           <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); saveConfig.mutate(); }}>
             <div className="space-y-1 sm:col-span-2">
               <Label htmlFor="agent-topics">Search topics, one per line (at most 5; used for YouTube and Instagram)</Label>
-              <Textarea id="agent-topics" rows={4} placeholder={"budget tips\ngeld besparen\nfrugal living"} value={topics ?? config.queries.join("\n")} onChange={(event) => setTopics(event.target.value)} />
+              <Textarea id="agent-topics" rows={4} placeholder={"subscriptions save money\nbest AI tools\nAI apps review\nbudgeting app\nabonnementen besparen"} value={topics ?? config.queries.join("\n")} onChange={(event) => setTopics(event.target.value)} />
+              <p className="text-xs text-muted-foreground">Left empty, it searches the topics shown above. Either way it only keeps creators who posted in the last 60 days and whose own recent videos or posts are about subscriptions, saving money, apps or AI tools; the AI then drops the ones whose audience would not care.</p>
             </div>
             <Field label="Country (2 letters, optional)" value={region ?? (config.region ?? "")} onChange={setRegion} />
             <div className="grid grid-cols-2 gap-3">

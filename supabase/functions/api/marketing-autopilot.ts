@@ -634,9 +634,8 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
   const creatorAge = daysSince(state.lastInfluencerRunAt, now);
   if (modes.influencer === "manual") skip("creator_scan", "The Creator agent is on Manual.");
   else if (!state.youtube && !state.instagramCreators) skip("creator_scan", "Connect Google with YouTube access, or Instagram (Integrations), so Autopilot can find creators.", true);
-  else if (!state.influencerQueries) skip("creator_scan", "Add search topics for creators (Agents tab).", true);
   else if (creatorAge !== null && creatorAge < SCAN_OVERDUE_DAYS) { /* ran this week */ }
-  else wanted.push({ kind: "creator_scan", agent: "influencer", reason: creatorAge === null ? "The creator search never ran." : `The last creator search was ${Math.floor(creatorAge)} days ago.`, aiCalls: 0 });
+  else wanted.push({ kind: "creator_scan", agent: "influencer", reason: creatorAge === null ? "The creator search never ran." : `The last creator search was ${Math.floor(creatorAge)} days ago.`, aiCalls: state.llm ? 1 : 0 });
 
   // 7. Weekly AI visibility check: read-only, one AI call per question.
   const visibilityAge = daysSince(state.lastVisibilityAt, now);

@@ -229,7 +229,9 @@ describe("the team view", () => {
     expect(items.find((item) => item.label.startsWith("AI"))).toMatchObject({ ok: true, required: true });
     expect(items.find((item) => item.label.startsWith("Email"))).toMatchObject({ ok: false, required: true });
     expect(items.find((item) => item.label.startsWith("At least one social"))).toMatchObject({ ok: false, required: true });
-    expect(items.find((item) => item.label.startsWith("YouTube"))).toMatchObject({ ok: false, required: false, fix: expect.stringContaining("creator search topics") });
+    // Search topics are optional: without them the creator search uses topics that fit Subveris.
+    expect(items.find((item) => item.label.startsWith("YouTube"))).toMatchObject({ ok: true, required: false });
+    expect(readiness({ ai: true, email: true, unsubscribe: true, sender: false, social: [], reels: [], speech: false, searchConsole: true, youtube: false, creatorTopics: 0, replyTo: false }).find((item) => item.label.startsWith("YouTube"))).toMatchObject({ ok: false, fix: expect.stringContaining("YouTube access") });
   });
 });
 
