@@ -177,6 +177,7 @@ import {
   readFacts,
   readGoal,
   recordPaying,
+  setExcluded,
   RESEARCH_EVERY_DAYS,
   type ResearchedFact,
 } from "./marketing-goal.ts";
@@ -2060,7 +2061,7 @@ async function paidCampaigns(ctx: MarketingContext, signups: any[]): Promise<Arr
   if (!ids.length) return [];
   const rows = await planRows(ctx, ids);
   if (!rows) return [];
-  const paying = new Set(countPaying(rows, ctx.adminUserIds).payingUserIds);
+  const paying = new Set(countPaying(rows, await notCounted(ctx)).payingUserIds);
   return signups.filter((row) => paying.has(row.user_id)).map((row) => ({ campaign: String(row.campaign) }));
 }
 
@@ -2190,9 +2191,9 @@ async function runWeeklyReportJob(ctx: MarketingContext) {
     await db.from("marketing_reports").update({ status: "failed", error: "No admin email address found.", updated_at: now.toISOString() }).eq("week_start", week);
     return json({ status: "failed", reason: "No admin email address found. Check MARKETING_ADMIN_USER_IDS." });
   }
-  // The claim row already stops two runs sending the same week; the time in the key
+  // The claim row already stops two runs sending the same week; a new key per attempt
   // lets a retry after a failure (with a fixed sender) go out instead of being refused.
-  const outcome = await sendReport(ctx, recipients, `weekly-${week}-${now.getTime()}`);
+  const outcome = await sendReport(ctx, recipients, `weekly-${week}-${crypto.randomUUID().slice(0, 8)}`);
   const status = outcome.sent ? "sent" : "failed";
   const error = outcome.errors.length ? outcome.errors[0].slice(0, 500) : null;
   await db.from("marketing_reports").update({ status, recipients: outcome.sent, summary: outcome.summary, error, updated_at: now.toISOString() }).eq("week_start", week);
@@ -3851,10 +3852,42 @@ async function readResearch(db: any): Promise<{ facts: ResearchedFact[]; lastAt:
   return { facts: readFacts(raw.facts), lastAt: typeof raw.lastAt === "string" ? raw.lastAt : null, lastNote: typeof raw.lastNote === "string" ? raw.lastNote : null };
 }
 
-/** Paying customers now (admins left out). Null when the plans cannot be read. */
+/** Accounts that are never counted or emailed by goal mode: the admins and the founder's test accounts. */
+async function notCounted(ctx: MarketingContext): Promise<string[]> {
+  const goal = await readGoalConfig(ctx.db);
+  return Array.from(new Set([...ctx.adminUserIds.map((id) => id.toLowerCase()), ...goal.excludedUserIds]));
+}
+
+/** Paying and trial accounts with their email, so the founder can mark test accounts. Admins are not listed. */
+async function countedAccounts(ctx: MarketingContext, goal: GoalConfig) {
+  const rows = await planRows(ctx, null);
+  if (!rows) return null;
+  const admins = new Set(ctx.adminUserIds.map((id) => id.toLowerCase()));
+  const excluded = new Set(goal.excludedUserIds);
+  const seen = new Set<string>();
+  const list: Array<{ userId: string; email: string | null; plan: string; status: string; excluded: boolean }> = [];
+  for (const row of rows) {
+    const userId = typeof row.user_id === "string" ? row.user_id.toLowerCase() : "";
+    const plan = String(row.plan_type ?? "").toLowerCase();
+    const status = String(row.status ?? "").toLowerCase();
+    if (!userId || admins.has(userId) || seen.has(userId)) continue;
+    if (!["premium", "family"].includes(plan) || !["active", "trialing"].includes(status) || !String(row.stripe_subscription_id ?? "").trim()) continue;
+    seen.add(userId);
+    list.push({ userId, email: null, plan, status, excluded: excluded.has(userId) });
+  }
+  const shown = list.slice(0, 200);
+  for (let index = 0; index < shown.length; index += 10) {
+    const chunk = shown.slice(index, index + 10);
+    const emails = await Promise.all(chunk.map((item) => (ctx.getUserEmail ? ctx.getUserEmail(item.userId).catch(() => null) : Promise.resolve(null))));
+    chunk.forEach((item, position) => { item.email = emails[position] ? extractAddress(String(emails[position])) : null; });
+  }
+  return { list: shown.sort((a, b) => Number(a.excluded) - Number(b.excluded) || String(a.email ?? "").localeCompare(String(b.email ?? ""))), total: list.length };
+}
+
+/** Paying customers now (admins and test accounts left out). Null when the plans cannot be read. */
 async function payingNow(ctx: MarketingContext) {
   const rows = await planRows(ctx, null);
-  return rows ? countPaying(rows, ctx.adminUserIds) : null;
+  return rows ? countPaying(rows, await notCounted(ctx)) : null;
 }
 
 /** How many subscriptions each user tracks, and their rows for the monthly cost. */
@@ -3897,7 +3930,7 @@ async function goalFunnel(ctx: MarketingContext, payingUserIds: Set<string> | nu
     signups = null;
   }
   if (!signups) return { visits, signups: null, started: null, atLimit: null, paid: null };
-  const admins = new Set(ctx.adminUserIds);
+  const admins = new Set(await notCounted(ctx));
   const ids = signups.filter((item) => !admins.has(item.id)).map((item) => item.id);
   const tracked = ids.length ? await trackedByUser(ctx, ids) : new Map<string, any[]>();
   const count = (id: string) => tracked?.get(id)?.length ?? 0;
@@ -3918,7 +3951,7 @@ async function conversionPool(ctx: MarketingContext, paying: Set<string> | null)
   const result = { optIns: 0, sent: 0, eligible: [] as Array<{ userId: string; subscriptions: number; monthly: number | null }>, migration: false };
   const { data: prefs, error: prefError } = await ctx.db.from("notification_preferences").select("user_id").eq("product_news", true).limit(5000);
   if (prefError) throw prefError;
-  const admins = new Set(ctx.adminUserIds);
+  const admins = new Set(await notCounted(ctx));
   const opted: string[] = Array.from(new Set<string>((prefs ?? []).map((row: any) => row.user_id).filter((id: unknown): id is string => typeof id === "string" && !admins.has(id))));
   result.optIns = opted.length;
   const { data: sentRows, error: sentError } = await ctx.db.from("marketing_conversion_emails").select("user_id, status").limit(20000);
@@ -3969,6 +4002,7 @@ async function goalView(ctx: MarketingContext) {
   } catch (error: any) {
     console.warn("[Marketing] Conversion pool could not be read:", String(error?.message ?? error).slice(0, 200));
   }
+  const accounts = await countedAccounts(ctx, goal);
   const language = readAutopilotConfig(autopilotRaw).language;
   const preview = buildConversionEmail({ subscriptions: 4, monthly: 38.96, appOrigin: ctx.appOrigin ?? "https://subveris.com", language });
   return {
@@ -3988,6 +4022,7 @@ async function goalView(ctx: MarketingContext) {
       preview,
     },
     measurable: { paying: counts !== null, signups: funnel.signups !== null },
+    accounts: accounts ? { list: accounts.list, total: accounts.total, excluded: goal.excludedUserIds.length } : null,
   };
 }
 
@@ -4161,6 +4196,25 @@ async function handleGoal(ctx: MarketingContext, req: Request, rest: string[]): 
       if (goalMigrationMissing(error)) return json({ error: GOAL_MIGRATION_NOTE }, { status: 409 });
       throw error;
     }
+    return json(await goalView(ctx));
+  }
+  if (rest[0] === "exclude" && rest.length === 1 && req.method === "POST") {
+    const body = await req.json().catch(() => null);
+    const current = await readGoalConfig(ctx.db);
+    // Today's count without the changed account: the new list starts the pace again.
+    const rows = await planRows(ctx, null);
+    const preview = setExcluded(current, { userId: body?.userId, excluded: body?.excluded, now: nowOf(ctx), paying: null });
+    if (!preview.ok) return json({ error: preview.error }, { status: 400 });
+    const paying = rows ? countPaying(rows, Array.from(new Set([...ctx.adminUserIds.map((id) => id.toLowerCase()), ...preview.value.excludedUserIds]))).paying : null;
+    const next = setExcluded(current, { userId: body?.userId, excluded: body?.excluded, now: nowOf(ctx), paying });
+    if (!next.ok) return json({ error: next.error }, { status: 400 });
+    try {
+      await saveGoal(ctx, next.value);
+    } catch (error: any) {
+      if (goalMigrationMissing(error)) return json({ error: GOAL_MIGRATION_NOTE }, { status: 409 });
+      throw error;
+    }
+    await audit(ctx, body.excluded ? "goal.test_account_marked" : "goal.test_account_unmarked", "config", "goal", { testAccounts: next.value.excludedUserIds.length });
     return json(await goalView(ctx));
   }
   if (rest[0] === "research" && rest.length === 1 && req.method === "POST") {

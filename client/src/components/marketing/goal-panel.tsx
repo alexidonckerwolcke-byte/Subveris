@@ -18,6 +18,7 @@ export type GoalData = {
   research: { facts: Array<{ claim: string; source: string; url: string; year: number | null; foundAt: string }>; lastAt: string | null; lastNote: string | null; available: boolean; due: boolean };
   conversion: { approved: boolean; approvedAt: string | null; optIns: number | null; sent: number | null; eligible: number | null; setupMissing: string[]; migration: boolean; preview: { subject: string; text: string } };
   measurable: { paying: boolean; signups: boolean };
+  accounts?: { list: Array<{ userId: string; email: string | null; plan: string; status: string; excluded: boolean }>; total: number; excluded: number } | null;
   note?: string;
   autopilotOn?: boolean;
 };
@@ -50,6 +51,7 @@ export function GoalPanel({ userId, say, refreshAll }: { userId: string; say: (t
   });
   const [target, setTarget] = useState("");
   const [showEmail, setShowEmail] = useState(false);
+  const [showAccounts, setShowAccounts] = useState(false);
   useEffect(() => {
     if (goal.data) setTarget(String(goal.data.goal.target));
   }, [goal.data?.goal.target]);
@@ -73,6 +75,14 @@ export function GoalPanel({ userId, say, refreshAll }: { userId: string; say: (t
     onSuccess: (data: GoalData, value) => {
       apply(data);
       say(value ? "Approved. Free users who asked for tips get this email once, from the next run." : "Stopped. Nobody gets the Premium email until you approve it again.");
+    },
+    onError: (error) => say(errorText(error, "The change was not saved."), "error"),
+  });
+  const exclude = useMutation({
+    mutationFn: async (input: { userId: string; excluded: boolean; email: string | null }) => (await apiRequest("POST", "/api/marketing/goal/exclude", { userId: input.userId, excluded: input.excluded })).json(),
+    onSuccess: (data: GoalData, input) => {
+      apply(data);
+      say(input.excluded ? `${input.email ?? "The account"} is now a test account: not counted and never emailed.` : `${input.email ?? "The account"} counts again.`);
     },
     onError: (error) => say(errorText(error, "The change was not saved."), "error"),
   });
@@ -129,6 +139,47 @@ export function GoalPanel({ userId, say, refreshAll }: { userId: string; say: (t
           <p className="text-sm">{progress.summary}</p>
           {!data.measurable.paying && <p className="text-sm text-amber-700 dark:text-amber-400">Paying customers could not be read from the database, so nothing is counted or guessed.</p>}
         </div>
+
+        {data.accounts && (
+          <section aria-labelledby="goal-accounts" className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 id="goal-accounts" className="text-sm font-semibold">Accounts on Premium or Family</h3>
+              <Button variant="outline" size="sm" onClick={() => setShowAccounts((value) => !value)} aria-expanded={showAccounts}>
+                {showAccounts ? "Hide accounts" : `Check the ${data.accounts.total} ${data.accounts.total === 1 ? "account" : "accounts"}`}
+              </Button>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Mark your own test accounts: they are left out of the count, the funnel and what the team learns, and never get marketing email.
+              {data.accounts.excluded ? ` ${data.accounts.excluded} marked as test ${data.accounts.excluded === 1 ? "account" : "accounts"}.` : ""}
+              {" "}Changing the list starts the pace again, because earlier daily counts included those accounts.
+            </p>
+            {showAccounts && (
+              data.accounts.list.length ? (
+                <ul className="divide-y rounded-md border" data-testid="goal-accounts">
+                  {data.accounts.list.map((account) => (
+                    <li key={account.userId} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                      <div className="min-w-0">
+                        <p className={`truncate ${account.excluded ? "text-muted-foreground line-through" : ""}`}>{account.email ?? "Email not available"}</p>
+                        <p className="text-xs text-muted-foreground">{account.plan === "family" ? "Family" : "Premium"} · {account.status === "trialing" ? "trial" : "active"}</p>
+                      </div>
+                      <label className="flex shrink-0 items-center gap-2 text-xs">
+                        <span>Test account</span>
+                        <Switch
+                          checked={account.excluded}
+                          disabled={exclude.isPending}
+                          aria-label={`Test account: ${account.email ?? account.userId}`}
+                          onCheckedChange={(checked) => exclude.mutate({ userId: account.userId, excluded: checked, email: account.email })}
+                        />
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="rounded-md border p-3 text-sm text-muted-foreground">No accounts on Premium or Family yet (your admin account is never counted).</p>
+              )
+            )}
+          </section>
+        )}
 
         <div className="flex flex-wrap items-end gap-2">
           <div className="space-y-1">

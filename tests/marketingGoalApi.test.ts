@@ -159,6 +159,38 @@ describe("goal mode API", () => {
   });
 });
 
+describe("test accounts", () => {
+  it("a marked test account is not counted, not in the funnel, and never gets the Premium email", async () => {
+    const { ctx, call, tables, sent } = setup();
+    const before = await call("GET", "/marketing/goal");
+    expect(before.body.accounts.list.map((item: any) => item.email)).toEqual(expect.arrayContaining(["payer@user.example", "new@user.example"]));
+    expect(before.body.accounts.list.some((item: any) => item.userId === ADMIN)).toBe(false);
+    await call("POST", "/marketing/goal", { on: true });
+
+    // The family member and the free user are test accounts.
+    expect((await call("POST", "/marketing/goal/exclude", { userId: "nope", excluded: true })).status).toBe(400);
+    await call("POST", "/marketing/goal/exclude", { userId: FAMILY_A, excluded: true });
+    await call("POST", "/marketing/goal/exclude", { userId: FAMILY_B, excluded: true });
+    const after = await call("POST", "/marketing/goal/exclude", { userId: FREE, excluded: true });
+    expect(after.status).toBe(200);
+    expect(after.body.progress.paying).toBe(1);
+    expect(after.body.funnel).toMatchObject({ signups: 1, paid: 0 });
+    expect(after.body.conversion.eligible).toBe(0);
+    expect(after.body.accounts.excluded).toBe(3);
+    // The pace starts again from today's honest count.
+    expect(tables.marketing_config.find((row) => row.key === "goal")!.value).toMatchObject({ baseline: 1, history: [{ day: "2026-12-23", paying: 1 }] });
+
+    await call("POST", "/marketing/autopilot/config", { enabled: true, digest: false, channels: [], aiCallsPerRun: 7 });
+    await call("POST", "/marketing/goal/conversion", { approve: true });
+    await runAutopilot(ctx, "admin");
+    expect(sent.map((item) => item.to)).not.toContain("free@user.example");
+
+    // Unmarking counts it again.
+    const back = await call("POST", "/marketing/goal/exclude", { userId: FAMILY_A, excluded: false });
+    expect(back.body.progress.paying).toBe(2);
+  });
+});
+
 describe("goal mode in the Autopilot run", () => {
   it("researches first, gives the writers the facts and playbook, and emails only eligible free users once", async () => {
     const { ctx, call, tables, prompts, reviews, sent } = setup();

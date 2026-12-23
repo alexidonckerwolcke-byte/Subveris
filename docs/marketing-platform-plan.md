@@ -464,7 +464,7 @@ Code: `marketing-strategy.ts` (stages, weekly plan, stored readings and look-bac
 
 Turn it on under Marketing > Team > Goal (default goal: 100 paying customers). Turning it on also turns the Autopilot on, unless marketing is stopped.
 
-**What counts as a paying customer.** A Premium or Family plan that is active and has a Stripe subscription. A family counts once (its members share one Stripe subscription). Trials are shown apart and not counted. Admin accounts are left out. If the plans cannot be read, nothing is counted or guessed. Every run stores the day's count, so the pace (net new per week over 28 days) and the weeks left are measured, not estimated.
+**What counts as a paying customer.** A Premium or Family plan that is active and has a Stripe subscription. A family counts once (its members share one Stripe subscription). Trials are shown apart and not counted. Admin accounts are left out, and so are accounts you mark as test accounts in the Goal card (the list shows every account on Premium or Family with its email). Test accounts are also left out of the funnel and the learning and never get the Premium email; changing the list starts the pace again from today's count. If the plans cannot be read, nothing is counted or guessed. Every run stores the day's count, so the pace (net new per week over 28 days) and the weeks left are measured, not estimated.
 
 **The funnel (last 28 days).** Visits from the team's tagged links, new accounts, accounts that added a subscription, accounts at the free limit (3), and those sign-ups who pay now. The weakest step decides the team's focus (reach, sign-up, activation or conversion), and the goal, the count and that focus go into the team brief: the weekly plan, every writer and the editor see it.
 

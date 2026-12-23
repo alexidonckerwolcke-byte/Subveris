@@ -35,6 +35,35 @@ export interface GoalConfig {
   conversionVersion: number | null;
   /** The record of that approval (a marketing action): payments from the email's link are counted for it. */
   conversionActionId: string | null;
+  /** Accounts the founder marked as test accounts: never counted, never emailed. */
+  excludedUserIds: string[];
+}
+
+export const GOAL_MAX_EXCLUDED = 200;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Marks an account as a test account (or not). A new list starts the pace again: earlier counts included those accounts. */
+export function setExcluded(goal: GoalConfig, input: { userId: unknown; excluded: unknown; now: Date; paying: number | null }): { ok: true; value: GoalConfig } | { ok: false; error: string } {
+  if (typeof input.userId !== "string" || !UUID.test(input.userId)) return { ok: false, error: "Send the account's userId." };
+  if (typeof input.excluded !== "boolean") return { ok: false, error: "Send excluded: true or false." };
+  const id = input.userId.toLowerCase();
+  const list = goal.excludedUserIds.filter((item) => item !== id);
+  if (input.excluded) list.push(id);
+  if (list.length > GOAL_MAX_EXCLUDED) return { ok: false, error: `At most ${GOAL_MAX_EXCLUDED} test accounts.` };
+  const changed = list.length !== goal.excludedUserIds.length;
+  if (!changed) return { ok: true, value: goal };
+  const day = input.now.toISOString().slice(0, 10);
+  return {
+    ok: true,
+    value: {
+      ...goal,
+      excludedUserIds: list,
+      history: input.paying === null ? [] : [{ day, paying: input.paying }],
+      baseline: goal.on ? input.paying : goal.baseline,
+      startedAt: goal.on ? input.now.toISOString() : goal.startedAt,
+      reachedAt: goal.reachedAt && input.paying !== null && input.paying >= goal.target ? goal.reachedAt : null,
+    },
+  };
 }
 
 const DAY_MS = 86_400_000;
@@ -69,6 +98,7 @@ export function readGoal(value: Record<string, unknown> | null | undefined): Goa
     conversionApprovedAt: cleanIso(raw.conversionApprovedAt),
     conversionVersion: Number.isFinite(version) && version > 0 ? Math.round(version) : null,
     conversionActionId: typeof raw.conversionActionId === "string" && /^[0-9a-f-]{36}$/i.test(raw.conversionActionId) ? raw.conversionActionId.toLowerCase() : null,
+    excludedUserIds: Array.from(new Set((Array.isArray(raw.excludedUserIds) ? raw.excludedUserIds : []).filter((item): item is string => typeof item === "string" && UUID.test(item)).map((item) => item.toLowerCase()))).slice(0, GOAL_MAX_EXCLUDED),
   };
 }
 
