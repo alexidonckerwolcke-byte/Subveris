@@ -382,6 +382,17 @@ Autopilot (or "Make a reel now" on the Autopilot tab) has the AI write a 20 to 4
 
 X gets no reels. Setup: run the migration (it creates the bucket), deploy the `api` function, then connect Google again (it now asks for YouTube uploads) and Facebook again. Connect Instagram under Integrations: it uses the same Meta app, with `instagram_basic`, `instagram_content_publish` and `instagram_manage_insights`, and your Instagram must be a business or creator account linked to the Page. Optional secrets: `FACEBOOK_INSTAGRAM_CONFIG_ID` (Facebook Login for Business), `GEMINI_TTS_MODEL` and `GEMINI_TTS_VOICE` (default voice Kore). The workflow uses the secrets the other workflows already use.
 
+### Viral formats for reels
+
+Each week (step `viral_formats`, 1 AI call), the Reels agent learns from short videos that went viral on subscription topics, so the reels follow a proven structure:
+
+- With Google connected with YouTube access, it searches two rotating queries through the official YouTube Data API (`search.list` with `videoDuration=short`, `order=viewCount`, the last 180 days). It keeps real shorts (75 seconds or less) with 50,000+ views that it has not studied before, at most 3 a week.
+- The founder can add example videos under Autopilot > Reels: one per line, the link first, then what happens in it. The AI watches YouTube links. Instagram and TikTok have no official API for watching other people's videos, and scraping them is not allowed, so for those links the AI only uses the founder's note. A link without a note is skipped with a message.
+- Gemini watches the public YouTube videos (the video link is sent with the prompt) and writes down each one's format: hook, beats, on-screen text, pacing, why it works and a Subveris version. If it cannot watch them, the same call works from the titles and notes only, and the format is marked as such.
+- At most 10 formats are kept (`marketing_config` key `reels`). Each reel, from Autopilot or "Make a reel now", uses the next one: formats never used come first, the most-viewed first, then the one used longest ago. The reel prompt says to use only the structure, never the original's words, music, faces or footage, and to keep to Subveris facts. The Approvals note says which format the reel follows.
+- The renderer still makes the same kind of video: Subveris screens, captions and an AI voice. It cannot film a person or use trending audio.
+- Routes: `GET /marketing/reels/formats`, `POST /marketing/reels/formats/run`, `POST /marketing/reels/formats/remove`.
+
 ## 16. Creators: finding them and talking to them
 
 What is possible through official channels only:

@@ -1,0 +1,219 @@
+import { describe, expect, it } from "vitest";
+import { handleMarketingRequest, type MarketingContext } from "../supabase/functions/api/marketing";
+import { type AutopilotState, parseAutopilotUpdate, planAutopilot, readAutopilotConfig } from "../supabase/functions/api/marketing-autopilot";
+import { encryptToken } from "../supabase/functions/api/marketing-crypto";
+import {
+  buildViralFormatPrompt, cleanReelExamples, formatGuide, isoSeconds, mergeFormats, nextFormat, parseViralFormats, pickViralVideos,
+  readStoredReels, splitExample, VIRAL_RULES, type ViralFormat, type ViralVideo, youTubeId,
+} from "../supabase/functions/api/marketing-viral";
+import { makeMarketingFakeDb } from "./helpers/marketingFakeDb";
+
+const ADMIN = "aaaaaaaa-0000-4000-8000-000000000001";
+const TOKEN_KEY = Buffer.alloc(32, 7).toString("base64");
+const DAY = 86_400_000;
+const NOW = new Date("2026-12-16T07:41:00Z");
+
+const video = (id: string, views: number, seconds: number | null): ViralVideo => ({ id, url: `https://www.youtube.com/shorts/${id}`, title: `Video ${id}`, channel: "Someone", views, seconds, publishedAt: null, description: "" });
+const format = (id: string, extra: Partial<ViralFormat> = {}): ViralFormat => ({
+  id, name: `Format ${id}`, hook: "A surprising total", beats: ["Show the total", "List the culprits", "The fix"], onScreenText: "Big numbers", pacing: "Fast",
+  whyItWorks: "Viewers check their own", idea: "Your yearly subscription total", source: { url: `https://www.youtube.com/watch?v=${id}`, title: "T", views: 100_000, platform: "youtube" },
+  watched: true, addedAt: NOW.toISOString(), usedAt: null, ...extra,
+});
+
+describe("viral formats", () => {
+  it("only takes real shorts with many views, best first, and never one studied before", () => {
+    expect(isoSeconds("PT45S")).toBe(45);
+    expect(isoSeconds("PT1M5S")).toBe(65);
+    expect(isoSeconds("PT1H")).toBe(3600);
+    expect(isoSeconds("nope")).toBeNull();
+    const picked = pickViralVideos([video("a", 90_000, 40), video("b", 2_000_000, 30), video("c", 5_000_000, 300), video("d", 9_000, 20), video("e", 400_000, 50), video("a", 90_000, 40)], new Set(["e"]));
+    expect(picked.map((item) => item.id)).toEqual(["b", "a"]);
+  });
+
+  it("reads founder examples: a link, then what happens in it", () => {
+    expect(youTubeId("https://youtube.com/shorts/abcdefghijk?si=x")).toBe("abcdefghijk");
+    expect(youTubeId("https://www.youtube.com/watch?v=abcdefghijk")).toBe("abcdefghijk");
+    expect(youTubeId("https://www.instagram.com/reel/DeZRiM5sYNb/")).toBeNull();
+    expect(cleanReelExamples(["https://www.instagram.com/reel/X1/ - she lists apps she cancelled", "not a link", "https://www.instagram.com/reel/X1/ - she lists apps she cancelled"])).toEqual(["https://www.instagram.com/reel/X1/ - she lists apps she cancelled"]);
+    expect(splitExample("https://www.instagram.com/reel/X1/ - she lists apps she cancelled")).toEqual({ url: "https://www.instagram.com/reel/X1/", note: "she lists apps she cancelled" });
+    expect(parseAutopilotUpdate({ reelExamples: ["no link here"] }, readAutopilotConfig({})).ok).toBe(false);
+    expect(parseAutopilotUpdate({ reelExamples: ["https://youtu.be/abcdefghijk"] }, readAutopilotConfig({}))).toMatchObject({ ok: true, value: { reelExamples: ["https://youtu.be/abcdefghijk"] } });
+  });
+
+  it("asks for the format, never the words, and says which videos come along", () => {
+    const prompt = buildViralFormatPrompt([
+      { id: "abcdefghijk", url: "https://www.youtube.com/watch?v=abcdefghijk", title: "I cancelled 9 subscriptions", views: 2_000_000, platform: "youtube", about: "", video: true },
+      { id: "https://www.instagram.com/reel/X1/", url: "https://www.instagram.com/reel/X1/", title: "Apps she cancelled", views: null, platform: "instagram", about: "What the founder says happens in it: she lists apps", video: false },
+    ]);
+    expect(prompt).toContain("[video attached]");
+    expect(prompt).toContain("[no video: from the note]");
+    expect(prompt).toContain("Never copy its exact lines");
+    expect(prompt).toContain("2,000,000 views");
+  });
+
+  it("keeps a readable answer only, tied to the videos asked about", () => {
+    const sources = [{ id: "abcdefghijk", url: "https://www.youtube.com/watch?v=abcdefghijk", title: "T", views: 2_000_000, platform: "youtube" as const, about: "", video: true }];
+    const answer = JSON.stringify({ formats: [
+      { id: "abcdefghijk", name: "Things I stopped paying for", hook: "Bold claim about money wasted", beats: ["Claim", "List", "Payoff"], onScreenText: "One line per item", pacing: "A cut every 2 s", whyItWorks: "Relatable", idea: "Subscriptions you forgot you pay" },
+      { id: "made-up", name: "X", hook: "Y", beats: ["a", "b"] },
+    ] });
+    const parsed = parseViralFormats(answer, sources, new Set(["abcdefghijk"]), NOW);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toMatchObject({ name: "Things I stopped paying for", watched: true, source: { views: 2_000_000, platform: "youtube" } });
+    expect(parseViralFormats("no json", sources, new Set(), NOW)).toEqual([]);
+  });
+
+  it("uses each format in turn and keeps a limited, fresh set", () => {
+    const fresh = format("a", { source: { url: "https://x.test/a", title: "", views: 50_000, platform: "youtube" } });
+    const big = format("b", { source: { url: "https://x.test/b", title: "", views: 900_000, platform: "youtube" } });
+    const used = format("c", { usedAt: NOW.toISOString() });
+    expect(nextFormat([used, fresh, big])!.id).toBe("b");
+    expect(nextFormat([used])!.id).toBe("c");
+    expect(nextFormat([])).toBeNull();
+    const many = Array.from({ length: VIRAL_RULES.keepFormats }, (_, i) => format(`old${i}`, { addedAt: new Date(NOW.getTime() - (i + 1) * DAY).toISOString(), usedAt: i === 0 ? NOW.toISOString() : null }));
+    const merged = mergeFormats(many, [format("new")]);
+    expect(merged).toHaveLength(VIRAL_RULES.keepFormats);
+    expect(merged[0].id).toBe("new");
+    expect(merged.some((item) => item.id === "old0")).toBe(false);
+    const guide = formatGuide(big);
+    expect(guide).toContain("Use only its structure");
+    expect(guide).toContain("Show the total → List the culprits → The fix");
+    expect(guide).toContain("never copy lines");
+  });
+});
+
+function state(overrides: Partial<AutopilotState> = {}): AutopilotState {
+  return {
+    now: NOW,
+    config: readAutopilotConfig({ enabled: true, postsPerWeek: 0, reels: true, reelsPerWeek: 7, reelChannels: ["instagram"] }),
+    modes: { content: "approval", social: "approval", seo: "manual", leads: "approval", influencer: "manual", email: "manual" },
+    llm: true, connectedChannels: [], searchConsole: false, youtube: true, influencerQueries: 0, newsletterSetupMissing: [], subscribers: 0, postsToday: {}, recentTopics: [],
+    waitingPosts: {}, searchQueries: [], lastNewsletterSentAt: null, newsletterEverSent: false, openNewsletter: null, lastSeoRunAt: null, lastInfluencerRunAt: null,
+    followUps: [], newLeads: [], pendingSeoTasks: 0, advice: [], research: false, lastVisibilityAt: null, speech: true, recentReels: [], unrenderedReels: 0, connectedReelChannels: [],
+    ...overrides,
+  };
+}
+
+describe("Autopilot plans the viral formats", () => {
+  it("studies viral shorts weekly, before the day's reel", () => {
+    const plan = planAutopilot(state());
+    const kinds = plan.tasks.map((task) => task.kind);
+    expect(kinds.indexOf("viral_formats")).toBeGreaterThanOrEqual(0);
+    expect(kinds.indexOf("viral_formats")).toBeLessThan(kinds.indexOf("reel"));
+    expect(plan.tasks.find((task) => task.kind === "viral_formats")).toMatchObject({ aiCalls: 1 });
+    const recent = planAutopilot(state({ viral: { checkedAt: new Date(NOW.getTime() - 2 * DAY).toISOString(), formats: 4, examplesPending: 0 } }));
+    expect(recent.tasks.map((task) => task.kind)).not.toContain("viral_formats");
+    const example = planAutopilot(state({ viral: { checkedAt: new Date(NOW.getTime() - 2 * DAY).toISOString(), formats: 4, examplesPending: 1 } }));
+    expect(example.tasks.find((task) => task.kind === "viral_formats")!.reason).toContain("1 example video you added");
+    const noYouTube = planAutopilot(state({ youtube: false }));
+    expect(noYouTube.skipped.find((item) => item.kind === "viral_formats")).toMatchObject({ blocker: true });
+    expect(planAutopilot(state({ config: readAutopilotConfig({ enabled: true, reels: false }) })).tasks.map((task) => task.kind)).not.toContain("viral_formats");
+  });
+});
+
+type Call = { url: string };
+
+function setup(options: { watch?: boolean; watchFails?: boolean } = {}) {
+  const { db, tables } = makeMarketingFakeDb();
+  const calls: Call[] = [];
+  const prompts: string[] = [];
+  const watched: string[][] = [];
+  const json = (body: unknown, init?: ResponseInit) => new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json" } });
+  const details: Record<string, any> = {
+    v1: { id: "v1", snippet: { title: "I cancelled 9 subscriptions in one day", channelTitle: "Creator A", description: "", publishedAt: "2026-11-01T00:00:00Z" }, statistics: { viewCount: "2400000" }, contentDetails: { duration: "PT38S" } },
+    v2: { id: "v2", snippet: { title: "My subscription tracker setup", channelTitle: "Creator B", description: "", publishedAt: "2026-10-01T00:00:00Z" }, statistics: { viewCount: "610000" }, contentDetails: { duration: "PT52S" } },
+    v3: { id: "v3", snippet: { title: "Long budgeting video", channelTitle: "C", description: "" }, statistics: { viewCount: "9000000" }, contentDetails: { duration: "PT12M" } },
+    v4: { id: "v4", snippet: { title: "Small short", channelTitle: "D", description: "" }, statistics: { viewCount: "3000" }, contentDetails: { duration: "PT20S" } },
+  };
+  const fetch = async (url: string) => {
+    calls.push({ url });
+    if (url.startsWith("https://www.googleapis.com/youtube/v3/search")) return json({ items: ["v1", "v2", "v3", "v4"].map((id) => ({ id: { videoId: id } })) });
+    if (url.startsWith("https://www.googleapis.com/youtube/v3/videos")) {
+      const ids = decodeURIComponent(new URL(url).searchParams.get("id") ?? "").split(",");
+      return json({ items: ids.map((id) => details[id]).filter(Boolean) });
+    }
+    return json({ error: { message: `no route ${url}` } }, { status: 404 });
+  };
+  const answer = (prompt: string) => {
+    const ids = [...prompt.matchAll(/id (\S+) ·/g)].map((match) => match[1]);
+    return JSON.stringify({ formats: ids.map((id, index) => ({ id, name: `Format ${index + 1}`, hook: "Opens on a shocking yearly total", beats: ["Total on screen", "Three culprits", "One fix"], onScreenText: "Short lines, big numbers", pacing: "Cut every two seconds", whyItWorks: "People check their own", idea: "What your subscriptions cost per year" })) });
+  };
+  const llm: any = {
+    name: "test",
+    generate: async (prompt: string) => { prompts.push(prompt); return prompt.startsWith("You study short vertical videos") ? answer(prompt) : JSON.stringify({ title: "T", description: "D", scenes: [{ caption: "a", voice: "b", shot: "dashboard" }, { caption: "c", voice: "d", shot: "usage" }, { caption: "e", voice: "Try Subveris free at subveris.com.", shot: "end" }] }); },
+    speak: async () => ({ pcm: new Uint8Array(48_000), sampleRate: 24_000, model: "tts", inputTokens: 1, outputTokens: 1 }),
+  };
+  if (options.watch) llm.watch = async (prompt: string, urls: string[]) => { watched.push(urls); if (options.watchFails) throw new Error("Cannot open that video"); prompts.push(prompt); return answer(prompt); };
+  const ctx = {
+    db, userId: ADMIN, adminUserIds: [ADMIN], json, configuredSecrets: [], now: () => NOW, sleep: async () => {}, fetch, tokenKey: TOKEN_KEY, llm,
+    oauthClients: { google: { clientId: "g", clientSecret: "s" } }, appOrigin: "https://subveris.com",
+    storage: { uploadUrl: async (path: string) => `https://store.test/up/${path}`, publicUrl: (path: string) => `https://store.test/${path}` },
+  } as unknown as MarketingContext;
+  const call = async (method: string, path: string, body?: unknown, extra: Partial<MarketingContext> = {}) => {
+    const url = new URL(`https://subveris.test${path}`);
+    const res = await handleMarketingRequest(new Request(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }), url.pathname, url, { ...ctx, ...extra });
+    const text = await res!.text();
+    return { status: res!.status, body: text ? JSON.parse(text) : null };
+  };
+  const connectGoogle = async () => tables.marketing_integrations.push({ provider: "google", status: "connected", account_id: "g-1", scopes: ["https://www.googleapis.com/auth/youtube.readonly"], metadata: {}, access_token_encrypted: await encryptToken("g", TOKEN_KEY), refresh_token_encrypted: await encryptToken("r", TOKEN_KEY), token_expires_at: new Date(NOW.getTime() + 3_600_000).toISOString() });
+  return { tables, calls, prompts, watched, call, connectGoogle };
+}
+
+describe("studying viral videos", () => {
+  it("finds the most-viewed shorts on YouTube, watches them and saves their formats", async () => {
+    const env = setup({ watch: true });
+    await env.connectGoogle();
+    const res = await env.call("POST", "/marketing/reels/formats/run");
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("done");
+    expect(res.body.note).toContain('"Format 1" (2.4M views)');
+    // Only real shorts with enough views; the AI watched both.
+    expect(env.watched[0]).toEqual(["https://www.youtube.com/watch?v=v1", "https://www.youtube.com/watch?v=v2"]);
+    const search = env.calls.find((item) => item.url.includes("/search?"))!.url;
+    expect(search).toContain("order=viewCount");
+    expect(search).toContain("videoDuration=short");
+    const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
+    expect(stored.formats.map((item) => item.id)).toEqual(["v1", "v2"]);
+    expect(stored.formats[0]).toMatchObject({ watched: true, source: { views: 2_400_000 } });
+    expect(env.tables.marketing_ai_calls.filter((row: any) => row.purpose === "viral_formats")).toHaveLength(1);
+    // The page shows them.
+    const list = await env.call("GET", "/marketing/reels/formats");
+    expect(list.body).toMatchObject({ youtube: true, canWatch: true, next: "v1" });
+    // A format can be removed.
+    expect((await env.call("POST", "/marketing/reels/formats/remove", { id: "v2" })).status).toBe(200);
+    expect((await env.call("GET", "/marketing/reels/formats")).body.formats).toHaveLength(1);
+  });
+
+  it("works from titles when the AI cannot watch, and uses the founder's note for an Instagram reel", async () => {
+    const env = setup({ watch: true, watchFails: true });
+    await env.connectGoogle();
+    await env.call("POST", "/marketing/autopilot/config", { reelExamples: ["https://www.instagram.com/reel/DeZRiM5sYNb/ - she shows her yearly subscription total, then cancels three apps on screen", "https://www.instagram.com/reel/NoNote123/"] });
+    const res = await env.call("POST", "/marketing/reels/formats/run");
+    expect(res.body.status).toBe("done");
+    expect(res.body.note).toContain("from their titles and notes (the AI could not watch them)");
+    expect(res.body.note).toContain("add what happens in it after the link");
+    const prompt = env.prompts.find((item) => item.startsWith("You study short vertical videos"))!;
+    expect(prompt).toContain("she shows her yearly subscription total");
+    expect(prompt).not.toContain("[video attached]");
+    const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
+    expect(stored.formats.some((item) => item.source.platform === "instagram" && !item.watched)).toBe(true);
+    // The examples are not studied twice.
+    expect(stored.studiedExamples).toHaveLength(2);
+  });
+
+  it("writes the next reel in a saved format and moves on to another one after", async () => {
+    const env = setup({ watch: true });
+    await env.connectGoogle();
+    await env.call("POST", "/marketing/reels/formats/run");
+    await env.call("POST", "/marketing/autopilot/config", { enabled: true, postsPerWeek: 0, reels: true, reelsPerWeek: 7, reelChannels: ["instagram"] });
+    const run = await env.call("POST", "/marketing/jobs/autopilot", {}, { isJob: true, userId: null });
+    expect(run.status).toBe(200);
+    const reelPrompt = env.prompts.find((item) => item.includes("vertical video (a reel"))!;
+    expect(reelPrompt).toContain('Follow this proven short-video format ("Format 1", from a short with 2,400,000 views)');
+    const task = env.tables.marketing_autopilot_runs[0].tasks.find((item: any) => item.kind === "reel");
+    expect(task.note).toContain('It follows the format "Format 1"');
+    const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
+    expect(stored.formats.find((item) => item.id === "v1")!.usedAt).toBe(NOW.toISOString());
+    expect(nextFormat(stored.formats)!.id).toBe("v2");
+  });
+});

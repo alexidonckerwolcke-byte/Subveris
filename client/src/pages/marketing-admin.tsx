@@ -2069,6 +2069,7 @@ const TASK_LABELS: Record<string, string> = {
   facebook_post: "Facebook post",
   x_post: "X post",
   tiktok_post: "TikTok post",
+  viral_formats: "Viral formats for reels",
   reel: "Reel (short video)",
   newsletter: "Newsletter",
   follow_ups: "Follow-ups to leads",
@@ -2518,6 +2519,85 @@ const REEL_STATUS: Record<string, { label: string; tone: string }> = {
   failed: { label: "Failed", tone: "bg-red-100 text-red-800 border-red-200" },
 };
 
+type ViralFormatView = {
+  id: string; name: string; hook: string; beats: string[]; onScreenText: string; pacing: string; whyItWorks: string; idea: string;
+  source: { url: string; title: string; views: number | null; platform: string }; watched: boolean; addedAt: string; usedAt: string | null;
+};
+
+const compactViews = (views: number) => (views >= 1_000_000 ? `${(views / 1_000_000).toFixed(1).replace(/\.0$/, "")}M` : views >= 1000 ? `${Math.round(views / 1000)}k` : String(views));
+
+/** The formats of short videos that went viral, which the reels follow (structure only). */
+function ViralFormats({ userId, say }: { userId: string; say: (text: string, tone?: "ok" | "error") => void }) {
+  const [examples, setExamples] = useState<string | null>(null);
+  const data = useQuery<{ formats: ViralFormatView[]; checkedAt: string | null; problem: string | null; examples: string[]; next: string | null; canWatch: boolean; youtube: boolean }>({
+    queryKey: ["/api/marketing/reels/formats", userId],
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/reels/formats")).json(),
+  });
+  const study = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/reels/formats/run", {})).json(),
+    onSuccess: (result) => { say(result.note ?? "Done."); data.refetch(); },
+    onError: (error) => say(errorMessage(error, "Could not study the viral videos."), "error"),
+  });
+  const remove = useMutation({
+    mutationFn: async (id: string) => (await apiRequest("POST", "/api/marketing/reels/formats/remove", { id })).json(),
+    onSuccess: () => { say("Format removed. The reels will not use it."); data.refetch(); },
+    onError: (error) => say(errorMessage(error, "Could not remove the format."), "error"),
+  });
+  const saveExamples = useMutation({
+    mutationFn: async (value: string) => (await apiRequest("POST", "/api/marketing/autopilot/config", { reelExamples: value.split("\n").map((line) => line.trim()).filter(Boolean) })).json(),
+    onSuccess: () => { say("Example videos saved. The next run studies them, or press Study viral videos now."); setExamples(null); data.refetch(); },
+    onError: (error) => say(errorMessage(error, "Could not save the example videos."), "error"),
+  });
+  const formats = data.data?.formats ?? [];
+  const exampleText = examples ?? (data.data?.examples ?? []).join("\n");
+  return (
+    <div className="space-y-3 rounded-md border p-3" data-testid="viral-formats">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="max-w-2xl space-y-1">
+          <p className="font-medium">Viral formats the reels follow</p>
+          <p className="text-muted-foreground">
+            Once a week the Reels agent looks up the short videos about subscriptions with the most views (YouTube, official API), the AI watches the best ones and writes down their format: the hook, the beats, the on-screen text and why it works. Each new reel uses one of these formats with its own words, Subveris' facts, real Subveris screens and its own voice. It copies the format, never the video: no lines, music, faces or footage from the original.
+          </p>
+        </div>
+        <Button size="sm" variant="outline" disabled={study.isPending || (!data.data?.youtube && !(data.data?.examples ?? []).length)} onClick={() => study.mutate()}>
+          <Sparkles className="mr-2 h-4 w-4" />{study.isPending ? "Studying…" : "Study viral videos now"}
+        </Button>
+      </div>
+      {data.data && !data.data.youtube && <p className="text-amber-700">Connect Google with YouTube access (Integrations) so it can find viral shorts. Until then it only studies the example videos you add below.</p>}
+      {data.data?.problem && <p className="text-amber-700">{data.data.problem}</p>}
+      <div className="space-y-1">
+        <Label htmlFor="reel-examples">Viral videos you want it to learn from (optional, one per line)</Label>
+        <Textarea id="reel-examples" rows={3} value={exampleText} placeholder={"https://www.youtube.com/shorts/…\nhttps://www.instagram.com/reel/… - she shows her yearly subscription total, then cancels three apps"} onChange={(event) => setExamples(event.target.value)} />
+        <p className="text-xs text-muted-foreground">YouTube links: the AI watches the video. Instagram and TikTok do not let apps open other people's videos, so after an Instagram or TikTok link write what happens in it (the hook, what is shown, how it ends).</p>
+        <Button size="sm" variant="outline" disabled={examples === null || saveExamples.isPending} onClick={() => saveExamples.mutate(exampleText)}>Save example videos</Button>
+      </div>
+      {data.isLoading ? <p className="text-muted-foreground">Loading…</p> : !formats.length ? (
+        <p className="text-muted-foreground">No formats yet. {data.data?.checkedAt ? `Last look: ${formatDateTime(data.data.checkedAt)}.` : "The first look happens on the next Autopilot run with reels on, or press Study viral videos now."}</p>
+      ) : (
+        <ul className="space-y-2">
+          {formats.map((format) => (
+            <li key={format.id} className="space-y-1 rounded-md bg-muted/30 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{format.name}</span>
+                {data.data?.next === format.id && <Badge className="font-normal">Next reel</Badge>}
+                <Badge variant="outline" className="font-normal">{format.watched ? "Watched by the AI" : "From the title or your note"}</Badge>
+                {format.usedAt && <span className="text-xs text-muted-foreground">last used {formatDateTime(format.usedAt)}</span>}
+              </div>
+              <p><span className="text-muted-foreground">Hook: </span>{format.hook}</p>
+              <p><span className="text-muted-foreground">Beats: </span>{format.beats.join(" → ")}</p>
+              {format.idea && <p><span className="text-muted-foreground">Subveris version: </span>{format.idea}</p>}
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <a className="inline-flex items-center gap-1 underline" href={format.source.url} target="_blank" rel="noreferrer noopener">Original{format.source.views ? ` (${compactViews(format.source.views)} views)` : ""}<ExternalLink className="h-3 w-3" /></a>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={remove.isPending} onClick={() => remove.mutate(format.id)}>Don't use this format</Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function ReelsCard({ userId, say, refreshAll, enabled }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void; enabled: boolean }) {
   const [topic, setTopic] = useState("");
   const reels = useQuery<any>({
@@ -2545,6 +2625,7 @@ function ReelsCard({ userId, say, refreshAll, enabled }: { userId: string; say: 
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
+        <ViralFormats userId={userId} say={say} />
         <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (topic.trim()) create.mutate(topic.trim()); }}>
           <div className="min-w-[16rem] flex-1 space-y-1">
             <Label htmlFor="reel-topic">Make a reel now about</Label>

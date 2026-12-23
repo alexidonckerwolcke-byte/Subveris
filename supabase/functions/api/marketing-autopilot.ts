@@ -26,6 +26,7 @@ import { pickLearnedTopic, type PostStat, type TopicStat } from "./marketing-lea
 import { type GrowthStage, nextPlannedPost, pickFormat, type PostFormat, type StrategyPlan } from "./marketing-strategy.ts";
 import { cleanReelChannels, REEL_CHANNEL_LABELS, REEL_CHANNELS, type ReelChannel } from "./marketing-reels.ts";
 import { EMAILS_PER_CALL } from "./marketing-pack.ts";
+import { cleanReelExamples, VIRAL_RULES } from "./marketing-viral.ts";
 
 export const AUTOPILOT_DEFAULT_TOPICS = [
   "How to find subscriptions you forgot about",
@@ -100,6 +101,8 @@ export interface AutopilotConfig {
   reels: boolean;
   reelsPerWeek: number;
   reelChannels: ReelChannel[];
+  /** Viral videos the founder wants the reels to learn from: a link per line, then what happens in it. */
+  reelExamples: string[];
   /** First messages and follow-ups to creators with a public business email go out without approval. */
   autoOutreach: boolean;
   /** Replies from creators are answered by AI without approval (money and contracts always go to the founder). */
@@ -184,6 +187,7 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
     reels: raw.reels === true,
     reelsPerWeek: intIn(raw.reelsPerWeek, AUTOPILOT_LIMITS.reelsPerWeek),
     reelChannels: cleanReelChannels(raw.reelChannels),
+    reelExamples: cleanReelExamples(raw.reelExamples),
     autoOutreach: raw.autoOutreach === true,
     creatorReplies: raw.creatorReplies === true,
     checkCreatorEmails: raw.checkCreatorEmails !== false,
@@ -197,7 +201,7 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
 export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): { ok: true; value: AutopilotConfig } | { ok: false; error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "Send the settings to change" };
   const input = body as Record<string, unknown>;
-  const next: AutopilotConfig = { ...current, guardNotes: [...current.guardNotes], topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions], instructions: [...current.instructions], reelChannels: [...current.reelChannels] };
+  const next: AutopilotConfig = { ...current, guardNotes: [...current.guardNotes], topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions], instructions: [...current.instructions], reelChannels: [...current.reelChannels], reelExamples: [...current.reelExamples] };
   for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility", "reels", "autoOutreach", "creatorReplies", "checkCreatorEmails"] as const) {
     if (key in input) {
       if (typeof input[key] !== "boolean") return { ok: false, error: `${key} must be true or false` };
@@ -217,6 +221,13 @@ export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): {
   if ("language" in input) {
     if (input.language !== "en" && input.language !== "nl" && input.language !== "fr") return { ok: false, error: "language must be en, nl or fr" };
     next.language = input.language;
+  }
+  if ("reelExamples" in input) {
+    if (!Array.isArray(input.reelExamples) || input.reelExamples.some((item) => typeof item !== "string")) return { ok: false, error: "reelExamples must be a list of text" };
+    const lines = input.reelExamples.map((item) => String(item).trim()).filter(Boolean);
+    if (lines.length > VIRAL_RULES.examplesMax) return { ok: false, error: `At most ${VIRAL_RULES.examplesMax} example videos` };
+    if (lines.some((line) => !/^https:\/\/\S+/.test(line))) return { ok: false, error: "Each example video starts with its link (https://...)" };
+    next.reelExamples = cleanReelExamples(lines);
   }
   if ("topics" in input) {
     if (!Array.isArray(input.topics) || input.topics.some((item) => typeof item !== "string")) return { ok: false, error: "topics must be a list of text" };
@@ -346,6 +357,8 @@ export interface AutopilotState {
   unrenderedReels: number;
   /** Reel channels whose account is connected. */
   connectedReelChannels: ReelChannel[];
+  /** Viral formats for the reels: when the search last ran, and founder examples not studied yet. */
+  viral?: { checkedAt: string | null; formats: number; examplesPending: number };
   /** Measured results per topic of earlier posts (empty: no learning yet). */
   topicStats?: TopicStat[];
   /** How the topics of earlier Autopilot posts were picked, newest first. */
@@ -382,6 +395,7 @@ export type AutopilotTaskKind =
   | "facebook_post"
   | "x_post"
   | "tiktok_post"
+  | "viral_formats"
   | "reel"
   | "newsletter"
   | "follow_ups"
@@ -435,6 +449,7 @@ export const TASK_LABELS: Record<AutopilotTaskKind, string> = {
   facebook_post: "Facebook post",
   x_post: "X post",
   tiktok_post: "TikTok post",
+  viral_formats: "Viral formats for reels",
   reel: "Reel (short video)",
   newsletter: "Newsletter",
   follow_ups: "Follow-ups to leads",
@@ -550,6 +565,24 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
         aiCalls: postCalls,
       });
       postCalls = 0;
+    }
+  }
+
+  // 2a. Viral formats: weekly, the formats of short videos that went viral on our topics.
+  const viral = state.viral ?? { checkedAt: null, formats: 0, examplesPending: 0 };
+  const viralAge = daysSince(viral.checkedAt, now);
+  if (config.reels && modes.social !== "manual" && state.llm) {
+    if (!state.youtube && !viral.examplesPending) {
+      if (!viral.formats) skip("viral_formats", "Connect Google with YouTube access (Integrations) so the reels can learn from short videos that went viral, or add example videos under Autopilot settings > Reels.", true);
+    } else if (viral.examplesPending || viralAge === null || viralAge >= VIRAL_RULES.everyDays - 0.25) {
+      wanted.push({
+        kind: "viral_formats",
+        agent: "social",
+        reason: viral.examplesPending
+          ? `${viral.examplesPending} example ${viral.examplesPending === 1 ? "video" : "videos"} you added ${viral.examplesPending === 1 ? "is" : "are"} not studied yet.`
+          : viralAge === null ? "The reels have no viral formats yet: it studies the short videos about subscriptions with the most views." : `The last look at viral short videos was ${Math.floor(viralAge)} days ago.`,
+        aiCalls: 1,
+      });
     }
   }
 

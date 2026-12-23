@@ -6,6 +6,7 @@
 // (AES-GCM, MARKETING_TOKEN_KEY) and never leave the server.
 // Kept free of Deno-only APIs so it can be unit tested with vitest.
 
+import { isoSeconds, type ViralVideo } from "./marketing-viral.ts";
 import { findBusinessEmail } from "./marketing-creators.ts";
 import { decryptToken, encryptToken } from "./marketing-crypto.ts";
 
@@ -863,6 +864,35 @@ function median(values: number[]): number | null {
  * names) finds channels by what they make now, and leaves out channels that
  * stopped posting. Same quota as a channel search (100 units).
  */
+/** Details of YouTube videos (1 quota unit for up to 50). */
+export async function youTubeVideos(ctx: ConnectionContext, ids: string[]): Promise<ViralVideo[]> {
+  if (!ids.length) return [];
+  const { token, row } = await getAccessToken(ctx, "google");
+  requireScope(row, GOOGLE_SCOPES.youtube, "YouTube");
+  const details = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,contentDetails&id=${ids.slice(0, 50).map(encodeURIComponent).join(",")}`, token);
+  const clean = (value: unknown) => (typeof value === "string" ? value.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"') : "");
+  return (details.items ?? []).filter((item: any) => typeof item?.id === "string").map((item: any) => ({
+    id: item.id,
+    url: `https://www.youtube.com/shorts/${item.id}`,
+    title: clean(item.snippet?.title).slice(0, 150),
+    channel: clean(item.snippet?.channelTitle).slice(0, 100),
+    views: Number(item.statistics?.viewCount ?? 0) || 0,
+    seconds: isoSeconds(item.contentDetails?.duration),
+    publishedAt: typeof item.snippet?.publishedAt === "string" ? item.snippet.publishedAt : null,
+    description: clean(item.snippet?.description).slice(0, 500),
+  }));
+}
+
+/** The most-viewed short videos on a topic (search: 100 quota units). */
+export async function searchViralShorts(ctx: ConnectionContext, query: string, publishedAfter: string): Promise<ViralVideo[]> {
+  const { token, row } = await getAccessToken(ctx, "google");
+  requireScope(row, GOOGLE_SCOPES.youtube, "YouTube");
+  const params = new URLSearchParams({ part: "snippet", type: "video", q: query, videoDuration: "short", order: "viewCount", maxResults: "25", publishedAfter });
+  const search = await googleGet(ctx, `https://www.googleapis.com/youtube/v3/search?${params}`, token);
+  const ids = (search.items ?? []).map((item: any) => item?.id?.videoId).filter((id: unknown): id is string => typeof id === "string");
+  return youTubeVideos(ctx, ids);
+}
+
 export async function searchYouTubeChannels(ctx: ConnectionContext, query: string, regionCode: string | null, options: { publishedAfter?: string; language?: string | null } = {}): Promise<YouTubeChannelCandidate[]> {
   const { token, row } = await getAccessToken(ctx, "google");
   requireScope(row, GOOGLE_SCOPES.youtube, "YouTube");

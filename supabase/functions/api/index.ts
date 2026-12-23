@@ -2359,6 +2359,15 @@ runtimeDeno?.serve?.(async (req: Request) => {
               }
               throw lastError ?? new Error("Speech failed");
             },
+            // Video understanding: Gemini watches public YouTube videos (the viral formats for reels).
+            watch: async (prompt: string, videoUrls: string[]) => {
+              const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+              const response: any = await withTimeout(client.models.generateContent({
+                model: GEMINI_MODEL,
+                contents: [{ role: "user", parts: [...videoUrls.map((url) => ({ fileData: { fileUri: url } })), { text: prompt }] }],
+              }), GEMINI_CALL_TIMEOUT_MS * 2, "The AI watching videos");
+              return { text: typeof response?.text === "string" ? response.text : null, ...geminiUsage(response), model: GEMINI_MODEL };
+            },
             // Google Search grounding: the answer plus the pages Google returned.
             research: async (prompt: string) => {
               const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
