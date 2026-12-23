@@ -213,6 +213,22 @@ describe("Autopilot plan", () => {
     if (tightScan) expect(tightScan).toMatchObject({ aiCalls: 1, maxDrafts: 0 });
   });
 
+  it("plans the Instagram-only search with its AI calls: one Google search per topic, two topics a run", () => {
+    const plan = planAutopilot(state({ creatorsWaiting: 0, creatorPlatforms: "instagram", instagramCreators: true, influencerQueries: 5 }));
+    const scan = plan.tasks.find((task) => task.kind === "creator_scan");
+    if (scan) {
+      expect(scan.instagramTopics).toBe(2);
+      // 1 fit check + 2 searches, plus the first emails that fit the budget.
+      expect(scan.aiCalls).toBe(3 + scan.maxDrafts!);
+    } else {
+      expect(skippedReason(plan, "creator_scan")!.reason).toContain("AI budget");
+    }
+    const big = planAutopilot(state({ creatorsWaiting: 0, creatorPlatforms: "instagram", instagramCreators: true, influencerQueries: 5, config: readAutopilotConfig({ enabled: true, aiCallsPerRun: 50 }) }));
+    expect(big.tasks.find((task) => task.kind === "creator_scan")).toMatchObject({ instagramTopics: 2, maxDrafts: 3, aiCalls: 6 });
+    const notConnected = planAutopilot(state({ creatorsWaiting: 0, creatorPlatforms: "instagram", instagramCreators: false }));
+    expect(skippedReason(notConnected, "creator_scan")).toMatchObject({ blocker: true, reason: expect.stringContaining("Connect Instagram") });
+  });
+
   it("applies limit advice only when allowed", () => {
     const advice = [{ agent: "social", current: 5, suggested: 2, direction: "lower" as const, reason: "x" }];
     expect(kinds(planAutopilot(state({ advice })))).toContain("limits");

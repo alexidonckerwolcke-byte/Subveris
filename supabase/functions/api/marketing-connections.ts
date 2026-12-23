@@ -1282,6 +1282,8 @@ export interface InstagramCreator {
   /** Captions of the newest posts, and when the newest went up. */
   recentCaptions: string[];
   lastPostAt: string | null;
+  /** Median likes of the newest posts; null when the creator hides likes. */
+  medianLikes: number | null;
 }
 
 /**
@@ -1296,7 +1298,7 @@ export async function lookupInstagramCreator(ctx: ConnectionContext, username: s
   if (!Array.isArray(row.scopes) || !row.scopes.includes("instagram_manage_insights")) {
     throw new ConnectionError("The Instagram connection cannot look up other accounts (instagram_manage_insights missing). Connect Instagram again.", 409);
   }
-  const fields = `business_discovery.username(${username}){username,name,biography,website,followers_count,media_count,media.limit(6){timestamp,caption}}`;
+  const fields = `business_discovery.username(${username}){username,name,biography,website,followers_count,media_count,media.limit(6){timestamp,caption,like_count}}`;
   const response = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(row.account_id))}?${new URLSearchParams({ fields, access_token: token })}`, { headers: { Accept: "application/json" } });
   const body = await readJson(response);
   if (!response.ok) {
@@ -1318,6 +1320,7 @@ export async function lookupInstagramCreator(ctx: ConnectionContext, username: s
     mediaCount: count(found.media_count),
     recentCaptions: (Array.isArray(found.media?.data) ? found.media.data : []).map((item: any) => text(item?.caption, 200)).filter((item: string | null): item is string => Boolean(item)).slice(0, 6),
     lastPostAt: (Array.isArray(found.media?.data) ? found.media.data : []).map((item: any) => (typeof item?.timestamp === "string" ? item.timestamp : "")).filter(Boolean).sort().pop() ?? null,
+    medianLikes: median((Array.isArray(found.media?.data) ? found.media.data : []).map((item: any) => item?.like_count).filter((value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0)),
   };
 }
 

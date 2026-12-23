@@ -62,6 +62,8 @@ export const SCAN_OVERDUE_DAYS = 8;
 export const CREATOR_DRAFTS_PER_SCAN = 3;
 /** Fewer creators than this waiting for a first email: search again the next day, not next week. */
 export const CREATOR_PIPELINE_MIN = 5;
+/** Instagram topics searched per Autopilot run (each is one AI call with Google Search); they rotate. */
+export const INSTAGRAM_TOPICS_PER_RUN = 2;
 
 export type AutopilotLanguage = "en" | "nl" | "fr";
 
@@ -304,6 +306,8 @@ export interface AutopilotState {
   /** Instagram connected with account lookups, and Gemini with Google Search: creators can be found on Instagram too. */
   instagramCreators?: boolean;
   influencerQueries: number;
+  /** Where the creator search looks: both (default), instagram or youtube. */
+  creatorPlatforms?: "both" | "instagram" | "youtube";
   newsletterSetupMissing: string[];
   subscribers: number;
   /** Autopilot posts made today (UTC), per channel. */
@@ -409,6 +413,8 @@ export interface PlannedTask {
   angle?: string | null;
   /** Creator search: how many first emails it may write in this run. */
   maxDrafts?: number;
+  /** Creator search: how many Instagram topics it may search in this run. */
+  instagramTopics?: number;
 }
 
 export interface SkippedTask {
@@ -641,7 +647,18 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
 
   const creatorAge = daysSince(state.lastInfluencerRunAt, now);
   if (modes.influencer === "manual") skip("creator_scan", "The Creator agent is on Manual.");
-  else if (!state.youtube && !state.instagramCreators) skip("creator_scan", "Connect Google with YouTube access, or Instagram (Integrations), so Autopilot can find creators.", true);
+  const platforms = state.creatorPlatforms ?? "both";
+  const searchYouTube = platforms !== "instagram" && state.youtube;
+  const searchInstagram = platforms !== "youtube" && Boolean(state.instagramCreators);
+  const instagramTopics = searchInstagram ? Math.min(INSTAGRAM_TOPICS_PER_RUN, state.influencerQueries || INSTAGRAM_TOPICS_PER_RUN) : 0;
+  // AI calls of the search itself: one fit check per platform, one Google search per Instagram topic.
+  const searchCalls = state.llm ? (searchYouTube ? 1 : 0) + (searchInstagram ? 1 + instagramTopics : 0) : 0;
+  if (modes.influencer === "manual") skip("creator_scan", "The Creator agent is on Manual.");
+  else if (!searchYouTube && !searchInstagram) {
+    skip("creator_scan", platforms === "instagram"
+      ? "Connect Instagram (Integrations) with a business or creator account and permission to look up other accounts; the Instagram search also needs the AI (GEMINI_API_KEY)."
+      : platforms === "youtube" ? "Connect Google with YouTube access (Integrations)." : "Connect Google with YouTube access, or Instagram (Integrations), so Autopilot can find creators.", true);
+  }
   else if (creatorAge !== null && creatorAge < 1) { /* ran today */ }
   // Weekly, or daily while fewer than a handful of creators wait for a first email.
   else if (creatorAge !== null && creatorAge < SCAN_OVERDUE_DAYS && (state.creatorsWaiting ?? 0) >= CREATOR_PIPELINE_MIN) { /* enough creators to email this week */ }
@@ -650,7 +667,8 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
     const reason = creatorAge === null
       ? "The creator search never ran."
       : creatorAge >= SCAN_OVERDUE_DAYS ? `The last creator search was ${Math.floor(creatorAge)} days ago.` : `Only ${waiting} new creator${waiting === 1 ? "" : "s"} with a business email ${waiting === 1 ? "waits" : "wait"} for a first email, so it looks for more today.`;
-    wanted.push({ kind: "creator_scan", agent: "influencer", reason, send: autoSend, angle: strategy?.plan?.creatorAngle ?? null, maxDrafts: state.llm ? CREATOR_DRAFTS_PER_SCAN : 0, aiCalls: state.llm ? 1 + CREATOR_DRAFTS_PER_SCAN : 0 });
+    const drafts = state.llm ? CREATOR_DRAFTS_PER_SCAN : 0;
+    wanted.push({ kind: "creator_scan", agent: "influencer", reason, send: autoSend, angle: strategy?.plan?.creatorAngle ?? null, maxDrafts: drafts, instagramTopics, aiCalls: searchCalls + drafts });
   }
 
   // 7. Weekly AI visibility check: read-only, one AI call per question.
@@ -674,9 +692,10 @@ export function planAutopilot(state: AutopilotState): { tasks: PlannedTask[]; sk
   const tasks: PlannedTask[] = [];
   for (const task of wanted) {
     if (task.aiCalls > budget) {
-      // The creator search still runs, with fewer first emails.
-      if (task.kind === "creator_scan" && budget > 0) {
-        tasks.push({ ...task, maxDrafts: budget - 1, aiCalls: budget });
+      // The creator search still runs, with fewer first emails, when the search itself fits.
+      const searchOnly = task.kind === "creator_scan" ? task.aiCalls - (task.maxDrafts ?? 0) : Infinity;
+      if (task.kind === "creator_scan" && budget >= searchOnly && budget > 0) {
+        tasks.push({ ...task, maxDrafts: budget - searchOnly, aiCalls: budget });
         budget = 0;
         continue;
       }

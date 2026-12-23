@@ -132,12 +132,19 @@ export interface InfluencerConfig {
   minAvgViews: number;
   /** The language the creator speaks: "any" turns the check off. */
   language: CreatorLanguage;
+  /** Where to look for creators. */
+  platforms: CreatorPlatforms;
+  /** Median likes of their recent posts must reach this (Instagram; hidden likes pass). */
+  minAvgLikes: number;
 }
+
+export const CREATOR_PLATFORMS = ["both", "instagram", "youtube"] as const;
+export type CreatorPlatforms = typeof CREATOR_PLATFORMS[number];
 
 export const CREATOR_LANGUAGES = ["en", "nl", "fr", "de", "any"] as const;
 export type CreatorLanguage = typeof CREATOR_LANGUAGES[number];
 
-export const DEFAULT_INFLUENCER_CONFIG: InfluencerConfig = { queries: [], region: null, minSubscribers: 10_000, maxSubscribers: 1_000_000, minAvgViews: 5_000, language: "en" };
+export const DEFAULT_INFLUENCER_CONFIG: InfluencerConfig = { queries: [], region: null, minSubscribers: 10_000, maxSubscribers: 1_000_000, minAvgViews: 5_000, language: "en", platforms: "both", minAvgLikes: 100 };
 
 export function readInfluencerConfig(raw: unknown): InfluencerConfig {
   const value = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -162,7 +169,11 @@ export function parseInfluencerConfig(body: Record<string, unknown>): { ok: true
   if (!Number.isInteger(views) || views < 0 || views > 100_000_000) return { ok: false, error: "Minimum views must be a whole number." };
   const language = body.language === undefined || body.language === null || body.language === "" ? DEFAULT_INFLUENCER_CONFIG.language : String(body.language).toLowerCase();
   if (!(CREATOR_LANGUAGES as readonly string[]).includes(language)) return { ok: false, error: "Language must be en, nl, fr, de or any." };
-  return { ok: true, value: { queries, region: regionRaw || null, minSubscribers: min, maxSubscribers: max, minAvgViews: views, language: language as CreatorLanguage } };
+  const platforms = body.platforms === undefined || body.platforms === null || body.platforms === "" ? DEFAULT_INFLUENCER_CONFIG.platforms : String(body.platforms).toLowerCase();
+  if (!(CREATOR_PLATFORMS as readonly string[]).includes(platforms)) return { ok: false, error: "Platforms must be both, instagram or youtube." };
+  const likes = body.minAvgLikes === undefined || body.minAvgLikes === null || body.minAvgLikes === "" ? DEFAULT_INFLUENCER_CONFIG.minAvgLikes : Number(body.minAvgLikes);
+  if (!Number.isInteger(likes) || likes < 0 || likes > 100_000_000) return { ok: false, error: "Minimum likes must be a whole number." };
+  return { ok: true, value: { queries, region: regionRaw || null, minSubscribers: min, maxSubscribers: max, minAvgViews: views, language: language as CreatorLanguage, platforms: platforms as CreatorPlatforms, minAvgLikes: likes } };
 }
 
 export type ChannelCandidate = YouTubeChannelCandidate & { query: string };

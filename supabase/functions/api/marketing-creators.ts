@@ -242,12 +242,14 @@ export function instagramHandlesFromText(text: string | null | undefined, max = 
 }
 
 /** Gemini with Google Search: public Instagram profiles of creators on one topic. */
-export function buildInstagramDiscoveryPrompt(topic: string, region: string | null): string {
+export function buildInstagramDiscoveryPrompt(topic: string, region: string | null, language = "en", followers: { min: number; max: number } = { min: 10_000, max: 1_000_000 }): string {
+  const languageName = ({ en: "English", nl: "Dutch", fr: "French", de: "German" } as Record<string, string>)[language] ?? null;
   return [
     "Use Google Search to find public Instagram accounts of individual creators who regularly post about the topic below and posted in the last two months.",
     "They are for Subveris, an app that shows people what they pay for subscriptions (streaming, apps, AI tools) and what they use: pick creators whose followers want to spend less on subscriptions, use many apps or AI tools, or manage their personal money.",
     "Only people who make content (not brands, companies, apps, news sites, meme or fan pages, and not accounts that stopped posting).",
-    "Prefer accounts with roughly 5,000 to 250,000 followers that list a business email in their bio.",
+    `Only accounts with roughly ${followers.min.toLocaleString("en")} to ${followers.max.toLocaleString("en")} followers whose posts get real engagement; prefer those that list a business email in their bio.`,
+    languageName ? `Only creators who post in ${languageName}.` : "",
     region ? `Prefer creators based in the country with code ${region}.` : "",
     "Only list accounts that appear in the search results; never guess or make up a username.",
     "Answer with up to 8 lines and nothing else, each line only the profile address in the form https://www.instagram.com/username/",

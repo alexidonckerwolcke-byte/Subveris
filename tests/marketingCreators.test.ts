@@ -35,6 +35,8 @@ const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringif
 const ai = (value: Record<string, unknown>) => JSON.stringify(value);
 
 type Sent = { url: string; method: string; body: any; headers: Record<string, string> };
+// Likes on Lisa's recent posts (undefined: she hides them).
+let lisaLikes: number | undefined;
 
 function setup(options: { answers?: string[]; aiCallsLeft?: number; ctx?: Partial<MarketingContext>; received?: Record<string, any> } = {}) {
   const { db, tables } = makeMarketingFakeDb({ aiCallsLeft: options.aiCallsLeft });
@@ -55,7 +57,7 @@ function setup(options: { answers?: string[]; aiCallsLeft?: number; ctx?: Partia
       const fields = new URLSearchParams(discovery[1]).get("fields") ?? "";
       const name = fields.match(/business_discovery\.username\(([^)]+)\)/)?.[1];
       if (name === "budgetwithlisa") {
-        return jsonResponse({ business_discovery: { username: "budgetwithlisa", name: "Lisa | Budget tips", biography: "Money tips for families 💸 Business: lisa.collabs@example.org", website: "https://lisa.example", followers_count: 48200, media_count: 310, media: { data: [{ timestamp: new Date(Date.now() - 5 * 86_400_000).toISOString(), caption: "I cut my subscriptions: Netflix, Spotify and ChatGPT Plus" }, { timestamp: new Date(Date.now() - 12 * 86_400_000).toISOString(), caption: "Budgeting for a family of four" }] } }, id: "1784" });
+        return jsonResponse({ business_discovery: { username: "budgetwithlisa", name: "Lisa | Budget tips", biography: "Money tips for families 💸 Business: lisa.collabs@example.org", website: "https://lisa.example", followers_count: 48200, media_count: 310, media: { data: [{ timestamp: new Date(Date.now() - 5 * 86_400_000).toISOString(), caption: "I cut my subscriptions: Netflix, Spotify and ChatGPT Plus", like_count: lisaLikes }, { timestamp: new Date(Date.now() - 12 * 86_400_000).toISOString(), caption: "Budgeting for a family of four", like_count: lisaLikes }] } }, id: "1784" });
       }
       return jsonResponse({ error: { message: "Invalid user id", code: 110, error_subcode: 2207013 } }, 400);
     }
@@ -346,7 +348,7 @@ describe("Instagram creator lookup", () => {
     expect(lead).toMatchObject({ name: "Lisa | Budget tips", kind: "creator", platform: "instagram", handle: "@budgetwithlisa", audience_size: 48200, email: "lisa.collabs@example.org", source: "instagram_api", website: "https://lisa.example" });
     expect(lead.notes).toContain("Money tips for families");
     const lookup = env.sent.find((item) => item.url.startsWith("https://graph.facebook.com/v26.0/1784?"))!;
-    expect(new URL(lookup.url).searchParams.get("fields")).toBe("business_discovery.username(budgetwithlisa){username,name,biography,website,followers_count,media_count,media.limit(6){timestamp,caption}}");
+    expect(new URL(lookup.url).searchParams.get("fields")).toBe("business_discovery.username(budgetwithlisa){username,name,biography,website,followers_count,media_count,media.limit(6){timestamp,caption,like_count}}");
     expect(new URL(lookup.url).searchParams.get("access_token")).toBe("ig-page-token");
 
     const again = await env.call("POST", "/marketing/creators/instagram", { handles: ["budgetwithlisa"] });
@@ -452,7 +454,54 @@ describe("Instagram creator search (Google Search, then Instagram's API)", () =>
     await env.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "budget tips", region: "", minSubscribers: "1000", maxSubscribers: "250000" });
     const res = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
     expect(res.body.run).toMatchObject({ status: "skipped" });
-    expect(res.body.run.summary.reason).toContain("YouTube access, or Instagram");
+    expect(res.body.run.summary.reason).toMatch(/YouTube access.*Connect Instagram/);
+  });
+
+  it("searches only Instagram when chosen, and the creator's first email waits in Approvals", async () => {
+    lisaLikes = 640;
+    const prompts: string[] = [];
+    const env = setup({ ctx: { llm: { name: "test", generate: async (prompt: string) => { prompts.push(prompt); return prompt.startsWith("You choose creators") ? JSON.stringify({ verdicts: [{ id: "budgetwithlisa", fit: "yes", why: "Family budgeting." }] }) : "Subject: Hi Lisa\n\nA short message about Subveris."; }, research: async (prompt: string) => { prompts.push(prompt); return { text: answer, chunks: [], queries: [] }; } } as any } });
+    env.tables.marketing_integrations.push(await instagramRow());
+    // Google with YouTube is connected too, but the founder chose Instagram only.
+    env.tables.marketing_integrations.push({ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/youtube.readonly"], access_token_encrypted: await encryptToken("g", TOKEN_KEY), refresh_token_encrypted: await encryptToken("r", TOKEN_KEY), token_expires_at: new Date(Date.now() + 3_600_000).toISOString(), metadata: {} });
+    const saved = await env.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "budget tips", platforms: "instagram" });
+    expect(saved.body.config).toMatchObject({ platforms: "instagram", minAvgLikes: 100, language: "en" });
+    const res = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
+    expect(res.body.run.status).toBe("ok");
+    expect(res.body.run.summary.youtube).toBeUndefined();
+    expect(env.sent.some((item) => item.url.includes("youtube"))).toBe(false);
+    expect(prompts[0]).toContain("Only creators who post in English.");
+    expect(res.body.run.summary.instagram).toMatchObject({ added: 1, withEmail: 1, lowLikes: 0, aiRejected: 0 });
+    const lead = env.tables.marketing_leads.find((row: any) => row.platform === "instagram");
+    expect(lead.notes).toMatch(/About 640 likes per recent post/);
+    expect(lead.notes).toMatch(/AI check: yes, Family budgeting/);
+    expect(res.body.run.summary.drafts).toMatchObject({ written: 1, waiting: 1 });
+    expect(env.tables.marketing_actions.find((row: any) => row.lead_id === lead.id)).toMatchObject({ action_type: "outreach_message", status: "pending", platform: "email" });
+    lisaLikes = undefined;
+  });
+
+  it("leaves out Instagram creators with too few likes, or that the AI judges unfit", async () => {
+    lisaLikes = 12;
+    const low = setup({ ctx: { llm: { name: "test", generate: async () => "x", research: async () => ({ text: answer, chunks: [], queries: [] }) } as any } });
+    low.tables.marketing_integrations.push(await instagramRow());
+    await low.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "budget tips", platforms: "instagram" });
+    expect((await low.call("POST", "/marketing/agents/run", { agent: "influencer" })).body.run.summary.instagram).toMatchObject({ added: 0, lowLikes: 1 });
+    lisaLikes = undefined;
+
+    const rejected = setup({ ctx: { llm: { name: "test", generate: async () => JSON.stringify({ verdicts: [{ id: "budgetwithlisa", fit: "no", why: "Sells a course." }] }), research: async () => ({ text: answer, chunks: [], queries: [] }) } as any } });
+    rejected.tables.marketing_integrations.push(await instagramRow());
+    await rejected.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "budget tips", platforms: "instagram" });
+    expect((await rejected.call("POST", "/marketing/agents/run", { agent: "influencer" })).body.run.summary.instagram).toMatchObject({ added: 0, aiRejected: 1 });
+    expect(rejected.tables.marketing_leads).toHaveLength(0);
+  });
+
+  it("says what Instagram needs when only Instagram is chosen", async () => {
+    const env = setup({ ctx: { llm: { name: "test", generate: async () => "x", research: async () => ({ text: answer, chunks: [], queries: [] }) } as any } });
+    await env.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "budget tips", platforms: "instagram" });
+    const res = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
+    expect(res.body.run).toMatchObject({ status: "skipped" });
+    expect(res.body.run.summary.reason).toMatch(/^Connect Instagram/);
+    expect(res.body.run.summary.reason).not.toMatch(/YouTube/);
   });
 });
 

@@ -209,7 +209,9 @@ describe("influencer agent", () => {
     expect(parseInfluencerConfig({ queries: ["a", "b", "c", "d", "e", "f"] }).ok).toBe(false);
     expect(parseInfluencerConfig({ queries: ["a"], region: "Belgium" }).ok).toBe(false);
     expect(parseInfluencerConfig({ queries: ["a"], minSubscribers: 5000, maxSubscribers: 1000 }).ok).toBe(false);
-    expect(parseInfluencerConfig({ queries: "budget tips\nbudget tips\n geld besparen ", region: "be" })).toEqual({ ok: true, value: { queries: ["budget tips", "geld besparen"], region: "BE", minSubscribers: 10000, maxSubscribers: 1000000, minAvgViews: 5000, language: "en" } });
+    expect(parseInfluencerConfig({ queries: "budget tips\nbudget tips\n geld besparen ", region: "be" })).toEqual({ ok: true, value: { queries: ["budget tips", "geld besparen"], region: "BE", minSubscribers: 10000, maxSubscribers: 1000000, minAvgViews: 5000, language: "en", platforms: "both", minAvgLikes: 100 } });
+    expect(parseInfluencerConfig({ queries: ["a"], platforms: "Instagram" })).toMatchObject({ ok: true, value: { platforms: "instagram" } });
+    expect(parseInfluencerConfig({ queries: ["a"], platforms: "tiktok" }).ok).toBe(false);
     expect(parseInfluencerConfig({ queries: ["a"], language: "NL", minAvgViews: "20000" })).toMatchObject({ ok: true, value: { language: "nl", minAvgViews: 20000 } });
     expect(parseInfluencerConfig({ queries: ["a"], language: "klingon" }).ok).toBe(false);
     expect(parseInfluencerConfig({ queries: ["a"], minAvgViews: -1 }).ok).toBe(false);

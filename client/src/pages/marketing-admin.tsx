@@ -1572,7 +1572,7 @@ function runSummary(run: { status: string; summary: Record<string, any> }, agent
   if (instagram?.skipped) {
     parts.push(`Instagram: ${instagram.skipped}`);
   } else if (instagram) {
-    parts.push(`Instagram: ${instagram.found ?? 0} profiles found on Google, ${instagram.added ?? 0} new (${instagram.withEmail ?? 0} with a business email), ${instagram.outOfRange ?? 0} outside the follower range, ${(instagram.inactive ?? 0) + (instagram.offTopic ?? 0) + (instagram.otherLanguage ?? 0)} inactive, off-topic or in another language, ${instagram.notCreatorAccounts ?? 0} not a business or creator account, ${instagram.alreadyLeads ?? 0} already known.${instagram.failed ? ` ${instagram.failed}` : ""}`);
+    parts.push(`Instagram: ${instagram.found ?? 0} profiles found on Google, ${instagram.added ?? 0} new (${instagram.withEmail ?? 0} with a business email), ${instagram.outOfRange ?? 0} outside the follower range, ${(instagram.inactive ?? 0) + (instagram.offTopic ?? 0) + (instagram.otherLanguage ?? 0)} inactive, off-topic or in another language, ${instagram.lowLikes ?? 0} too few likes, ${instagram.aiRejected ?? 0} dropped by the AI check, ${instagram.notCreatorAccounts ?? 0} not a business or creator account, ${instagram.alreadyLeads ?? 0} already known.${instagram.failed ? ` ${instagram.failed}` : ""}`);
   }
   const drafts = summary.drafts;
   if (drafts?.written) parts.push(`${drafts.waiting ? `${drafts.waiting} first email${drafts.waiting === 1 ? " waits" : "s wait"} in Approvals.` : ""}${drafts.sent ? ` ${drafts.sent} sent.` : ""}`.trim());
@@ -1591,6 +1591,8 @@ function Agents({ userId, say, refreshAll }: { userId: string; say: (text: strin
   const [maxSubs, setMaxSubs] = useState<string | null>(null);
   const [minViews, setMinViews] = useState<string | null>(null);
   const [language, setLanguage] = useState<string | null>(null);
+  const [platforms, setPlatforms] = useState<string | null>(null);
+  const [minLikes, setMinLikes] = useState<string | null>(null);
   const run = useMutation({
     mutationFn: async (agent: string) => (await apiRequest("POST", "/api/marketing/agents/run", { agent })).json(),
     onSuccess: (result) => { say(`${result.run.agent === "seo" ? "SEO agent" : "Creator agent"}: ${RUN_STATUS[result.run.status]}. ${runSummary(result.run, result.run.agent)}`, result.run.status === "failed" ? "error" : "ok"); refreshAll(); },
@@ -1608,9 +1610,11 @@ function Agents({ userId, say, refreshAll }: { userId: string; say: (text: strin
         maxSubscribers: maxSubs ?? saved.maxSubscribers ?? "",
         minAvgViews: minViews ?? saved.minAvgViews ?? "",
         language: language ?? saved.language ?? "",
+        platforms: platforms ?? saved.platforms ?? "",
+        minAvgLikes: minLikes ?? saved.minAvgLikes ?? "",
       })).json();
     },
-    onSuccess: () => { say("Creator search saved."); setTopics(null); setRegion(null); setMinSubs(null); setMaxSubs(null); setMinViews(null); setLanguage(null); refreshAll(); },
+    onSuccess: () => { say("Creator search saved."); setTopics(null); setRegion(null); setMinSubs(null); setMaxSubs(null); setMinViews(null); setLanguage(null); setPlatforms(null); setMinLikes(null); refreshAll(); },
     onError: (error) => say(errorMessage(error, "Could not save."), "error"),
   });
   if (agents.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
@@ -1655,23 +1659,34 @@ function Agents({ userId, say, refreshAll }: { userId: string; say: (text: strin
             <Button size="sm" disabled={run.isPending} onClick={() => run.mutate("influencer")}><Play className="mr-2 h-4 w-4" />{run.isPending && run.variables === "influencer" ? "Running…" : "Run now"}</Button>
           </div>
           <CardDescription>
-            Searches YouTube for recent videos on your topics and, when Instagram is connected, finds Instagram creators on the same topics through Google Search and checks each one on Instagram. Creators who fit go to Leads, scored, with the business email from their channel, video descriptions or bio. Right after the search, up to 3 of them with an email get a first email that waits in Approvals; Run now never sends anything. Autopilot runs it weekly, and daily while fewer than 5 creators wait for a first email.
+            Searches Instagram, YouTube or both (choose below). On Instagram it finds creators on your topics through Google Search and checks each one through Instagram's official API (followers, bio, recent posts and likes); on YouTube it searches recent videos. Creators who fit go to Leads, scored, with the business email from their channel, video descriptions or bio. Right after the search, up to 3 of them with an email get a first email that waits in Approvals; Run now never sends anything. Autopilot runs it weekly, and daily while fewer than 5 creators wait for a first email.
             Mode: {MODE_LABELS[data.influencer.mode]}, up to {data.influencer.dailyLimit} new leads a day.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); saveConfig.mutate(); }}>
             <div className="space-y-1 sm:col-span-2">
+              <Label htmlFor="agent-platforms">Where to search</Label>
+              <select id="agent-platforms" className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm sm:max-w-xs" value={platforms ?? config.platforms ?? "both"} onChange={(event) => setPlatforms(event.target.value)}>
+                <option value="instagram">Instagram only</option>
+                <option value="youtube">YouTube only</option>
+                <option value="both">Instagram and YouTube</option>
+              </select>
+            </div>
+            <div className="space-y-1 sm:col-span-2">
               <Label htmlFor="agent-topics">Search topics, one per line (at most 5; used for YouTube and Instagram)</Label>
               <Textarea id="agent-topics" rows={4} placeholder={"subscriptions save money\nbest AI tools\nAI apps review\nbudgeting app\nabonnementen besparen"} value={topics ?? config.queries.join("\n")} onChange={(event) => setTopics(event.target.value)} />
-              <p className="text-xs text-muted-foreground">Left empty, it searches the topics shown above. Either way it only keeps creators who posted in the last 60 days, whose recent videos get at least the views below, who speak the language below, and whose own recent videos or posts are about subscriptions, saving money, apps or AI tools; the AI then drops the ones whose audience would not care. New creators with a business email get a first email right away, waiting in Approvals.</p>
+              <p className="text-xs text-muted-foreground">Left empty, it searches the topics shown above. Either way it only keeps creators who posted in the last 60 days, whose recent videos or posts get at least the views or likes below, who speak the language below, and whose own recent videos or posts are about subscriptions, saving money, apps or AI tools; the AI then drops the ones whose audience would not care. New creators with a business email get a first email right away, waiting in Approvals.</p>
             </div>
             <Field label="Country (2 letters, optional)" value={region ?? (config.region ?? "")} onChange={setRegion} />
             <div className="grid grid-cols-2 gap-3">
               <Field label="Min subscribers / followers" inputMode="numeric" value={minSubs ?? String(config.minSubscribers)} onChange={setMinSubs} />
               <Field label="Max subscribers / followers" inputMode="numeric" value={maxSubs ?? String(config.maxSubscribers)} onChange={setMaxSubs} />
             </div>
-            <Field label="Min views per recent video (YouTube)" inputMode="numeric" value={minViews ?? String(config.minAvgViews ?? 5000)} onChange={setMinViews} />
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Min views per video (YouTube)" inputMode="numeric" value={minViews ?? String(config.minAvgViews ?? 5000)} onChange={setMinViews} />
+              <Field label="Min likes per post (Instagram)" inputMode="numeric" value={minLikes ?? String(config.minAvgLikes ?? 100)} onChange={setMinLikes} />
+            </div>
             <div className="space-y-1">
               <Label htmlFor="agent-language">Language they speak</Label>
               <select id="agent-language" className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={language ?? config.language ?? "en"} onChange={(event) => setLanguage(event.target.value)}>
@@ -1683,7 +1698,7 @@ function Agents({ userId, say, refreshAll }: { userId: string; say: (text: strin
               </select>
             </div>
             <div className="sm:col-span-2">
-              <Button type="submit" variant="outline" size="sm" disabled={saveConfig.isPending || (topics === null && region === null && minSubs === null && maxSubs === null && minViews === null && language === null)}>{saveConfig.isPending ? "Saving…" : "Save search"}</Button>
+              <Button type="submit" variant="outline" size="sm" disabled={saveConfig.isPending || (topics === null && region === null && minSubs === null && maxSubs === null && minViews === null && language === null && platforms === null && minLikes === null)}>{saveConfig.isPending ? "Saving…" : "Save search"}</Button>
             </div>
           </form>
           <RunList agent="influencer" />
