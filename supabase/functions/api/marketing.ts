@@ -865,7 +865,9 @@ export function describeAiError(error: unknown): { retry: boolean; reason: strin
   if (/took longer than/i.test(message)) return { retry: true, reason: "Gemini took too long to answer." };
   if (status === 429 || /RESOURCE_EXHAUSTED|rate limit|quota/i.test(message)) {
     if (/per ?day|daily|PerDay/i.test(message)) return { retry: false, reason: "Gemini's daily free limit for this API key is used up. It works again tomorrow." };
-    return { retry: true, reason: "Gemini was asked too often in one minute (its free limit)." };
+    if (/per ?minute|PerMinute/i.test(message)) return { retry: true, reason: "Gemini was asked too often in one minute (its free limit)." };
+    // Google often says only "exceeded your current quota", without saying which one.
+    return { retry: true, reason: "Gemini's free quota for this API key is used up for now (Google did not say whether per minute or per day)." };
   }
   if ([500, 502, 503, 504].includes(status) || /UNAVAILABLE|overloaded|INTERNAL/i.test(message)) return { retry: true, reason: "Gemini was busy or briefly down." };
   if (status === 401 || status === 403 || /API key not valid|PERMISSION_DENIED|API_KEY_INVALID/i.test(message)) return { retry: false, reason: "Gemini refused the API key. Check the GEMINI_API_KEY secret in Supabase." };

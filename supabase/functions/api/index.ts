@@ -44,6 +44,7 @@ import { canJudgeLowUse, hasReliableNonUseEvidence } from "../../../shared/intel
 import { extractVerifiedBearerUserId } from "./auth.ts";
 import { openGmailToken, sealGmailToken } from "./gmail-token-store.ts";
 import { isReelVoice } from "./marketing-reels.ts";
+import { DEFAULT_GEMINI_FALLBACK_MODEL, withGeminiFallback } from "./gemini-fallback.ts";
 
 // A marketing AI call that takes longer is given up (the run then reports it as
 // failed), so one slow answer cannot push a job past Supabase's time limit.
@@ -71,6 +72,8 @@ const GEMINI_API_KEY = runtimeDeno?.env?.get("GEMINI_API_KEY")?.trim() ?? "";
 const GEMINI_MODEL = runtimeDeno?.env?.get("GEMINI_MODEL")?.trim() || GEMINI_RECOMMENDATION_MODEL;
 // Optional: the model for answers with Google Search (new SEO pages, AI visibility check).
 const GEMINI_SEARCH_MODEL = runtimeDeno?.env?.get("GEMINI_SEARCH_MODEL")?.trim() || GEMINI_MODEL;
+// Optional: the model asked when the main one is overloaded or out of quota ("off" turns it off).
+const GEMINI_FALLBACK_MODEL = runtimeDeno?.env?.get("GEMINI_FALLBACK_MODEL")?.trim() || DEFAULT_GEMINI_FALLBACK_MODEL;
 // Optional: the speech model and voice for reel voice-overs.
 const GEMINI_TTS_MODEL = runtimeDeno?.env?.get("GEMINI_TTS_MODEL")?.trim() || "gemini-3.1-flash-tts-preview";
 const GEMINI_TTS_VOICE = runtimeDeno?.env?.get("GEMINI_TTS_VOICE")?.trim() || "Kore";
@@ -2182,11 +2185,11 @@ runtimeDeno?.serve?.(async (req: Request) => {
       askGemini: GEMINI_API_KEY
         ? async (prompt: string) => {
             const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-            const interaction = await (client as any).interactions.create({
-              model: GEMINI_MODEL,
+            const { result: interaction } = await withGeminiFallback<any>(GEMINI_MODEL, GEMINI_FALLBACK_MODEL, (model) => (client as any).interactions.create({
+              model,
               input: prompt,
               store: false,
-            });
+            }));
             return typeof interaction?.output_text === "string" ? interaction.output_text : null;
           }
         : undefined,
@@ -2318,16 +2321,16 @@ runtimeDeno?.serve?.(async (req: Request) => {
             name: "gemini",
             generate: async (prompt: string) => {
               const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-              const interaction: any = await withTimeout<any>((client as any).interactions.create({
-                model: GEMINI_MODEL,
+              const { result: interaction, model } = await withGeminiFallback<any>(GEMINI_MODEL, GEMINI_FALLBACK_MODEL, (name) => withTimeout<any>((client as any).interactions.create({
+                model: name,
                 input: prompt,
                 store: false,
-              }), GEMINI_CALL_TIMEOUT_MS, "The AI");
+              }), GEMINI_CALL_TIMEOUT_MS, "The AI"));
               // Token counts feed the AI cost overview (Marketing > Results).
               return {
                 text: typeof interaction?.output_text === "string" ? interaction.output_text : null,
                 ...geminiUsage(interaction),
-                model: GEMINI_MODEL,
+                model,
               };
             },
             // Reel voice-over: Gemini speech returns 16-bit mono PCM (24 kHz).
@@ -2363,20 +2366,20 @@ runtimeDeno?.serve?.(async (req: Request) => {
             // Video understanding: Gemini watches public YouTube videos (the viral formats for reels).
             watch: async (prompt: string, videoUrls: string[]) => {
               const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-              const response: any = await withTimeout(client.models.generateContent({
-                model: GEMINI_MODEL,
+              const { result: response, model } = await withGeminiFallback<any>(GEMINI_MODEL, GEMINI_FALLBACK_MODEL, (name) => withTimeout(client.models.generateContent({
+                model: name,
                 contents: [{ role: "user", parts: [...videoUrls.map((url) => ({ fileData: { fileUri: url } })), { text: prompt }] }],
-              }), GEMINI_CALL_TIMEOUT_MS * 2, "The AI watching videos");
-              return { text: typeof response?.text === "string" ? response.text : null, ...geminiUsage(response), model: GEMINI_MODEL };
+              }), GEMINI_CALL_TIMEOUT_MS * 2, "The AI watching videos"));
+              return { text: typeof response?.text === "string" ? response.text : null, ...geminiUsage(response), model };
             },
             // Google Search grounding: the answer plus the pages Google returned.
             research: async (prompt: string) => {
               const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-              const response: any = await withTimeout(client.models.generateContent({
-                model: GEMINI_SEARCH_MODEL,
+              const { result: response, model } = await withGeminiFallback<any>(GEMINI_SEARCH_MODEL, GEMINI_FALLBACK_MODEL, (name) => withTimeout(client.models.generateContent({
+                model: name,
                 contents: prompt,
                 config: { tools: [{ googleSearch: {} }] },
-              }), GEMINI_CALL_TIMEOUT_MS, "The AI search");
+              }), GEMINI_CALL_TIMEOUT_MS, "The AI search"));
               const metadata = response?.candidates?.[0]?.groundingMetadata;
               return {
                 text: typeof response?.text === "string" ? response.text : null,
@@ -2384,7 +2387,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
                   .map((chunk: any) => ({ uri: chunk?.web?.uri ?? null, title: chunk?.web?.title ?? null })),
                 queries: Array.isArray(metadata?.webSearchQueries) ? metadata.webSearchQueries : [],
                 ...geminiUsage(response),
-                model: GEMINI_SEARCH_MODEL,
+                model,
               };
             },
           }
@@ -5116,13 +5119,13 @@ runtimeDeno?.serve?.(async (req: Request) => {
         }
 
         const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-        const recommendations = await generateGeminiRecommendations(
+        const { result: recommendations } = await withGeminiFallback(GEMINI_MODEL, GEMINI_FALLBACK_MODEL, (model) => generateGeminiRecommendations(
           subscriptionsForModel,
           client,
           new Date(),
           getRequestTimeZone(url) || "UTC",
-          GEMINI_MODEL,
-        );
+          model,
+        ));
         return sendJson(recommendations);
       } catch (error) {
         // The provider's message (e.g. an unknown model or an invalid key) goes to the function

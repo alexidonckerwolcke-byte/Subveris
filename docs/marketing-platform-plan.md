@@ -320,7 +320,7 @@ Limits to know: the AI can still misread a help page. The checks prove the sourc
 - Guides already carry the structured data AI answers read.
 - **AI visibility check** (Autopilot, weekly, off until turned on): Gemini with Google Search answers up to 5 questions (yours or the defaults); each answer is stored with whether subveris.com was a source, whether Subveris was named, and the other domains cited. This measures Google's AI only; ChatGPT, Perplexity and others have no API for this and are not measured.
 
-Secrets: `GEMINI_API_KEY` (already used). Optional `GEMINI_SEARCH_MODEL` when the default model does not support Google Search. Google Search grounding is billed by Google per search on paid tiers; check ai.google.dev/gemini-api/docs/pricing.
+Secrets: `GEMINI_API_KEY` (already used). Optional `GEMINI_SEARCH_MODEL` when the default model does not support Google Search. Google Search grounding is billed by Google per search on paid tiers; check ai.google.dev/gemini-api/docs/pricing. When the main model is overloaded (503) or its free quota is used up (429), every Gemini text call (marketing, SEO guides with Google Search, viral formats, the AI recommendations in the app) is asked once more on `GEMINI_FALLBACK_MODEL` (default `gemini-flash-latest`, its own free quota); set it to `off` to turn this off.
 
 Setup:
 1. Run `supabase/marketing-migrations-all.sql` (or `20261218_000000_marketing_seo_pages.sql`).

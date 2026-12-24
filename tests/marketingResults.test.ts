@@ -256,7 +256,7 @@ describe("AI usage", () => {
   });
 
   it("names the cause of an AI error without passing on its text", () => {
-    expect(describeAiError(Object.assign(new Error("Resource has been exhausted (e.g. check quota)."), { status: 429 }))).toEqual({ retry: true, reason: "Gemini was asked too often in one minute (its free limit)." });
+    expect(describeAiError(Object.assign(new Error("Resource has been exhausted (e.g. check quota)."), { status: 429 }))).toEqual({ retry: true, reason: "Gemini's free quota for this API key is used up for now (Google did not say whether per minute or per day)." });
     expect(describeAiError(new Error("429 Quota exceeded for metric: generate_content_free_tier_requests, limit: 250, GenerateRequestsPerDayPerProjectPerModel"))).toMatchObject({ retry: false, reason: expect.stringContaining("daily free limit") });
     expect(describeAiError(new Error("The AI took longer than 40 s."))).toMatchObject({ retry: true, reason: "Gemini took too long to answer." });
     expect(describeAiError(Object.assign(new Error("models/gemini-x is not found"), { status: 404 }))).toMatchObject({ retry: false });
