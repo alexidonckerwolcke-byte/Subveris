@@ -863,13 +863,17 @@ export function describeAiError(error: unknown): { retry: boolean; reason: strin
   const message = String(raw?.message ?? raw ?? "");
   const status = Number(raw?.status ?? raw?.code ?? raw?.error?.code) || Number(/\b(400|401|403|404|429|500|502|503|504)\b/.exec(message)?.[1]) || 0;
   if (/took longer than/i.test(message)) return { retry: true, reason: "Gemini took too long to answer." };
+  // Google ended free use for the project behind the key: only billing fixes it, so no retries.
+  if (/free tier is not available|set up billing|upgrade to the paid tier|BILLING_DISABLED|billing (is )?(not enabled|disabled)/i.test(message)) {
+    return { retry: false, reason: "Google no longer gives free Gemini use to the project behind this API key. Turn on billing (the paid tier) at aistudio.google.com/billing for that project; until then no AI work can be done." };
+  }
   if (status === 429 || /RESOURCE_EXHAUSTED|rate limit|quota/i.test(message)) {
     if (/per ?day|daily|PerDay/i.test(message)) return { retry: false, reason: "Gemini's daily free limit for this API key is used up. It works again tomorrow." };
     if (/per ?minute|PerMinute/i.test(message)) return { retry: true, reason: "Gemini was asked too often in one minute (its free limit)." };
     // Google often says only "exceeded your current quota", without saying which one.
     return { retry: true, reason: "Gemini's free quota for this API key is used up for now (Google did not say whether per minute or per day)." };
   }
-  if ([500, 502, 503, 504].includes(status) || /UNAVAILABLE|overloaded|INTERNAL/i.test(message)) return { retry: true, reason: "Gemini was busy or briefly down." };
+  if ([500, 502, 503, 504].includes(status) || /\b(UNAVAILABLE|INTERNAL)\b/.test(message) || /overloaded|high demand/i.test(message)) return { retry: true, reason: "Gemini was busy or briefly down." };
   if (status === 401 || status === 403 || /API key not valid|PERMISSION_DENIED|API_KEY_INVALID/i.test(message)) return { retry: false, reason: "Gemini refused the API key. Check the GEMINI_API_KEY secret in Supabase." };
   if (status === 404 || /not found|is not supported/i.test(message)) return { retry: false, reason: "The Gemini model was not found. Check the GEMINI_MODEL secret, or remove it to use the default." };
   if (status === 400 || /SAFETY|blocked/i.test(message)) return { retry: false, reason: "Gemini refused this request." };

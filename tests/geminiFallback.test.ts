@@ -41,3 +41,20 @@ describe("Gemini fallback model", () => {
     expect(describeAiError(new Error("429 RESOURCE_EXHAUSTED GenerateRequestsPerDayPerProjectPerModel")).reason).toContain("daily free limit");
   });
 });
+
+describe("Gemini without free use", () => {
+  const noFreeTier = Object.assign(new Error("403 The Gemini API free tier is not available for this project. To use the Gemini API, please set up billing to upgrade to the paid tier at https://aistudio.google.com/billing. For more information, see https://aistudio.google.com/docs/troubleshooting#project-unavailable."), { status: 403 });
+
+  it("says billing is needed instead of 'busy', and does not retry or switch models", async () => {
+    expect(describeAiError(noFreeTier)).toEqual({ retry: false, reason: expect.stringContaining("Turn on billing (the paid tier) at aistudio.google.com/billing") });
+    expect(canFallBack(noFreeTier)).toBe(false);
+    const call = vi.fn(async () => { throw noFreeTier; });
+    await expect(withGeminiFallback("a", "b", call)).rejects.toBe(noFreeTier);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read 'unavailable' in a help link as an outage", () => {
+    expect(describeAiError(new Error("400 Invalid argument, see https://example.test/docs#project-unavailable")).reason).not.toContain("busy");
+    expect(describeAiError(Object.assign(new Error("UNAVAILABLE: try later"), { status: 0 })).reason).toContain("busy");
+  });
+});
