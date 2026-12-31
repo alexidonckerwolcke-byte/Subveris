@@ -17,7 +17,7 @@ export function canFallBack(error: unknown): boolean {
   const message = messageOf(error);
   // A project without free use or billing fails on every model alike.
   if (/free tier is not available|set up billing|upgrade to the paid tier/i.test(message)) return false;
-  return /\b(429|500|502|503|504)\b|\bRESOURCE_EXHAUSTED\b|\bUNAVAILABLE\b/.test(message) || /overloaded|high demand|quota|rate limit/i.test(message);
+  return /\b(413|429|500|502|503|504)\b|\bRESOURCE_EXHAUSTED\b|\bUNAVAILABLE\b/.test(message) || /overloaded|high demand|over capacity|quota|rate limit|too large/i.test(message);
 }
 
 function isUnknownModel(error: unknown): boolean {

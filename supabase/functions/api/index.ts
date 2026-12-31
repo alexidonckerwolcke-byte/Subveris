@@ -45,6 +45,7 @@ import { extractVerifiedBearerUserId } from "./auth.ts";
 import { openGmailToken, sealGmailToken } from "./gmail-token-store.ts";
 import { isReelVoice } from "./marketing-reels.ts";
 import { DEFAULT_GEMINI_FALLBACK_MODEL, withGeminiFallback } from "./gemini-fallback.ts";
+import { DEFAULT_GROQ_FALLBACK_MODEL, DEFAULT_GROQ_MODEL, groqGenerate, groqInteractions } from "./groq.ts";
 
 // A marketing AI call that takes longer is given up (the run then reports it as
 // failed), so one slow answer cannot push a job past Supabase's time limit.
@@ -72,6 +73,14 @@ const GEMINI_API_KEY = runtimeDeno?.env?.get("GEMINI_API_KEY")?.trim() ?? "";
 const GEMINI_MODEL = runtimeDeno?.env?.get("GEMINI_MODEL")?.trim() || GEMINI_RECOMMENDATION_MODEL;
 // Optional: the model for answers with Google Search (new SEO pages, AI visibility check).
 const GEMINI_SEARCH_MODEL = runtimeDeno?.env?.get("GEMINI_SEARCH_MODEL")?.trim() || GEMINI_MODEL;
+// Optional: Groq (free plan) writes the texts: marketing and the app's AI advice. Gemini stays
+// for Google Search answers, reel voice-overs and watching videos. AI_TEXT_PROVIDER=gemini
+// keeps Gemini for texts even with a Groq key.
+const GROQ_API_KEY = runtimeDeno?.env?.get("GROQ_API_KEY")?.trim() ?? "";
+const GROQ_MODEL = runtimeDeno?.env?.get("GROQ_MODEL")?.trim() || DEFAULT_GROQ_MODEL;
+const GROQ_FALLBACK_MODEL = runtimeDeno?.env?.get("GROQ_FALLBACK_MODEL")?.trim() || DEFAULT_GROQ_FALLBACK_MODEL;
+const USE_GROQ = Boolean(GROQ_API_KEY) && runtimeDeno?.env?.get("AI_TEXT_PROVIDER")?.trim().toLowerCase() !== "gemini";
+const AI_TEXT_READY = USE_GROQ || Boolean(GEMINI_API_KEY);
 // Optional: the model asked when the main one is overloaded or out of quota ("off" turns it off).
 const GEMINI_FALLBACK_MODEL = runtimeDeno?.env?.get("GEMINI_FALLBACK_MODEL")?.trim() || DEFAULT_GEMINI_FALLBACK_MODEL;
 // Optional: the speech model and voice for reel voice-overs.
@@ -2179,11 +2188,15 @@ runtimeDeno?.serve?.(async (req: Request) => {
       timeZone: getRequestTimeZone(url) || "UTC",
       json: (body, init) => sendJson(body, init),
       isAdmin: isAdminRequest(req, getAdminApiKey()),
-      geminiApiKey: GEMINI_API_KEY,
+      geminiApiKey: AI_TEXT_READY ? (GEMINI_API_KEY || "groq") : "",
       getUserEmail,
       sendEmail: sendIntelligenceEmail,
-      askGemini: GEMINI_API_KEY
+      askGemini: AI_TEXT_READY
         ? async (prompt: string) => {
+            if (USE_GROQ) {
+              const { result } = await withGeminiFallback(GROQ_MODEL, GROQ_FALLBACK_MODEL, (model) => withTimeout(groqGenerate(fetch, GROQ_API_KEY, model, prompt), GEMINI_CALL_TIMEOUT_MS, "The AI"));
+              return result.text;
+            }
             const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
             const { result: interaction } = await withGeminiFallback<any>(GEMINI_MODEL, GEMINI_FALLBACK_MODEL, (model) => (client as any).interactions.create({
               model,
@@ -2316,10 +2329,14 @@ runtimeDeno?.serve?.(async (req: Request) => {
               || `${(runtimeDeno?.env?.get("MARKETING_APP_ORIGIN")?.trim() || "https://subveris.com").replace(/^http/, "ws").replace(/\/+$/, "")}/voice/relay`,
           }
         : null,
-      llm: GEMINI_API_KEY
+      llm: AI_TEXT_READY
         ? {
-            name: "gemini",
+            name: USE_GROQ ? "groq" : "gemini",
             generate: async (prompt: string) => {
+              if (USE_GROQ) {
+                const { result } = await withGeminiFallback(GROQ_MODEL, GROQ_FALLBACK_MODEL, (model) => withTimeout(groqGenerate(fetch, GROQ_API_KEY, model, prompt), GEMINI_CALL_TIMEOUT_MS, "The AI"));
+                return result;
+              }
               const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
               const { result: interaction, model } = await withGeminiFallback<any>(GEMINI_MODEL, GEMINI_FALLBACK_MODEL, (name) => withTimeout<any>((client as any).interactions.create({
                 model: name,
@@ -2333,6 +2350,13 @@ runtimeDeno?.serve?.(async (req: Request) => {
                 model,
               };
             },
+            // Gemini only: reel voice-overs, watching videos and Google Search answers.
+            ...(GEMINI_API_KEY ? geminiOnlyAi() : {}),
+          }
+        : null,
+    });
+    function geminiOnlyAi() {
+      return {
             // Reel voice-over: Gemini speech returns 16-bit mono PCM (24 kHz).
             speak: async (text: string, _language: string, voice?: string) => {
               const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
@@ -2390,9 +2414,8 @@ runtimeDeno?.serve?.(async (req: Request) => {
                 model,
               };
             },
-          }
-        : null,
-    });
+      };
+    }
     if (marketingResponse) return marketingResponse;
 
     // Test route
@@ -5013,9 +5036,9 @@ runtimeDeno?.serve?.(async (req: Request) => {
           { status: 402 }
         );
       }
-      if (!GEMINI_API_KEY) {
+      if (!AI_TEXT_READY) {
         return sendJson(
-          { error: "Gemini recommendations are not configured on this server" },
+          { error: "AI recommendations are not configured on this server" },
           { status: 503 }
         );
       }
@@ -5118,10 +5141,17 @@ runtimeDeno?.serve?.(async (req: Request) => {
           }
         }
 
-        const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-        const { result: recommendations } = await withGeminiFallback(GEMINI_MODEL, GEMINI_FALLBACK_MODEL, (model) => generateGeminiRecommendations(
+        const { result: recommendations } = USE_GROQ
+          ? await withGeminiFallback(GROQ_MODEL, GROQ_FALLBACK_MODEL, (model) => generateGeminiRecommendations(
+            subscriptionsForModel,
+            groqInteractions(fetch, GROQ_API_KEY, model),
+            new Date(),
+            getRequestTimeZone(url) || "UTC",
+            model,
+          ))
+          : await withGeminiFallback(GEMINI_MODEL, GEMINI_FALLBACK_MODEL, (model) => generateGeminiRecommendations(
           subscriptionsForModel,
-          client,
+          new GoogleGenAI({ apiKey: GEMINI_API_KEY }),
           new Date(),
           getRequestTimeZone(url) || "UTC",
           model,

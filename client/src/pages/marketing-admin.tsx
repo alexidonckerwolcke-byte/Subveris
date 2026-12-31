@@ -556,7 +556,7 @@ function Overview({ data, loading, openTab }: { data: any; loading: boolean; ope
   const actions = data.actions.byStatus ?? {};
   const pipelineTotal = LEAD_STATUSES.reduce((sum, status) => sum + Number(byStatus[status] ?? 0), 0);
   const systems = [
-    { name: "AI drafts", ok: Boolean(data.ai.available), text: data.ai.available ? `On (${data.ai.provider}), up to ${data.ai.dailyLimit} calls a day.` : "Off. Set GEMINI_API_KEY on the server to turn them on.", tab: "results" },
+    { name: "AI drafts", ok: Boolean(data.ai.available), text: data.ai.available ? `On (${data.ai.provider}), up to ${data.ai.dailyLimit} calls a day.` : "Off. Set GROQ_API_KEY (free) or GEMINI_API_KEY on the server to turn them on.", tab: "results" },
     {
       name: "Publishing",
       ok: Boolean(data.publishers?.length),
@@ -644,7 +644,7 @@ function Conversations({ userId }: { userId: string }) {
   const missing = [
     !setup.webhook ? "the RESEND_WEBHOOK_SECRET secret, with the email.received event on the Resend webhook" : null,
     setup.email?.length ? setup.email.join(", ") : null,
-    !setup.ai ? "GEMINI_API_KEY" : null,
+    !setup.ai ? "GROQ_API_KEY (free) or GEMINI_API_KEY" : null,
   ].filter(Boolean);
   return (
     <Card>
@@ -1268,7 +1268,7 @@ function ContentWriter({ say, refreshAll, aiAvailable, settings }: { say: (text:
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Draft with AI</CardTitle>
-          <CardDescription>{aiAvailable ? `The ${AGENT_LABELS[agent].toLowerCase()} agent is in "${MODE_LABELS[mode]}" mode.` : "AI drafts are off: set GEMINI_API_KEY on the server. You can still write posts yourself on the right."}</CardDescription>
+          <CardDescription>{aiAvailable ? `The ${AGENT_LABELS[agent].toLowerCase()} agent is in "${MODE_LABELS[mode]}" mode.` : "AI drafts are off: set GROQ_API_KEY (free) or GEMINI_API_KEY on the server. You can still write posts yourself on the right."}</CardDescription>
         </CardHeader>
         <CardContent>
           <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); generate.mutate(); }}>

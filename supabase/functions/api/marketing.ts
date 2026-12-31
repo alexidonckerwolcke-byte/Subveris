@@ -859,6 +859,15 @@ async function recordAiCall(ctx: MarketingContext, input: { purpose: string; age
  * reach public job logs.
  */
 export function describeAiError(error: unknown): { retry: boolean; reason: string } {
+  const described = describeGeminiError(error);
+  // Groq errors (see groq.ts) are read the same way, with its own name and secret.
+  if (!/^\[Groq\]/.test(String((error as any)?.message ?? ""))) return described;
+  const message = String((error as any)?.message ?? "");
+  if (/\b413\b|too large/i.test(message)) return { retry: false, reason: "The request was too large for Groq's free per-minute limit." };
+  return { ...described, reason: described.reason.replace(/GEMINI_MODEL/g, "GROQ_MODEL").replace(/GEMINI_API_KEY/g, "GROQ_API_KEY").replace(/Gemini/g, "Groq").replace(/ Turn on billing.*$/, "") };
+}
+
+function describeGeminiError(error: unknown): { retry: boolean; reason: string } {
   const raw = error as any;
   const message = String(raw?.message ?? raw ?? "");
   const status = Number(raw?.status ?? raw?.code ?? raw?.error?.code) || Number(/\b(400|401|403|404|429|500|502|503|504)\b/.exec(message)?.[1]) || 0;
@@ -935,7 +944,7 @@ const aiFailure = (error: unknown) => {
 };
 
 async function generateDraft(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string; retry?: boolean }> {
-  if (!ctx.llm) return { ok: false, status: 503, error: "AI drafts are off: GEMINI_API_KEY is not set on the server. You can still write drafts yourself." };
+  if (!ctx.llm) return { ok: false, status: 503, error: "AI drafts are off: set GROQ_API_KEY (free) or GEMINI_API_KEY on the server. You can still write drafts yourself." };
   if (ctx.aiState?.blocked) return { ok: false, status: 503, error: `The AI was not asked: ${ctx.aiState.blocked}` };
   if (noTimeForAiCall(ctx)) return { ok: false, status: 503, error: NO_TIME_FOR_AI };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI drafts is reached. Try again tomorrow.` };
@@ -1973,7 +1982,7 @@ async function processInboundMessage(ctx: MarketingContext, message: any, lead: 
     await applyUnsubscribe(ctx, String(lead.email).toLowerCase(), "reply");
     return done("closed", `${lead.name} said no thanks: removed from all outreach.`, { intent: "unsubscribe" });
   }
-  if (!ctx.llm) return done("needs_you", "AI is off (GEMINI_API_KEY), so the reply waits for you.");
+  if (!ctx.llm) return done("needs_you", "AI is off (no GROQ_API_KEY or GEMINI_API_KEY), so the reply waits for you.");
 
   const config = readAutopilotConfig(await readConfig(db, "autopilot"));
   const settings = await getSettings(db);
@@ -5334,7 +5343,7 @@ export function voiceSetupMissing(ctx: MarketingContext): string[] {
   if (!ctx.voice?.fromNumber) missing.push("TWILIO_PHONE_NUMBER");
   if (!ctx.tokenKey) missing.push("MARKETING_TOKEN_KEY");
   if (!ctx.apiBaseUrl) missing.push("SUPABASE_URL");
-  if (!ctx.llm) missing.push("GEMINI_API_KEY");
+  if (!ctx.llm) missing.push("GROQ_API_KEY or GEMINI_API_KEY");
   return missing;
 }
 
@@ -6540,7 +6549,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
     }
 
     if (pathname === "/marketing/reels/formats/run" && method === "POST") {
-      if (!ctx.llm) return json({ error: "The AI is off: GEMINI_API_KEY is not set on the server." }, { status: 503 });
+      if (!ctx.llm) return json({ error: "The AI is off: set GROQ_API_KEY (free) or GEMINI_API_KEY on the server." }, { status: 503 });
       const result = await runViralFormats(ctx, readAutopilotConfig(await readConfig(db, "autopilot")));
       return json(result, { status: result.status === "failed" ? 502 : 200 });
     }

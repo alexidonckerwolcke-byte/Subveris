@@ -59,8 +59,9 @@ describe("monthly usage tracking", () => {
 
     // manually mutate internal record to simulate last-month data
     const current = (store as any).subscriptions.get(sub.id);
-    const lastMonth = new Date();
-    lastMonth.setMonth(lastMonth.getMonth() - 1);
+    // Step back from the 1st, so the 31st of a month never rolls into the same month.
+    const now = new Date();
+    const lastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
     const lastMonthStr = lastMonth.toISOString().substr(0, 7);
     current.usageMonth = lastMonthStr;
     current.monthlyUsageCount = 10;
