@@ -270,7 +270,7 @@ export function buildInstagramDiscoveryPrompt(topic: string, region: string | nu
 export const CREATOR_FIT_RULES = { activeDays: 60, minPosts: 10, minFit: 3, aiCheckMax: 20 };
 
 /** Search topics that find the right creators, used when none are set. */
-export const DEFAULT_CREATOR_QUERIES = ["subscriptions save money", "best AI tools", "AI apps review", "budgeting app", "cancel subscriptions"];
+export const DEFAULT_CREATOR_QUERIES = ["subscriptions save money", "best AI tools", "AI apps review", "budgeting app", "cancel subscriptions", "vibe coding", "Claude Code", "AI coding tools", "tech tips", "money saving apps"];
 
 // Strong signals: what Subveris is about. Weak signals count only together.
 const FIT_CORE = [
@@ -279,8 +279,10 @@ const FIT_CORE = [
   "software review", "app review", "apps review", "productivity app", "productivity apps", "productivity tools", "budget", "budgeting",
   "personal finance", "save money", "saving money", "money saving", "money tips", "frugal", "frugality", "besparen", "geld besparen", "sparen", "économiser",
   "fintech", "tech tips", "best apps",
+  "vibe coding", "vibecoding", "vibe coder", "claude code", "ai coding", "coding with ai", "no-code", "nocode", "no code", "indie hacker", "build in public",
+  "ai news", "ai automation", "ai agents", "tech review", "tech reviews", "cursor ai", "lovable", "ai video", "prompt engineering",
 ];
-const FIT_WEAK = ["tech", "apps", "app", "productivity", "money", "finance", "finances", "investing", "tools", "software", "review", "tips", "ai", "automation", "cancel", "cancelled", "streaming", "claude", "gemini", "notion", "geld", "side hustle"];
+const FIT_WEAK = ["tech", "apps", "app", "productivity", "money", "finance", "finances", "investing", "tools", "software", "review", "tips", "ai", "automation", "cancel", "cancelled", "streaming", "claude", "gemini", "notion", "geld", "side hustle", "coding", "developer", "programming", "startup", "founder", "cursor", "gadgets", "online business"];
 const OFF_TOPIC = [
   "gaming", "gameplay", "minecraft", "fortnite", "roblox", "gta", "asmr", "prank", "nursery", "kids songs", "cartoon", "lyrics", "official music video",
   "mukbang", "makeup", "fashion haul", "workout", "recipe", "cooking", "football", "soccer", "highlights", "sermon", "church", "horoscope", "tarot",

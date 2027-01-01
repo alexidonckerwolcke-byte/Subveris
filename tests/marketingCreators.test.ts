@@ -657,6 +657,9 @@ describe("creator fit", () => {
     expect(creatorFit(["Budgeting for students", "I cancelled 5 subscriptions"]).fits).toBe(true);
     expect(creatorFit(["The best AI tools of 2027: ChatGPT, Claude and Gemini compared"]).fits).toBe(true);
     expect(creatorFit(["Geld besparen op je abonnementen"]).fits).toBe(true);
+    // AI, tech and vibe-coding creators fit too.
+    expect(creatorFit(["Vibe coding apps with Claude Code in a weekend"]).fits).toBe(true);
+    expect(creatorFit(["Indie hacker, I build in public"]).fits).toBe(true);
     // A word inside another word does not count ("aid" is not "ai", "appetite" not "app").
     expect(creatorFit(["Paid appetite stories"]).fits).toBe(false);
     // Weak words alone are not enough; mostly another subject is not a fit.

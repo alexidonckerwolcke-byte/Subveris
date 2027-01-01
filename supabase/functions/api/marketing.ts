@@ -1399,7 +1399,7 @@ export async function runSeoAgent(ctx: MarketingContext, trigger: "admin" | "sch
 }
 
 /** At most this many Instagram usernames are checked per creator search (each is one Business Discovery call). */
-export const INSTAGRAM_SCAN_MAX_LOOKUPS = 30;
+export const INSTAGRAM_SCAN_MAX_LOOKUPS = 40;
 /** Accounts found but not looked up yet, kept for the next runs. */
 const INSTAGRAM_QUEUE_MAX = 200;
 /** An account that did not fit is not looked up again for this long. */
@@ -1492,7 +1492,7 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
 /** Gemini with Google Search finds public Instagram profiles per topic; each one is checked through Instagram's own API. */
 /** Broader searches besides the founder's topics, three a day in turn. */
 const INSTAGRAM_NICHE_SEARCHES: Record<string, string[]> = {
-  en: ["personal finance tips", "budgeting tips", "save money tips", "frugal living", "money saving hacks", "side hustle ideas", "AI tools for productivity", "best apps to save money", "financial freedom tips", "budget with me", "cancel subscriptions", "money mistakes", "student budget", "family budget", "ChatGPT tips"],
+  en: ["personal finance tips", "budgeting tips", "save money tips", "frugal living", "money saving hacks", "side hustle ideas", "AI tools for productivity", "best apps to save money", "financial freedom tips", "budget with me", "cancel subscriptions", "money mistakes", "student budget", "family budget", "ChatGPT tips", "vibe coding", "Claude Code tips", "AI coding", "Cursor AI", "build in public", "indie hacker", "no code apps", "AI agents", "AI news", "tech tips", "best AI apps", "AI automation", "tech review"],
   nl: ["geld besparen tips", "budgetteren", "persoonlijke financiën", "sparen tips", "abonnementen opzeggen", "besparen gezin", "financieel vrij", "AI tools tips"],
   fr: ["conseils argent", "budget astuces", "économiser de l'argent", "finances personnelles", "résilier abonnements", "outils IA astuces"],
   de: ["Geld sparen Tipps", "Budget planen", "Finanzen Tipps", "Abos kündigen", "KI Tools Tipps"],
