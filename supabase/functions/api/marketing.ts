@@ -3282,8 +3282,15 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
   // The founder's examples.
   const exampleIds = examples.map((line) => youTubeId(splitExample(line).url)).filter((id): id is string => Boolean(id));
   const exampleVideos = new Map((youtubeConnected && exampleIds.length ? await youTubeVideos(connectionContext(ctx), exampleIds).catch(() => []) : []).map((video) => [video.id, video]));
+  // An Instagram reel link without a note is read like a reel in the accounts list: through its account.
+  const linkedReels: string[] = [];
   for (const line of examples) {
     const { url, note } = splitExample(line);
+    const asReel = !note && platformOf(url) === "instagram" ? parseAccountLine(url) : null;
+    if (asReel && "reelUrl" in asReel) {
+      linkedReels.push(asReel.reelUrl);
+      continue;
+    }
     const id = youTubeId(url);
     if (id) {
       const video = exampleVideos.get(id);
@@ -3301,10 +3308,12 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
   const linkOwners: Record<string, string> = { ...stored.linkOwners };
   // Instagram accounts the founder chose (and the accounts behind reel links): their most-liked recent reels.
   const instagramConnected = rows.get("instagram")?.status === "connected" && Boolean(rows.get("instagram")?.account_id);
-  if (instagramConnected && config.viralAccounts.length && sources.length < VIRAL_RULES.studyMax) {
+  const accountLines = [...config.viralAccounts, ...linkedReels.filter((url) => !config.viralAccounts.includes(url))];
+  if (!instagramConnected && linkedReels.length) problems.push("Connect Instagram (Integrations) so the reels can learn from the Instagram reels you linked.");
+  if (instagramConnected && accountLines.length && sources.length < VIRAL_RULES.studyMax) {
     const pinned = new Set<string>();
     const names: string[] = [];
-    for (const line of config.viralAccounts) {
+    for (const line of accountLines) {
       const parsed = parseAccountLine(line);
       if (!parsed) continue;
       if ("username" in parsed) {

@@ -245,7 +245,8 @@ describe("studying viral videos", () => {
     const res = await env.call("POST", "/marketing/reels/formats/run");
     expect(res.body.status).toBe("done");
     expect(res.body.note).toContain("from their captions, titles and notes (the AI could not watch them)");
-    expect(res.body.note).toContain("add what happens in it after the link");
+    // A bare Instagram reel link is read through its account, which needs the Instagram connection.
+    expect(res.body.note).toContain("Connect Instagram (Integrations) so the reels can learn from the Instagram reels you linked.");
     const prompt = env.prompts.find((item) => item.startsWith("You study short vertical videos"))!;
     expect(prompt).toContain("she shows her yearly subscription total");
     expect(prompt).not.toContain("[video attached]");
@@ -365,6 +366,17 @@ describe("Instagram accounts to learn from", () => {
     expect(prompt).toContain("By @moneycoach.");
     // Hashtags only until enough reels are found: one search filled the last place.
     expect(env.calls.filter((item) => item.url.includes("/ig_hashtag_search"))).toHaveLength(1);
+  });
+
+  it("reads an Instagram reel link in the example box through its account, not as a video it cannot watch", async () => {
+    const env = setup();
+    await env.connectInstagram();
+    await env.call("POST", "/marketing/autopilot/config", { reelExamples: ["https://www.instagram.com/reel/PIN123/"] });
+    const res = await env.call("POST", "/marketing/reels/formats/run");
+    expect(res.body.status).toBe("done");
+    expect(res.body.note).not.toContain("cannot be watched");
+    const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
+    expect(stored.formats[0].source.url).toBe("https://www.instagram.com/reel/PIN123/");
   });
 
   it("asks for the @username when Meta does not say who posted a reel link", async () => {

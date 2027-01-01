@@ -2597,7 +2597,7 @@ function ViralFormats({ userId, say }: { userId: string; say: (text: string, ton
       <div className="space-y-1">
         <Label htmlFor="reel-examples">Viral videos you want it to learn from (optional, one per line)</Label>
         <Textarea id="reel-examples" rows={3} value={exampleText} placeholder={"https://www.youtube.com/shorts/…\nhttps://www.instagram.com/reel/… - she shows her yearly subscription total, then cancels three apps"} onChange={(event) => setExamples(event.target.value)} />
-        <p className="text-xs text-muted-foreground">YouTube links: the AI watches the video. Instagram and TikTok do not let apps open other people's videos, so after an Instagram or TikTok link write what happens in it (the hook, what is shown, how it ends).</p>
+        <p className="text-xs text-muted-foreground">YouTube links: the AI watches the video. An Instagram reel link on its own is read through its account, like in the box above. TikTok does not let apps open other people's videos, so after a TikTok link write what happens in it (the hook, what is shown, how it ends).</p>
         <Button size="sm" variant="outline" disabled={examples === null || saveExamples.isPending} onClick={() => saveExamples.mutate(exampleText)}>Save example videos</Button>
       </div>
       {data.isLoading ? <p className="text-muted-foreground">Loading…</p> : !formats.length ? (
