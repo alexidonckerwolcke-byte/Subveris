@@ -1,8 +1,8 @@
 // Groq: a free AI API (free plan without a credit card, limits per model per day)
-// that writes Subveris' marketing texts and recommendations, searches the web and
+// that writes Subveris' marketing texts and recommendations and
 // speaks English reel voice-overs when it is set up (Supabase secret GROQ_API_KEY).
-// Gemini stays in use for what only Gemini does: Dutch and French voice-overs and
-// watching videos, and as a backup for searches.
+// Gemini stays in use for Google Search answers, Dutch and French voice-overs and
+// watching videos: Groq's web search reads far more than the free plan allows.
 // OpenAI-compatible chat completions: https://console.groq.com/docs
 // Kept free of Deno-only APIs so it can be unit tested with vitest.
 
@@ -66,75 +66,6 @@ export async function groqGenerate(fetch: FetchLike, apiKey: string, model: stri
   const text = body?.choices?.[0]?.message?.content;
   return {
     text: typeof text === "string" && text.trim() ? text : null,
-    inputTokens: count(body?.usage?.prompt_tokens),
-    outputTokens: count(body?.usage?.completion_tokens),
-    model: typeof body?.model === "string" ? body.model : model,
-  };
-}
-
-export interface GroqSearchAnswer extends GroqAnswer {
-  /** Pages the search returned, in the shape the Gemini search answer uses. */
-  chunks: { uri: string | null; title: string | null }[];
-  queries: string[];
-}
-
-const URL_PATTERN = /https?:\/\/[^\s<>"'`)\]}【】]+/g;
-
-/**
- * An answer written after a web search (Groq's built-in browser_search, on the
- * gpt-oss models). The pages are read from every place Groq reports them, since
- * its answer shape is not fully documented: the executed tools, citations, and
- * links in the text itself.
- */
-export async function groqSearch(fetch: FetchLike, apiKey: string, model: string, prompt: string): Promise<GroqSearchAnswer> {
-  const payload: Record<string, unknown> = { model, messages: [{ role: "user", content: prompt }], tools: [{ type: "browser_search" }], tool_choice: "required" };
-  let body: any;
-  try {
-    body = await chat(fetch, apiKey, payload);
-  } catch (error) {
-    // Asked to search by the prompt instead, if a model does not take tool_choice.
-    if (!(error instanceof GroqError) || error.status !== 400 || !/tool_choice/i.test(error.message)) throw error;
-    delete payload.tool_choice;
-    body = await chat(fetch, apiKey, payload);
-  }
-  const message = body?.choices?.[0]?.message ?? {};
-  const pages = new Map<string, string | null>();
-  const queries: string[] = [];
-  const addPage = (url: unknown, title: unknown) => {
-    if (typeof url !== "string" || !/^https?:\/\//.test(url)) return;
-    const clean = url.replace(/[.,;:!?]+$/, "");
-    if (!pages.has(clean) || (pages.get(clean) === null && typeof title === "string")) pages.set(clean, typeof title === "string" && title.trim() ? title.trim() : null);
-  };
-  const addQuery = (value: unknown) => {
-    if (typeof value === "string" && value.trim() && !queries.includes(value.trim())) queries.push(value.trim());
-  };
-  for (const tool of Array.isArray(message.executed_tools) ? message.executed_tools : []) {
-    const results = [
-      ...(Array.isArray(tool?.search_results?.results) ? tool.search_results.results : []),
-      ...(Array.isArray(tool?.search_results) ? tool.search_results : []),
-      ...(Array.isArray(tool?.browser_results) ? tool.browser_results : []),
-    ];
-    for (const result of results) addPage(result?.url ?? result?.link, result?.title);
-    let args: any = tool?.arguments;
-    if (typeof args === "string") {
-      try {
-        args = JSON.parse(args);
-      } catch {
-        args = null;
-      }
-    }
-    addQuery(args?.query);
-    addQuery(tool?.search_results?.query);
-  }
-  for (const note of Array.isArray(message.annotations) ? message.annotations : []) addPage(note?.url_citation?.url ?? note?.url, note?.url_citation?.title ?? note?.title);
-  const raw = typeof message.content === "string" ? message.content : "";
-  for (const url of raw.match(URL_PATTERN) ?? []) addPage(url, null);
-  // gpt-oss marks its citations like 【3†L10-L15】; they mean nothing to a reader.
-  const text = raw.replace(/【[^】]*】/g, "").trim();
-  return {
-    text: text || null,
-    chunks: Array.from(pages, ([uri, title]) => ({ uri, title })),
-    queries,
     inputTokens: count(body?.usage?.prompt_tokens),
     outputTokens: count(body?.usage?.completion_tokens),
     model: typeof body?.model === "string" ? body.model : model,

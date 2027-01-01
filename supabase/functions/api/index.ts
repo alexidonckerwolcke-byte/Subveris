@@ -45,7 +45,7 @@ import { extractVerifiedBearerUserId } from "./auth.ts";
 import { openGmailToken, sealGmailToken } from "./gmail-token-store.ts";
 import { isReelVoice } from "./marketing-reels.ts";
 import { DEFAULT_GEMINI_FALLBACK_MODEL, withGeminiFallback } from "./gemini-fallback.ts";
-import { DEFAULT_GROQ_FALLBACK_MODEL, DEFAULT_GROQ_MODEL, DEFAULT_GROQ_TTS_MODEL, GROQ_VOICES, groqGenerate, groqInteractions, groqSearch, groqSpeak, groqVoiceFor } from "./groq.ts";
+import { DEFAULT_GROQ_FALLBACK_MODEL, DEFAULT_GROQ_MODEL, DEFAULT_GROQ_TTS_MODEL, GROQ_VOICES, groqGenerate, groqInteractions, groqSpeak, groqVoiceFor } from "./groq.ts";
 
 // A marketing AI call that takes longer is given up (the run then reports it as
 // failed), so one slow answer cannot push a job past Supabase's time limit.
@@ -2357,24 +2357,17 @@ runtimeDeno?.serve?.(async (req: Request) => {
           }
         : null,
     });
-    // Searches and English voice-overs go to Groq first (free plan); Gemini is the
-    // backup when it has quota, and the only one for Dutch and French voices and videos.
+    // English voice-overs go to Groq first (free plan); Gemini is the backup when it has
+    // quota, and the only one for searches, Dutch and French voices and videos.
     function searchAndVoice() {
       const gemini = GEMINI_API_KEY ? geminiOnlyAi() : null;
       if (!USE_GROQ) return gemini ?? {};
       return {
         ...(gemini ? { watch: gemini.watch } : {}),
-        research: async (prompt: string) => {
-          try {
-            const { result } = await withGeminiFallback(GROQ_MODEL, GROQ_FALLBACK_MODEL, (model) => withTimeout(groqSearch(fetch, GROQ_API_KEY, model, prompt), GEMINI_CALL_TIMEOUT_MS, "The AI search"));
-            return result;
-          } catch (error) {
-            if (!gemini) throw error;
-            console.warn("[Groq] Search failed; asking Gemini instead.");
-            // Groq's reason is the one shown if Gemini cannot answer either.
-            return await gemini.research(prompt).catch(() => { throw error; });
-          }
-        },
+        // Searches stay with Gemini: Groq's browser search reads whole pages into one
+        // request (over a million tokens for one search), far past the free plan's
+        // 200,000 tokens a day, and it would use up the day's budget for the texts.
+        ...(gemini ? { research: gemini.research } : {}),
         speak: async (text: string, language: string, voice?: string) => {
           if (language !== "en") {
             if (gemini) return await gemini.speak(text, language, voice);

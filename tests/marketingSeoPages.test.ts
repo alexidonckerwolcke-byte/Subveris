@@ -307,7 +307,7 @@ describe("SEO pages job", () => {
     const { next, turnOn, tables } = setup({ research: async () => ({ text: JSON.stringify(aiGuide()), chunks: [], queries: [] }) });
     await turnOn();
     expect((await next()).body.status).toBe("failed");
-    expect(tables.marketing_seo_pages[0].errors).toContain("The web search returned no sources, so the steps could not be checked.");
+    expect(tables.marketing_seo_pages[0].errors).toContain("Google Search returned no sources, so the steps could not be checked.");
   });
 
   it("goes live on the workflow's report, and an admin can take it down", async () => {

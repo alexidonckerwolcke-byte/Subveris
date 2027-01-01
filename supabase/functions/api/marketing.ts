@@ -1006,7 +1006,7 @@ async function generatePack(ctx: MarketingContext, jobs: PackJob[], meta: { purp
 
 /** An AI call with Google Search. Counts against the same daily AI limit and cost overview. */
 async function generateResearch(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string; chunks: GroundingChunk[]; queries: string[] } | { ok: false; status: number; error: string }> {
-  if (!ctx.llm?.research) return { ok: false, status: 503, error: "AI with web search is off: set GROQ_API_KEY (free) or GEMINI_API_KEY on the server." };
+  if (!ctx.llm?.research) return { ok: false, status: 503, error: "AI with Google Search is off: it needs GEMINI_API_KEY with quota (Groq's free plan is too small for web searches)." };
   if (ctx.aiState?.blocked) return { ok: false, status: 503, error: `The AI was not asked: ${ctx.aiState.blocked}` };
   if (noTimeForAiCall(ctx)) return { ok: false, status: 503, error: NO_TIME_FOR_AI };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI calls is reached. Try again tomorrow.` };
@@ -1395,7 +1395,7 @@ function creatorSearchBlocker(ctx: MarketingContext, rows: Map<string, any>, pla
       ? "Instagram is connected without permission to look up other accounts (instagram_manage_insights). Connect Instagram again (Integrations) and allow it."
       : "Connect Instagram (Integrations) with a business or creator account, so the search can check creators on Instagram."
     : !ctx.llm?.research
-      ? "The Instagram search finds profiles through a web search with the AI, and the AI is off (no GROQ_API_KEY or GEMINI_API_KEY)."
+      ? "The Instagram search finds profiles through Google Search with the AI, and that needs GEMINI_API_KEY."
       : null;
   const youtube = hasGoogleScope(rows, GOOGLE_SCOPES.youtube) ? null : "Connect Google with YouTube access (Integrations).";
   if (platforms === "instagram") return instagram ?? "Instagram is not ready.";
@@ -3831,7 +3831,7 @@ async function seoPagesNext(ctx: MarketingContext, body: any): Promise<{ status:
   if (config.hold) return skip(HELD_MESSAGE);
   if (!config.enabled) return skip("Autopilot is off.");
   if (!config.seoPages) return skip("New SEO pages are off (Marketing > Autopilot).");
-  if (!ctx.llm?.research) return skip("AI is off: set the GROQ_API_KEY (free) or GEMINI_API_KEY secret in Supabase.");
+  if (!ctx.llm?.research) return skip("AI with Google Search is off: set the GEMINI_API_KEY secret in Supabase.");
   const notDue = pageNotDueReason(rows, config.seoPagesPerWeek, now);
   if (notDue) return skip(notDue);
 
@@ -3857,7 +3857,7 @@ async function seoPagesNext(ctx: MarketingContext, body: any): Promise<{ status:
   const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
   const raw = parseJsonObject(answer.text);
   const errors: string[] = [];
-  if (!answer.chunks.length) errors.push("The web search returned no sources, so the steps could not be checked.");
+  if (!answer.chunks.length) errors.push("Google Search returned no sources, so the steps could not be checked.");
   const resolved = await resolveGroundingUrls(answer.chunks, fetchImpl);
   const verified = await verifySources(raw?.sources, raw?.officialDomain, { urls: resolved, domains: groundingDomains(answer.chunks, resolved) }, fetchImpl);
   errors.push(...verified.errors);
@@ -4620,7 +4620,7 @@ async function goalView(ctx: MarketingContext) {
 
 /** The research desk: statistics with a source, checked on the page. One AI call. */
 async function runResearch(ctx: MarketingContext): Promise<{ status: "done" | "failed" | "skipped"; note: string; added: number }> {
-  if (!ctx.llm?.research) return { status: "skipped", note: "AI with web search is off: set the GROQ_API_KEY (free) or GEMINI_API_KEY secret.", added: 0 };
+  if (!ctx.llm?.research) return { status: "skipped", note: "AI with Google Search is off: set the GEMINI_API_KEY secret.", added: 0 };
   const now = nowOf(ctx);
   const stored = await readResearch(ctx.db);
   const answer = await generateResearch(ctx, buildFactResearchPrompt({ have: stored.facts.map((fact) => fact.claim), today: now.toISOString().slice(0, 10) }), { purpose: "fact_research", agent: null });
