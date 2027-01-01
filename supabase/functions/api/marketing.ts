@@ -41,6 +41,7 @@ import {
   searchViralShorts,
   searchInstagramHashtagReels,
   instagramAccountReels,
+  ACCOUNT_LOOKBACK_PAGES,
   instagramReelOwner,
   youTubeVideos,
   youTubeChannelActivity,
@@ -3339,6 +3340,8 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
     const pinned = new Set<string>();
     const guessed = new Map<string, { owner: string; url: string }>();
     const unknown: string[] = [];
+    const ownerByCode = new Map<string, string>();
+    const linkOwnerOf = (code: string) => ownerByCode.get(code);
     const names: string[] = [];
     for (const line of accountLines) {
       const parsed = parseAccountLine(line);
@@ -3355,6 +3358,7 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
         if (known) linkOwners[parsed.reelUrl] = owner;
         else guessed.set(reelCode(parsed.reelUrl), { owner, url: parsed.reelUrl });
         pinned.add(reelCode(parsed.reelUrl));
+        ownerByCode.set(reelCode(parsed.reelUrl), owner);
         if (!names.includes(owner)) names.unshift(owner);
       } else {
         unknown.push(parsed.reelUrl);
@@ -3367,7 +3371,9 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
     const missing: string[] = [];
     for (const name of chosen) {
       try {
-        const account = await instagramAccountReels(connectionContext(ctx), name);
+        // Reel links whose account is known (or guessed) are looked for further back than the latest 50 posts.
+        const lookFor = [...pinned].filter((code) => linkOwnerOf(code) === name);
+        const account = await instagramAccountReels(connectionContext(ctx), name, lookFor);
         if (account) read.push(account);
         else missing.push(name);
         searched++;
@@ -3388,6 +3394,14 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
         problems.push(read.length
           ? `Meta did not say which account posted ${url}, and it is not among the latest 50 posts of ${read.map((account) => `@${account.username}`).join(", ")}: add the @username of the account behind it (the name above the reel).`
           : `Meta did not say which account posted ${url}: add that account's @username to the list (the name above the reel).`);
+      }
+    }
+    // A linked reel of a known account that is not among its posts, even looking back.
+    for (const [code, owner] of ownerByCode) {
+      if (guessed.has(code) || !read.some((account) => account.username === owner)) continue;
+      if (!all.some(({ reel }) => reelCode(reel.url) === code)) {
+        pinned.delete(code);
+        problems.push(`The reel ${code} was not found among the latest ${50 * (ACCOUNT_LOOKBACK_PAGES + 1)} posts of @${owner}: check the link, or whether another account posted it.`);
       }
     }
     // A guessed owner counts only when the reel is really among that account's posts.

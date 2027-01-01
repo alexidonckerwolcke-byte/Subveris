@@ -165,7 +165,11 @@ function setup(options: { watch?: boolean; watchFails?: boolean; hashtagDenied?:
     calls.push({ url });
     const plain = decodeURIComponent(url);
     if (plain.includes("/instagram_oembed?")) return !options.noOembed && plain.includes("PIN123") ? json({ author_name: "moneycoach" }) : json({ error: { message: "oEmbed Read not enabled" } }, { status: 400 });
-    if (plain.includes("business_discovery.username(moneycoach)")) return json({ business_discovery: { username: "moneycoach", followers_count: 350000, media: { data: [
+    if (plain.includes("business_discovery.username(moneycoach)") && plain.includes("media.after(")) return json({ business_discovery: { username: "moneycoach", media: { data: [
+      { id: "old1", caption: "An older reel you linked", media_type: "VIDEO", like_count: 300, comments_count: 2, permalink: "https://www.instagram.com/reel/OLD77/" },
+      { id: "old2", caption: "Older viral reel", media_type: "VIDEO", like_count: 900000, comments_count: 2, permalink: "https://www.instagram.com/reel/OLD88/" },
+    ] } } });
+    if (plain.includes("business_discovery.username(moneycoach)")) return json({ business_discovery: { username: "moneycoach", followers_count: 350000, media: { paging: { cursors: { after: "CUR1" }, next: "https://graph.facebook.com/next" }, data: [
       { id: "m1", caption: "The one subscription I cancelled first", media_type: "VIDEO", media_product_type: "REELS", like_count: 800, comments_count: 20, permalink: "https://www.instagram.com/reel/PIN123/" },
       { id: "m2", caption: "I spent 2,400 a year on apps without knowing", media_type: "VIDEO", media_product_type: "REELS", like_count: 250000, comments_count: 3100, permalink: "https://www.instagram.com/reel/MC250/" },
       { id: "m3", caption: "Photo dump", media_type: "IMAGE", like_count: 900000, comments_count: 5, permalink: "https://www.instagram.com/p/MC900/" },
@@ -407,6 +411,21 @@ describe("Instagram accounts to learn from", () => {
     await env.call("POST", "/marketing/autopilot/config", { reelExamples: ["https://www.instagram.com/reel/GONE42/"] });
     const other = await env.call("POST", "/marketing/reels/formats/run");
     expect(other.body.note).toContain("it is not among the latest 50 posts of @moneycoach");
+  });
+
+  it("looks further back in the account for a linked reel older than its latest posts", async () => {
+    const env = setup({ noOembed: true });
+    await env.connectInstagram();
+    await env.call("POST", "/marketing/autopilot/config", { viralAccounts: ["@moneycoach", "https://www.instagram.com/reel/OLD77/"] });
+    // The founder said who posted it.
+    env.tables.marketing_config.push({ key: "reels", value: { formats: [], linkOwners: { "https://www.instagram.com/reel/OLD77/": "moneycoach" } } });
+    const res = await env.call("POST", "/marketing/reels/formats/run");
+    expect(res.body.status).toBe("done");
+    const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
+    expect(stored.formats[0].source.url).toBe("https://www.instagram.com/reel/OLD77/");
+    // Only the linked reel is kept from the older page, not its other reels.
+    expect(stored.formats.map((item) => item.source.url)).not.toContain("https://www.instagram.com/reel/OLD88/");
+    expect(env.calls.filter((item) => decodeURIComponent(item.url).includes("media.after(CUR1)"))).toHaveLength(1);
   });
 
   it("refuses a guessed account whose posts do not include the reel", async () => {

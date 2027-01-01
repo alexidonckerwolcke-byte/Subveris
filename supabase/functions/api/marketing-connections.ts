@@ -1400,24 +1400,46 @@ export async function searchInstagramHashtagReels(ctx: ConnectionContext, hashta
  * through the connected account): the reels with their captions and likes. Null
  * when the account is personal, age-gated or does not exist.
  */
-export async function instagramAccountReels(ctx: ConnectionContext, username: string): Promise<{ username: string; followers: number | null; reels: InstagramReel[] } | null> {
+/** Pages of 50 posts read further back when a linked reel is not among an account's latest posts. */
+export const ACCOUNT_LOOKBACK_PAGES = 5;
+
+export async function instagramAccountReels(ctx: ConnectionContext, username: string, lookFor: string[] = []): Promise<{ username: string; followers: number | null; reels: InstagramReel[] } | null> {
   if (!/^[a-z0-9._]{1,30}$/.test(username)) throw new ConnectionError("That is not a valid Instagram username.", 400);
   const { token, row } = await getAccessToken(ctx, "instagram");
   if (!row.account_id) throw new ConnectionError("The Instagram connection has no account. Connect Instagram again.", 409);
   if (!Array.isArray(row.scopes) || !row.scopes.includes("instagram_manage_insights")) {
     throw new ConnectionError("The Instagram connection cannot look up other accounts (instagram_manage_insights missing). Connect Instagram again.", 409);
   }
-  const fields = `business_discovery.username(${username}){username,followers_count,media.limit(50){id,caption,media_type,media_product_type,like_count,comments_count,permalink,timestamp}}`;
-  const response = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(row.account_id))}?${new URLSearchParams({ fields, access_token: token })}`, { headers: { Accept: "application/json" } });
-  const body = await readJson(response);
+  const page = async (after: string | null) => {
+    const media = after ? `media.after(${after}).limit(50)` : "media.limit(50)";
+    const fields = `business_discovery.username(${username}){username,followers_count,${media}{id,caption,media_type,media_product_type,like_count,comments_count,permalink,timestamp}}`;
+    const response = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(row.account_id))}?${new URLSearchParams({ fields, access_token: token })}`, { headers: { Accept: "application/json" } });
+    return { response, body: await readJson(response) };
+  };
+  const { response, body } = await page(null);
   if (!response.ok) {
     if (body?.error?.code === 110 || body?.error?.error_subcode === 2207013 || /cannot be found|not.*business/i.test(String(body?.error?.message ?? body?.error?.error_user_msg ?? ""))) return null;
     throw await graphFailure(ctx, "instagram", body, response.status, "Instagram did not return the account");
   }
   const found = body?.business_discovery;
   if (!found || typeof found.username !== "string") return null;
+  const items: any[] = Array.isArray(found.media?.data) ? [...found.media.data] : [];
+  // A linked reel older than the latest 50 posts: read further back, a page at a time, until it is found.
+  const code = (url: string) => /\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/.exec(url)?.[1] ?? "";
+  const missing = () => lookFor.filter((wanted) => !items.some((item) => typeof item?.permalink === "string" && code(item.permalink) === wanted));
+  let after: string | null = typeof found.media?.paging?.cursors?.after === "string" && found.media?.paging?.next ? found.media.paging.cursors.after : null;
+  for (let pages = 0; pages < ACCOUNT_LOOKBACK_PAGES && after && missing().length; pages++) {
+    const older = await page(after);
+    if (!older.response.ok) break;
+    const media = older.body?.business_discovery?.media;
+    const data: any[] = Array.isArray(media?.data) ? media.data : [];
+    const wanted = new Set(missing());
+    // Only the linked reels are kept from older pages; the weekly picks stay on recent posts.
+    items.push(...data.filter((item) => typeof item?.permalink === "string" && wanted.has(code(item.permalink))));
+    after = typeof media?.paging?.cursors?.after === "string" && media?.paging?.next ? media.paging.cursors.after : null;
+  }
   const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0);
-  const reels = (Array.isArray(found.media?.data) ? found.media.data : [])
+  const reels = items
     .filter((item: any) => typeof item?.id === "string" && typeof item?.permalink === "string")
     .map((item: any) => ({
       id: `ig:${item.id}`,
