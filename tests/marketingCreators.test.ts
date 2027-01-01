@@ -548,6 +548,35 @@ describe("staying inside Supabase's time limit", () => {
     }
   });
 
+  it("finds Instagram creators with a web search on instagram.com, without the AI search", async () => {
+    const research = vi.fn(async () => ({ text: "", chunks: [], queries: [] }));
+    const searches: { query: string; options: any }[] = [];
+    const searchWeb = async (query: string, options?: any) => {
+      searches.push({ query, options });
+      return [
+        { url: "https://www.instagram.com/budgetwithlisa/reel/ABC123/", title: "Lisa on Instagram: cancel these apps", content: "" },
+        { url: "https://www.instagram.com/popular/budget-tips/", title: "Budget tips (@someoneelse)", content: "" },
+        { url: "https://www.instagram.com/reel/XYZ/", title: "Reel", content: "" },
+      ];
+    };
+    const env = setup({ ctx: { llm: { name: "test", generate: async () => JSON.stringify({ verdicts: [{ handle: "budgetwithlisa", fit: "good", why: "budget tips" }] }), research } as any, searchWeb } as any });
+    env.tables.marketing_integrations.push({
+      provider: "instagram", status: "connected", account_id: "1784", account_label: "@subveris",
+      scopes: ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list"],
+      metadata: { pageId: "111", username: "subveris" },
+      access_token_encrypted: await encryptToken("ig-page-token", TOKEN_KEY), refresh_token_encrypted: await encryptToken("ig-user-token", TOKEN_KEY), token_expires_at: null,
+    });
+    await env.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "cancel subscriptions", region: "", minSubscribers: "1000", maxSubscribers: "250000" });
+    const res = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
+    expect(searches[0].options).toEqual({ domains: ["instagram.com"], max: 15 });
+    expect(research).not.toHaveBeenCalled();
+    // The account from the reel link and the one in the page title; Instagram's topic page and a bare reel are not accounts.
+    expect(res.body.run.summary.instagram.found).toBe(2);
+    expect(env.sent.some((item) => decodeURIComponent(item.url).includes("business_discovery.username(budgetwithlisa)"))).toBe(true);
+    expect(env.sent.some((item) => decodeURIComponent(item.url).includes("business_discovery.username(popular)"))).toBe(false);
+    expect(env.tables.marketing_leads.some((lead: any) => lead.handle === "@budgetwithlisa" && lead.platform === "instagram")).toBe(true);
+  });
+
   it("keeps the accounts a slow search found for the next run when this run runs out of time", async () => {
     let deadline = 0;
     const research = vi.fn(async () => {

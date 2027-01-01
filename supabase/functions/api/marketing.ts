@@ -318,7 +318,7 @@ export interface LlmProvider {
 export interface MarketingContext {
   db: any;
   /** A plain web search (Tavily): page links, titles and short texts. Finds who posted a reel link. */
-  searchWeb?: (query: string) => Promise<{ url: string; title: string | null; content: string }[]>;
+  searchWeb?: (query: string, options?: { domains?: string[]; max?: number }) => Promise<{ url: string; title: string | null; content: string }[]>;
   /**
    * Epoch ms after which long jobs start no new step (set by the Autopilot run).
    * Supabase stops a function after about 150 s; this keeps every run inside it.
@@ -1433,7 +1433,7 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
   const wantYouTube = config.platforms !== "instagram";
   const wantInstagram = config.platforms !== "youtube";
   const youtubeReady = wantYouTube && hasGoogleScope(rows, GOOGLE_SCOPES.youtube);
-  const instagramReady = wantInstagram && instagramLookupReady(rows) && Boolean(ctx.llm?.research);
+  const instagramReady = wantInstagram && instagramLookupReady(rows) && Boolean(ctx.searchWeb || ctx.llm?.research);
   if (!youtubeReady && !instagramReady) {
     return recordRun(ctx, "influencer", trigger, "skipped", { reason: creatorSearchBlocker(ctx, rows, config.platforms) });
   }
@@ -1484,6 +1484,25 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
 }
 
 /** Gemini with Google Search finds public Instagram profiles per topic; each one is checked through Instagram's own API. */
+/** Words added to an instagram.com search so it finds people who make content, in the search's language. */
+const INSTAGRAM_SEARCH_WORDS: Record<string, string> = { en: "creator", nl: "creator tips", fr: "créateur conseils", de: "Creator Tipps" };
+
+/** Accounts in search results from instagram.com: the name in the link, or "(@name)" in the page title. */
+export function instagramHandlesFromHits(hits: { url: string; title: string | null; content: string }[], max: number, skip: string[] = []): string[] {
+  const found: string[] = [];
+  for (const hit of hits) {
+    const candidates = [
+      ...instagramHandlesFromText(hit.url, 1),
+      ...[...(hit.title ?? "").matchAll(/\(@([A-Za-z0-9._]{1,30})\)/g)].map((match) => match[1].toLowerCase()),
+    ];
+    for (const handle of candidates) {
+      if (found.length >= max) return found;
+      if (!found.includes(handle) && !skip.includes(handle)) found.push(handle);
+    }
+  }
+  return found;
+}
+
 async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<typeof readInfluencerConfig>, remaining: number, maxTopics?: number) {
   // The Instagram accounts the founder chose for reels are also examples of the creators to find.
   const [autopilotRaw, reelsRaw] = await Promise.all([readConfig(ctx.db, "autopilot"), readConfig(ctx.db, "reels")]);
@@ -1514,6 +1533,25 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
   for (const query of queries) {
     // Enough accounts waiting already: look them up now, search again next run.
     if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS || fromEarlier >= INSTAGRAM_SCAN_PER_TOPIC || outOfTime(ctx)) break;
+    // A web search on instagram.com itself: its results are the profiles and reels, with the account in the link.
+    if (ctx.searchWeb) {
+      try {
+        const hits = await ctx.searchWeb(`${query} ${INSTAGRAM_SEARCH_WORDS[config.language] ?? "creator"}`, { domains: ["instagram.com"], max: 15 });
+        const handles = instagramHandlesFromHits(hits, INSTAGRAM_SCAN_PER_TOPIC, examples);
+        for (const handle of handles) {
+          if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS) break;
+          if (!topics.has(handle)) topics.set(handle, query);
+        }
+        if (handles.length) continue;
+      } catch (error) {
+        // Searches used up or refused: the AI search below still runs.
+        if (!(error instanceof Error)) throw error;
+      }
+    }
+    if (!ctx.llm?.research) {
+      failedTopics.push(query);
+      continue;
+    }
     const answer = await generateResearch(ctx, buildInstagramDiscoveryPrompt(query, config.region, config.language, { min: config.minSubscribers, max: config.maxSubscribers }, examples), { purpose: "instagram_creator_search", agent: "influencer" });
     if (!answer.ok) {
       failedTopics.push(query);

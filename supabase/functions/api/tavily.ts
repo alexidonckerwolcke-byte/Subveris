@@ -43,12 +43,12 @@ export class TavilyError extends Error {
   }
 }
 
-export async function tavilySearch(fetch: FetchLike, apiKey: string, query: string, maxResults: number = RESEARCH_LIMITS.resultsPerQuery): Promise<SearchHit[]> {
+export async function tavilySearch(fetch: FetchLike, apiKey: string, query: string, maxResults: number = RESEARCH_LIMITS.resultsPerQuery, includeDomains: string[] = []): Promise<SearchHit[]> {
   const response = await fetch(TAVILY_URL, {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
     // A basic search costs one credit; no generated answer and no full pages.
-    body: JSON.stringify({ api_key: apiKey, query, search_depth: "basic", max_results: maxResults, include_answer: false, include_raw_content: false }),
+    body: JSON.stringify({ api_key: apiKey, query, search_depth: "basic", max_results: maxResults, include_answer: false, include_raw_content: false, ...(includeDomains.length ? { include_domains: includeDomains } : {}) }),
   });
   let body: any = null;
   try {

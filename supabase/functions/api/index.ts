@@ -2335,7 +2335,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
               || `${(runtimeDeno?.env?.get("MARKETING_APP_ORIGIN")?.trim() || "https://subveris.com").replace(/^http/, "ws").replace(/\/+$/, "")}/voice/relay`,
           }
         : null,
-      searchWeb: TAVILY_API_KEY ? (query: string) => tavilySearch(fetch, TAVILY_API_KEY, query, 5) : undefined,
+      searchWeb: TAVILY_API_KEY ? (query: string, options?: { domains?: string[]; max?: number }) => tavilySearch(fetch, TAVILY_API_KEY, query, options?.max ?? 5, options?.domains ?? []) : undefined,
       llm: AI_TEXT_READY
         ? {
             name: USE_GROQ ? "groq" : "gemini",

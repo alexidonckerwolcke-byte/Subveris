@@ -222,7 +222,7 @@ export function cleanInstagramHandle(value: unknown): string | null {
 }
 
 /** Instagram paths that are not profiles. */
-const INSTAGRAM_NON_PROFILES = new Set(["p", "reel", "reels", "tv", "explore", "stories", "accounts", "about", "developer", "legal", "direct", "tags", "locations", "web", "api", "privacy", "terms", "help", "press", "blog", "jobs", "challenge", "emails", "session", "instagram"]);
+const INSTAGRAM_NON_PROFILES = new Set(["p", "reel", "reels", "tv", "explore", "stories", "accounts", "about", "developer", "legal", "direct", "tags", "locations", "web", "api", "privacy", "terms", "help", "press", "blog", "jobs", "challenge", "emails", "session", "instagram", "popular", "reel_audio", "audio", "ar"]);
 
 /**
  * Instagram usernames in a search answer: profile links (instagram.com/name)
