@@ -2405,7 +2405,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
             <span>
               <span className="font-medium">Write and publish new guide pages</span>
               <span className="block text-muted-foreground">
-                A cancellation guide for a service that has none yet, written with Google Search and checked against the service's own help pages. It goes live only when the type check, tests, build and SEO audit pass. {data.searchReady ? "" : "Needs the GEMINI_API_KEY secret."}
+                A cancellation guide for a service that has none yet, written with Google Search and checked against the service's own help pages. It goes live only when the type check, tests, build and SEO audit pass. {data.searchReady ? "" : "Needs the GROQ_API_KEY (free) or GEMINI_API_KEY secret."}
               </span>
             </span>
           </label>
@@ -2413,7 +2413,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
             <input type="checkbox" className="mt-0.5 h-4 w-4" checked={(choice.aiVisibility ?? config.aiVisibility) === true} disabled={saveConfig.isPending} onChange={(event) => toggle("aiVisibility", event.target.checked)} />
             <span>
               <span className="font-medium">Check every week whether Google's AI cites Subveris</span>
-              <span className="block text-muted-foreground">Asks Gemini with Google Search up to 5 questions and records whether subveris.com is a source. One AI call per question, within the AI budget of a run. {data.searchReady ? "" : "Needs the GEMINI_API_KEY secret."}</span>
+              <span className="block text-muted-foreground">Asks the AI with a web search (Groq, or Gemini with Google Search) up to 5 questions and records whether subveris.com is a source. One AI call per question, within the AI budget of a run. {data.searchReady ? "" : "Needs the GROQ_API_KEY (free) or GEMINI_API_KEY secret."}</span>
             </span>
           </label>
 
@@ -2656,7 +2656,7 @@ function ReelsCard({ userId, say, refreshAll, enabled }: { userId: string; say: 
           </div>
           <Button type="submit" size="sm" disabled={!topic.trim() || create.isPending || !ready}><Sparkles className="mr-2 h-4 w-4" />{create.isPending ? "Writing…" : "Write the reel"}</Button>
         </form>
-        {!ready && <p className="text-amber-700">Reels need the GEMINI_API_KEY secret and the marketing-media storage bucket (run the marketing migration).</p>}
+        {!ready && <p className="text-amber-700">Reels need the GROQ_API_KEY (free, English voices) or GEMINI_API_KEY secret and the marketing-media storage bucket (run the marketing migration).</p>}
         {reels.isLoading ? <p className="text-muted-foreground">Loading…</p> : reels.isError ? (
           <ReportError error={reels.error} fallback="Reels could not load. Run the latest marketing migration." />
         ) : !list.length ? <p className="text-muted-foreground">No reels yet.</p> : (
@@ -2756,7 +2756,7 @@ function VisibilityCard({ rows, enabled }: { rows: any[]; enabled: boolean }) {
       <CardHeader>
         <CardTitle className="text-base">AI visibility</CardTitle>
         <CardDescription>
-          Measures Google's AI answers only (Gemini with Google Search). ChatGPT, Perplexity and other assistants are not measured. {enabled ? "Checked once a week by Autopilot." : "Turned off."}
+          Measures the answers of the AI this server uses (Groq's web search, or Gemini with Google Search when Groq is not set up). ChatGPT, Perplexity and other assistants are not measured. {enabled ? "Checked once a week by Autopilot." : "Turned off."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">

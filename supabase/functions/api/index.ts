@@ -45,7 +45,7 @@ import { extractVerifiedBearerUserId } from "./auth.ts";
 import { openGmailToken, sealGmailToken } from "./gmail-token-store.ts";
 import { isReelVoice } from "./marketing-reels.ts";
 import { DEFAULT_GEMINI_FALLBACK_MODEL, withGeminiFallback } from "./gemini-fallback.ts";
-import { DEFAULT_GROQ_FALLBACK_MODEL, DEFAULT_GROQ_MODEL, groqGenerate, groqInteractions } from "./groq.ts";
+import { DEFAULT_GROQ_FALLBACK_MODEL, DEFAULT_GROQ_MODEL, DEFAULT_GROQ_TTS_MODEL, GROQ_VOICES, groqGenerate, groqInteractions, groqSearch, groqSpeak, groqVoiceFor } from "./groq.ts";
 
 // A marketing AI call that takes longer is given up (the run then reports it as
 // failed), so one slow answer cannot push a job past Supabase's time limit.
@@ -81,6 +81,9 @@ const GROQ_MODEL = runtimeDeno?.env?.get("GROQ_MODEL")?.trim() || DEFAULT_GROQ_M
 const GROQ_FALLBACK_MODEL = runtimeDeno?.env?.get("GROQ_FALLBACK_MODEL")?.trim() || DEFAULT_GROQ_FALLBACK_MODEL;
 const USE_GROQ = Boolean(GROQ_API_KEY) && runtimeDeno?.env?.get("AI_TEXT_PROVIDER")?.trim().toLowerCase() !== "gemini";
 const AI_TEXT_READY = USE_GROQ || Boolean(GEMINI_API_KEY);
+const GROQ_TTS_MODEL = runtimeDeno?.env?.get("GROQ_TTS_MODEL")?.trim() || DEFAULT_GROQ_TTS_MODEL;
+const GROQ_TTS_VOICE_SETTING = runtimeDeno?.env?.get("GROQ_TTS_VOICE")?.trim().toLowerCase() ?? "";
+const GROQ_TTS_VOICE = (GROQ_VOICES as readonly string[]).includes(GROQ_TTS_VOICE_SETTING) ? GROQ_TTS_VOICE_SETTING : GROQ_VOICES[0];
 // Optional: the model asked when the main one is overloaded or out of quota ("off" turns it off).
 const GEMINI_FALLBACK_MODEL = runtimeDeno?.env?.get("GEMINI_FALLBACK_MODEL")?.trim() || DEFAULT_GEMINI_FALLBACK_MODEL;
 // Optional: the speech model and voice for reel voice-overs.
@@ -2350,11 +2353,43 @@ runtimeDeno?.serve?.(async (req: Request) => {
                 model,
               };
             },
-            // Gemini only: reel voice-overs, watching videos and Google Search answers.
-            ...(GEMINI_API_KEY ? geminiOnlyAi() : {}),
+            ...searchAndVoice(),
           }
         : null,
     });
+    // Searches and English voice-overs go to Groq first (free plan); Gemini is the
+    // backup when it has quota, and the only one for Dutch and French voices and videos.
+    function searchAndVoice() {
+      const gemini = GEMINI_API_KEY ? geminiOnlyAi() : null;
+      if (!USE_GROQ) return gemini ?? {};
+      return {
+        ...(gemini ? { watch: gemini.watch } : {}),
+        research: async (prompt: string) => {
+          try {
+            const { result } = await withGeminiFallback(GROQ_MODEL, GROQ_FALLBACK_MODEL, (model) => withTimeout(groqSearch(fetch, GROQ_API_KEY, model, prompt), GEMINI_CALL_TIMEOUT_MS, "The AI search"));
+            return result;
+          } catch (error) {
+            if (!gemini) throw error;
+            console.warn("[Groq] Search failed; asking Gemini instead.");
+            // Groq's reason is the one shown if Gemini cannot answer either.
+            return await gemini.research(prompt).catch(() => { throw error; });
+          }
+        },
+        speak: async (text: string, language: string, voice?: string) => {
+          if (language !== "en") {
+            if (gemini) return await gemini.speak(text, language, voice);
+            throw new Error("Groq's voice speaks English only. Dutch and French reels need Gemini (GEMINI_API_KEY, with billing), or set the reels to English.");
+          }
+          try {
+            return await withTimeout(groqSpeak(fetch, GROQ_API_KEY, GROQ_TTS_MODEL, text, groqVoiceFor(voice, GROQ_TTS_VOICE)), GEMINI_CALL_TIMEOUT_MS, "The AI voice");
+          } catch (error) {
+            if (!gemini) throw error;
+            console.warn("[Groq] Speech failed; asking Gemini instead.");
+            return await gemini.speak(text, language, voice).catch(() => { throw error; });
+          }
+        },
+      };
+    }
     function geminiOnlyAi() {
       return {
             // Reel voice-over: Gemini speech returns 16-bit mono PCM (24 kHz).

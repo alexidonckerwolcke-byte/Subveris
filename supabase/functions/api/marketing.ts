@@ -864,6 +864,7 @@ export function describeAiError(error: unknown): { retry: boolean; reason: strin
   if (!/^\[Groq\]/.test(String((error as any)?.message ?? ""))) return described;
   const message = String((error as any)?.message ?? "");
   if (/\b413\b|too large/i.test(message)) return { retry: false, reason: "The request was too large for Groq's free per-minute limit." };
+  if (/terms/i.test(message)) return { retry: false, reason: "Groq asks you to accept the terms of this model first: open console.groq.com, Playground, pick the model (for voices canopylabs/orpheus-v1-english) and accept." };
   return { ...described, reason: described.reason.replace(/GEMINI_MODEL/g, "GROQ_MODEL").replace(/GEMINI_API_KEY/g, "GROQ_API_KEY").replace(/Gemini/g, "Groq").replace(/ Turn on billing.*$/, "") };
 }
 
@@ -907,6 +908,14 @@ const AI_RETRY_AFTER_DEADLINE_MS = 45_000;
  * wait plus a full call still fits in the run's time; otherwise the task waits
  * for the next run, so a run is never cut off half-way.
  */
+/** How long a per-minute limit asks to wait: Gemini's "retryDelay": "27s", Groq's "try again in 7.5s". */
+export function askedWaitSeconds(error: unknown): number {
+  const message = String((error as any)?.message ?? "");
+  const found = /retry(?:Delay)?["':\s]+(\d+(?:\.\d+)?)s/i.exec(message) ?? /try again in (?:(\d+)m)?(\d+(?:\.\d+)?)s/i.exec(message);
+  if (!found) return NaN;
+  return found.length > 2 ? Number(found[1] ?? 0) * 60 + Number(found[2]) : Number(found[1]);
+}
+
 async function withAiRetries<T>(ctx: MarketingContext, call: () => Promise<T>): Promise<T> {
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   for (let attempt = 0; ; attempt++) {
@@ -915,13 +924,11 @@ async function withAiRetries<T>(ctx: MarketingContext, call: () => Promise<T>): 
     } catch (error) {
       const described = describeAiError(error);
       if (attempt >= AI_RETRY_WAITS_MS.length || !described.retry) throw error;
-      const asked0 = Number(/retry(?:Delay)?["':\s]+(\d+(?:\.\d+)?)s/i.exec(String((error as any)?.message ?? ""))?.[1]);
+      const asked0 = askedWaitSeconds(error);
       const wait0 = Number.isFinite(asked0) && asked0 > 0 ? Math.min(Math.ceil(asked0 * 1000) + 500, 30_000) : AI_RETRY_WAITS_MS[attempt];
       if (typeof ctx.deadline === "number" && Date.now() + wait0 + AI_CALL_MAX_MS > ctx.deadline + AI_RETRY_AFTER_DEADLINE_MS) throw error;
       console.warn(`[Marketing] AI call failed (${described.reason}); trying again.`);
-      // Gemini's per-minute limit says how long to wait ("retryDelay": "27s").
-      const asked = Number(/retry(?:Delay)?["':\s]+(\d+(?:\.\d+)?)s/i.exec(String((error as any)?.message ?? ""))?.[1]);
-      await sleep(Number.isFinite(asked) && asked > 0 ? Math.min(Math.ceil(asked * 1000) + 500, 30_000) : AI_RETRY_WAITS_MS[attempt]);
+      await sleep(wait0);
     }
   }
 }
@@ -999,7 +1006,7 @@ async function generatePack(ctx: MarketingContext, jobs: PackJob[], meta: { purp
 
 /** An AI call with Google Search. Counts against the same daily AI limit and cost overview. */
 async function generateResearch(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string; chunks: GroundingChunk[]; queries: string[] } | { ok: false; status: number; error: string }> {
-  if (!ctx.llm?.research) return { ok: false, status: 503, error: "AI with Google Search is off: GEMINI_API_KEY is not set on the server." };
+  if (!ctx.llm?.research) return { ok: false, status: 503, error: "AI with web search is off: set GROQ_API_KEY (free) or GEMINI_API_KEY on the server." };
   if (ctx.aiState?.blocked) return { ok: false, status: 503, error: `The AI was not asked: ${ctx.aiState.blocked}` };
   if (noTimeForAiCall(ctx)) return { ok: false, status: 503, error: NO_TIME_FOR_AI };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI calls is reached. Try again tomorrow.` };
@@ -1388,7 +1395,7 @@ function creatorSearchBlocker(ctx: MarketingContext, rows: Map<string, any>, pla
       ? "Instagram is connected without permission to look up other accounts (instagram_manage_insights). Connect Instagram again (Integrations) and allow it."
       : "Connect Instagram (Integrations) with a business or creator account, so the search can check creators on Instagram."
     : !ctx.llm?.research
-      ? "The Instagram search finds profiles through Google Search with the AI, and the AI is off (GEMINI_API_KEY is not set)."
+      ? "The Instagram search finds profiles through a web search with the AI, and the AI is off (no GROQ_API_KEY or GEMINI_API_KEY)."
       : null;
   const youtube = hasGoogleScope(rows, GOOGLE_SCOPES.youtube) ? null : "Connect Google with YouTube access (Integrations).";
   if (platforms === "instagram") return instagram ?? "Instagram is not ready.";
@@ -3612,7 +3619,7 @@ function mapReel(row: any) {
 
 /** One voice-over per scene, as WAV files (base64). Counts as one AI call for the daily limit. */
 async function speakReel(ctx: MarketingContext, script: ReelScript, language: string): Promise<{ ok: true; audio: string[] } | { ok: false; status: number; error: string }> {
-  if (!ctx.llm?.speak) return { ok: false, status: 503, error: "AI speech is off: set the GEMINI_API_KEY secret in Supabase." };
+  if (!ctx.llm?.speak) return { ok: false, status: 503, error: "AI speech is off: set the GROQ_API_KEY (free, English) or GEMINI_API_KEY secret in Supabase." };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI calls is reached. The reel is made tomorrow.` };
   const prompt = script.scenes.map((scene) => scene.voice).join("\n");
   let inputTokens = 0;
@@ -3662,7 +3669,7 @@ async function reelsNext(ctx: MarketingContext): Promise<{ status: number; body:
   const config = readAutopilotConfig(await readConfig(db, "autopilot"));
   if (config.hold) return { status: 200, body: { status: "skipped", reason: HELD_MESSAGE } };
   if (!ctx.storage) return { status: 200, body: { status: "skipped", reason: "Storage is not available on the server." } };
-  if (!ctx.llm?.speak) return { status: 200, body: { status: "skipped", reason: "AI speech is off: set the GEMINI_API_KEY secret in Supabase." } };
+  if (!ctx.llm?.speak) return { status: 200, body: { status: "skipped", reason: "AI speech is off: set the GROQ_API_KEY (free, English) or GEMINI_API_KEY secret in Supabase." } };
 
   // Renders that never reported back.
   const staleBefore = new Date(now.getTime() - REEL_LIMITS.renderTimeoutMs).toISOString();
@@ -3824,7 +3831,7 @@ async function seoPagesNext(ctx: MarketingContext, body: any): Promise<{ status:
   if (config.hold) return skip(HELD_MESSAGE);
   if (!config.enabled) return skip("Autopilot is off.");
   if (!config.seoPages) return skip("New SEO pages are off (Marketing > Autopilot).");
-  if (!ctx.llm?.research) return skip("AI is off: set the GEMINI_API_KEY secret in Supabase.");
+  if (!ctx.llm?.research) return skip("AI is off: set the GROQ_API_KEY (free) or GEMINI_API_KEY secret in Supabase.");
   const notDue = pageNotDueReason(rows, config.seoPagesPerWeek, now);
   if (notDue) return skip(notDue);
 
@@ -3850,7 +3857,7 @@ async function seoPagesNext(ctx: MarketingContext, body: any): Promise<{ status:
   const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
   const raw = parseJsonObject(answer.text);
   const errors: string[] = [];
-  if (!answer.chunks.length) errors.push("Google Search returned no sources, so the steps could not be checked.");
+  if (!answer.chunks.length) errors.push("The web search returned no sources, so the steps could not be checked.");
   const resolved = await resolveGroundingUrls(answer.chunks, fetchImpl);
   const verified = await verifySources(raw?.sources, raw?.officialDomain, { urls: resolved, domains: groundingDomains(answer.chunks, resolved) }, fetchImpl);
   errors.push(...verified.errors);
@@ -4613,7 +4620,7 @@ async function goalView(ctx: MarketingContext) {
 
 /** The research desk: statistics with a source, checked on the page. One AI call. */
 async function runResearch(ctx: MarketingContext): Promise<{ status: "done" | "failed" | "skipped"; note: string; added: number }> {
-  if (!ctx.llm?.research) return { status: "skipped", note: "AI with Google Search is off: set the GEMINI_API_KEY secret.", added: 0 };
+  if (!ctx.llm?.research) return { status: "skipped", note: "AI with web search is off: set the GROQ_API_KEY (free) or GEMINI_API_KEY secret.", added: 0 };
   const now = nowOf(ctx);
   const stored = await readResearch(ctx.db);
   const answer = await generateResearch(ctx, buildFactResearchPrompt({ have: stored.facts.map((fact) => fact.claim), today: now.toISOString().slice(0, 10) }), { purpose: "fact_research", agent: null });
@@ -6297,7 +6304,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       const topic = cleanText(body?.topic, 300);
       if (!topic) return json({ error: "Write a topic" }, { status: 400 });
       if (!config.reelChannels.length) return json({ error: "Pick at least one reel channel first (Autopilot settings)." }, { status: 400 });
-      if (!ctx.llm?.speak || !ctx.storage) return json({ error: "Reels need AI (GEMINI_API_KEY) and storage on the server." }, { status: 503 });
+      if (!ctx.llm?.speak || !ctx.storage) return json({ error: "Reels need AI (GROQ_API_KEY or GEMINI_API_KEY) and storage on the server." }, { status: 503 });
       const reels = readStoredReels(await readConfig(db, "reels"));
       const viralFormat = nextFormat(reels.formats);
       const draft = await generateDraft(ctx, buildReelPrompt({ topic, language: config.language, instructions: config.instructions, context: viralFormat ? [formatGuide(viralFormat)] : [] }), { purpose: "reel_script", agent: "social" });
