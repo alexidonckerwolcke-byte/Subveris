@@ -252,8 +252,8 @@ describe("studying viral videos", () => {
     expect(prompt).not.toContain("[video attached]");
     const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
     expect(stored.formats.some((item) => item.source.platform === "instagram" && !item.watched)).toBe(true);
-    // The examples are not studied twice.
-    expect(stored.studiedExamples).toHaveLength(2);
+    // The examples are not studied twice; the bare reel link stays until its reel is really studied.
+    expect(stored.studiedExamples).toHaveLength(1);
   });
 
   it("writes the next reel in a saved format and moves on to another one after", async () => {
@@ -411,6 +411,11 @@ describe("Instagram accounts to learn from", () => {
     await env.call("POST", "/marketing/autopilot/config", { viralAccounts: ["https://www.instagram.com/reel/OTHER99/"] });
     const res = await env.call("POST", "/marketing/reels/formats/run");
     expect(res.body.note).toContain("Meta did not say which account posted https://www.instagram.com/reel/OTHER99/: add that account's @username");
+    // A second run tries the link again: it is not crossed off while its reel was never studied.
+    await env.call("POST", "/marketing/autopilot/config", { viralAccounts: [], reelExamples: ["https://www.instagram.com/reel/OTHER99/"] });
+    await env.call("POST", "/marketing/reels/formats/run");
+    const again = await env.call("POST", "/marketing/reels/formats/run");
+    expect(again.body.note).toContain("Meta did not say which account posted https://www.instagram.com/reel/OTHER99/");
   });
 
   it("gives the creator search the accounts as examples, never as answers", () => {

@@ -3297,7 +3297,8 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
   const rows = await integrationRows(ctx.db);
   const available = viralSources(rows, config);
   const youtubeConnected = hasGoogleScope(rows, GOOGLE_SCOPES.youtube);
-  const studied = new Set([...stored.formats.map((format) => format.id), ...stored.studiedExamples]);
+  // Format ids carry a platform prefix ("ig:123"); the reels themselves are matched by their own id.
+  const studied = new Set([...stored.formats.flatMap((format) => [format.id, format.id.replace(/^ig:/, "")]), ...stored.studiedExamples]);
   const sources: FormatSource[] = [];
   const examples = config.reelExamples.filter((line) => !stored.studiedExamples.includes(line)).slice(0, VIRAL_RULES.studyMax);
   const problems: string[] = [];
@@ -3306,11 +3307,13 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
   const exampleVideos = new Map((youtubeConnected && exampleIds.length ? await youTubeVideos(connectionContext(ctx), exampleIds).catch(() => []) : []).map((video) => [video.id, video]));
   // An Instagram reel link without a note is read like a reel in the accounts list: through its account.
   const linkedReels: string[] = [];
+  const linkedLines = new Set<string>();
   for (const line of examples) {
     const { url, note } = splitExample(line);
     const asReel = !note && platformOf(url) === "instagram" ? parseAccountLine(url) : null;
     if (asReel && "reelUrl" in asReel) {
       linkedReels.push(asReel.reelUrl);
+      linkedLines.add(line);
       continue;
     }
     const id = youTubeId(url);
@@ -3438,7 +3441,7 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
       sources.push({ id: video.id, url: `https://www.youtube.com/watch?v=${video.id}`, title: video.title, views: video.views, platform: "youtube", about: video.description.slice(0, 300), video: true });
     }
   }
-  const save = async (formats: ViralFormat[], problem: string | null) => writeConfig(ctx, "reels", { formats, checkedAt: now.toISOString(), studiedExamples: [...new Set([...stored.studiedExamples, ...examples])].slice(-40), problem, linkOwners } as unknown as Record<string, unknown>);
+  const save = async (formats: ViralFormat[], problem: string | null) => writeConfig(ctx, "reels", { formats, checkedAt: now.toISOString(), studiedExamples: [...new Set([...stored.studiedExamples, ...examples.filter((line) => !linkedLines.has(line))])].slice(-40), problem, linkOwners } as unknown as Record<string, unknown>);
   if (!sources.length) {
     await save(stored.formats, problems[0] ?? null);
     return { status: "skipped", note: problems[0] ? `${problems[0]}${accountSummary ? ` ${accountSummary}` : ""}` : (searched ? `No new viral reels found this week; the reels keep using the ${stored.formats.length} formats they have.${accountSummary ? ` ${accountSummary}` : ""}${instagramSummary ? ` ${instagramSummary}` : ""}` : available.blocker ?? "Nothing to study."), added: [] };
