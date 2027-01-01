@@ -45,7 +45,7 @@ import { extractVerifiedBearerUserId } from "./auth.ts";
 import { openGmailToken, sealGmailToken } from "./gmail-token-store.ts";
 import { isReelVoice } from "./marketing-reels.ts";
 import { DEFAULT_GEMINI_FALLBACK_MODEL, withGeminiFallback } from "./gemini-fallback.ts";
-import { webResearch } from "./tavily.ts";
+import { tavilySearch, webResearch } from "./tavily.ts";
 import { DEFAULT_GROQ_FALLBACK_MODEL, DEFAULT_GROQ_MODEL, DEFAULT_GROQ_TTS_MODEL, GROQ_VOICES, groqGenerate, groqInteractions, groqSpeak, groqVoiceFor } from "./groq.ts";
 
 // A marketing AI call that takes longer is given up (the run then reports it as
@@ -2335,6 +2335,7 @@ runtimeDeno?.serve?.(async (req: Request) => {
               || `${(runtimeDeno?.env?.get("MARKETING_APP_ORIGIN")?.trim() || "https://subveris.com").replace(/^http/, "ws").replace(/\/+$/, "")}/voice/relay`,
           }
         : null,
+      searchWeb: TAVILY_API_KEY ? (query: string) => tavilySearch(fetch, TAVILY_API_KEY, query, 5) : undefined,
       llm: AI_TEXT_READY
         ? {
             name: USE_GROQ ? "groq" : "gemini",

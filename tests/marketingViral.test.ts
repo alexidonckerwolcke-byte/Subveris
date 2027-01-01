@@ -379,6 +379,32 @@ describe("Instagram accounts to learn from", () => {
     expect(stored.formats[0].source.url).toBe("https://www.instagram.com/reel/PIN123/");
   });
 
+  it("finds who posted a reel link with a web search when Meta does not say, and uses it only once Meta confirms the reel", async () => {
+    const env = setup({ noOembed: true });
+    await env.connectInstagram();
+    await env.call("POST", "/marketing/autopilot/config", { viralAccounts: ["https://www.instagram.com/reel/PIN123/"] });
+    const searchWeb = async (query: string) => {
+      expect(query).toBe("instagram.com/reel/PIN123");
+      return [{ url: "https://www.instagram.com/reel/PIN123/", title: "Money Coach (@moneycoach) • Instagram reel", content: "The one subscription I cancelled first" }];
+    };
+    const res = await env.call("POST", "/marketing/reels/formats/run", undefined, { searchWeb } as any);
+    expect(res.body.status).toBe("done");
+    const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
+    expect(stored.formats[0].source.url).toBe("https://www.instagram.com/reel/PIN123/");
+    expect(stored.linkOwners).toEqual({ "https://www.instagram.com/reel/PIN123/": "moneycoach" });
+  });
+
+  it("refuses a guessed account whose posts do not include the reel", async () => {
+    const env = setup({ noOembed: true });
+    await env.connectInstagram();
+    await env.call("POST", "/marketing/autopilot/config", { viralAccounts: ["https://www.instagram.com/reel/GHOST77/"] });
+    const searchWeb = async () => [{ url: "https://www.instagram.com/reel/GHOST77/", title: "moneycoach on Instagram: hi", content: "" }];
+    const res = await env.call("POST", "/marketing/reels/formats/run", undefined, { searchWeb } as any);
+    expect(res.body.note).toContain("it is not among the latest posts of @moneycoach: add the right account's @username");
+    const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
+    expect(stored.linkOwners).toEqual({});
+  });
+
   it("asks for the @username when Meta does not say who posted a reel link", async () => {
     const env = setup({ noOembed: true });
     await env.connectInstagram();

@@ -316,6 +316,8 @@ export interface LlmProvider {
 
 export interface MarketingContext {
   db: any;
+  /** A plain web search (Tavily): page links, titles and short texts. Finds who posted a reel link. */
+  searchWeb?: (query: string) => Promise<{ url: string; title: string | null; content: string }[]>;
   /**
    * Epoch ms after which long jobs start no new step (set by the Autopilot run).
    * Supabase stops a function after about 150 s; this keeps every run inside it.
@@ -3221,6 +3223,26 @@ async function writeLeadMessages(ctx: MarketingContext, leadIds: string[], optio
 }
 
 /** Which viral sources can be searched now, and what blocks the chosen one. */
+/** Who posted a reel, from a web search for its link: "@name" or "name on Instagram" in the result for that reel. */
+async function guessReelOwner(ctx: MarketingContext, reelUrl: string): Promise<string | null> {
+  if (!ctx.searchWeb) return null;
+  const code = reelCode(reelUrl);
+  try {
+    const hits = await ctx.searchWeb(`instagram.com/reel/${code}`);
+    for (const hit of hits) {
+      if (!hit.url.includes(code)) continue;
+      const fromUrl = /instagram\.com\/([a-z0-9._]{1,30})\/(?:reel|p)\//i.exec(hit.url)?.[1];
+      const text = `${hit.title ?? ""} ${hit.content.slice(0, 300)}`;
+      const found = fromUrl ?? /\(@([a-z0-9._]{1,30})\)/i.exec(text)?.[1] ?? /^\s*@?([a-z0-9._]{1,30}) on Instagram/i.exec(hit.title ?? "")?.[1] ?? /@([a-z0-9._]{1,30})/i.exec(text)?.[1];
+      const name = found?.toLowerCase();
+      if (name && /^[a-z0-9._]{1,30}$/.test(name) && !["reel", "reels", "p", "instagram"].includes(name)) return name;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /** The short code of an Instagram post link (/reel/ABC/ and /p/ABC/ are the same post). */
 function reelCode(url: string): string {
   return /instagram\.com\/(?:[a-z0-9._]+\/)?(?:reel|reels|p)\/([A-Za-z0-9_-]+)/i.exec(url)?.[1] ?? url;
@@ -3312,6 +3334,7 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
   if (!instagramConnected && linkedReels.length) problems.push("Connect Instagram (Integrations) so the reels can learn from the Instagram reels you linked.");
   if (instagramConnected && accountLines.length && sources.length < VIRAL_RULES.studyMax) {
     const pinned = new Set<string>();
+    const guessed = new Map<string, { owner: string; url: string }>();
     const names: string[] = [];
     for (const line of accountLines) {
       const parsed = parseAccountLine(line);
@@ -3320,9 +3343,13 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
         if (!names.includes(parsed.username)) names.push(parsed.username);
         continue;
       }
-      const owner = linkOwners[parsed.reelUrl] ?? await instagramReelOwner(connectionContext(ctx), parsed.reelUrl);
+      const known = linkOwners[parsed.reelUrl] ?? await instagramReelOwner(connectionContext(ctx), parsed.reelUrl);
+      // Meta did not say: a web search for the link, confirmed below only if the reel is among that account's posts.
+      const guess = known ? null : await guessReelOwner(ctx, parsed.reelUrl);
+      const owner = known ?? guess;
       if (owner) {
-        linkOwners[parsed.reelUrl] = owner;
+        if (known) linkOwners[parsed.reelUrl] = owner;
+        else guessed.set(reelCode(parsed.reelUrl), { owner, url: parsed.reelUrl });
         pinned.add(reelCode(parsed.reelUrl));
         if (!names.includes(owner)) names.unshift(owner);
       } else {
@@ -3347,6 +3374,15 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
     }
     accountSummary = describeAccountSearch(read, missing) || null;
     const all = read.flatMap((account) => account.reels.map((reel) => ({ reel, account: account.username })));
+    // A guessed owner counts only when the reel is really among that account's posts.
+    for (const [code, guess] of guessed) {
+      const confirmed = all.some(({ reel, account }) => account === guess.owner && reelCode(reel.url) === code);
+      if (confirmed) linkOwners[guess.url] = guess.owner;
+      else {
+        pinned.delete(code);
+        problems.push(`Meta did not say which account posted ${guess.url}, and it is not among the latest posts of @${guess.owner}: add the right account's @username to the list (the name above the reel).`);
+      }
+    }
     // Reels the founder linked come first, whatever their likes; then the most-liked viral ones.
     const picks = [
       ...all.filter(({ reel }) => pinned.has(reelCode(reel.url)) && !studied.has(reel.id)).map(({ reel }) => reel),
