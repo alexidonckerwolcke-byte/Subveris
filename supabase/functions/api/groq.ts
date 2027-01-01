@@ -8,7 +8,7 @@
 export const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 /** Main model and a second one with its own daily limit (override with GROQ_MODEL / GROQ_FALLBACK_MODEL). */
 export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
-export const DEFAULT_GROQ_FALLBACK_MODEL = "llama-3.3-70b-versatile";
+export const DEFAULT_GROQ_FALLBACK_MODEL = "openai/gpt-oss-20b";
 
 export interface GroqAnswer {
   text: string | null;
