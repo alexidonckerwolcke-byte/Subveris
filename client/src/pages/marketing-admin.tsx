@@ -2413,7 +2413,7 @@ function AutopilotPanel({ userId, say, refreshAll, openTab }: { userId: string; 
             <input type="checkbox" className="mt-0.5 h-4 w-4" checked={(choice.aiVisibility ?? config.aiVisibility) === true} disabled={saveConfig.isPending} onChange={(event) => toggle("aiVisibility", event.target.checked)} />
             <span>
               <span className="font-medium">Check every week whether Google's AI cites Subveris</span>
-              <span className="block text-muted-foreground">Asks Gemini with Google Search up to 5 questions and records whether subveris.com is a source. One AI call per question, within the AI budget of a run. {data.searchReady ? "" : "Needs the GEMINI_API_KEY secret."}</span>
+              <span className="block text-muted-foreground">Asks the AI with a web search (Tavily with Groq, or Gemini with Google Search) up to 5 questions and records whether subveris.com is a source. One AI call per question, within the AI budget of a run. {data.searchReady ? "" : "Needs TAVILY_API_KEY with GROQ_API_KEY (both free), or GEMINI_API_KEY."}</span>
             </span>
           </label>
 
@@ -2756,7 +2756,7 @@ function VisibilityCard({ rows, enabled }: { rows: any[]; enabled: boolean }) {
       <CardHeader>
         <CardTitle className="text-base">AI visibility</CardTitle>
         <CardDescription>
-          Measures Google's AI answers only (Gemini with Google Search). ChatGPT, Perplexity and other assistants are not measured. {enabled ? "Checked once a week by Autopilot." : "Turned off."}
+          With Tavily and Groq it measures whether subveris.com is among the web results the AI answers from and is named in its answer; with Gemini, Google's AI answers. ChatGPT, Perplexity and other assistants are not measured. {enabled ? "Checked once a week by Autopilot." : "Turned off."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">

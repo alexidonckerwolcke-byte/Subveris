@@ -860,6 +860,15 @@ async function recordAiCall(ctx: MarketingContext, input: { purpose: string; age
  */
 export function describeAiError(error: unknown): { retry: boolean; reason: string } {
   const described = describeGeminiError(error);
+  const raw = String((error as any)?.message ?? "");
+  if (/^\[Tavily\]/.test(raw)) {
+    const status = Number(/^\[Tavily\] (\d+)/.exec(raw)?.[1]);
+    if (status === 401 || status === 403) return { retry: false, reason: "Tavily refused the API key. Check the TAVILY_API_KEY secret in Supabase." };
+    if (status === 432 || status === 433 || /credit|plan limit|usage limit/i.test(raw)) return { retry: false, reason: "Tavily's free searches for this month are used up. They come back next month (tavily.com shows the count)." };
+    if (status === 429) return { retry: true, reason: "Tavily was asked too often in a short time." };
+    if (status >= 500) return { retry: true, reason: "Tavily was busy or briefly down." };
+    return { retry: false, reason: `Tavily refused the search (${status || "error"}).` };
+  }
   // Groq errors (see groq.ts) are read the same way, with its own name and secret.
   if (!/^\[Groq\]/.test(String((error as any)?.message ?? ""))) return described;
   const message = String((error as any)?.message ?? "");
@@ -942,7 +951,7 @@ const NO_TIME_FOR_AI = "Out of time for this run, so the AI was not asked. It is
 /** Remembers for the rest of the run that Gemini cannot answer today. */
 function noteAiError(ctx: MarketingContext, error: unknown) {
   const described = describeAiError(error);
-  if (ctx.aiState && !described.retry && /daily free limit|refused the API key|model was not found/.test(described.reason)) ctx.aiState.blocked = described.reason;
+  if (ctx.aiState && !described.retry && /daily free limit|refused the API key|model was not found|searches for this month are used up/.test(described.reason)) ctx.aiState.blocked = described.reason;
 }
 
 const aiFailure = (error: unknown) => {
@@ -1006,7 +1015,7 @@ async function generatePack(ctx: MarketingContext, jobs: PackJob[], meta: { purp
 
 /** An AI call with Google Search. Counts against the same daily AI limit and cost overview. */
 async function generateResearch(ctx: MarketingContext, prompt: string, meta: { purpose: string; agent: string | null }): Promise<{ ok: true; text: string; chunks: GroundingChunk[]; queries: string[] } | { ok: false; status: number; error: string }> {
-  if (!ctx.llm?.research) return { ok: false, status: 503, error: "AI with Google Search is off: it needs GEMINI_API_KEY with quota (Groq's free plan is too small for web searches)." };
+  if (!ctx.llm?.research) return { ok: false, status: 503, error: "AI with web search is off: set TAVILY_API_KEY together with GROQ_API_KEY (both free), or GEMINI_API_KEY." };
   if (ctx.aiState?.blocked) return { ok: false, status: 503, error: `The AI was not asked: ${ctx.aiState.blocked}` };
   if (noTimeForAiCall(ctx)) return { ok: false, status: 503, error: NO_TIME_FOR_AI };
   if (!(await takeAiCall(ctx))) return { ok: false, status: 429, error: `The daily limit of ${AI_DAILY_CALL_LIMIT} AI calls is reached. Try again tomorrow.` };
@@ -1025,7 +1034,7 @@ async function generateResearch(ctx: MarketingContext, prompt: string, meta: { p
     await recordAiCall(ctx, { ...meta, status: "failed", prompt, output: null, inputTokens: null, outputTokens: 0, model: null });
     noteAiError(ctx, error);
     const message = String(error?.message || error);
-    if (/google_search|googleSearch|grounding|tool/i.test(message)) return { ok: false, status: 502, error: "Google Search is not available for this Gemini model or API key. Set the GEMINI_SEARCH_MODEL secret to a model that supports it." };
+    if (!/^\[(Groq|Tavily)\]/.test(message) && /google_search|googleSearch|grounding|tool/i.test(message)) return { ok: false, status: 502, error: "Google Search is not available for this Gemini model or API key. Set the GEMINI_SEARCH_MODEL secret to a model that supports it." };
     return { ok: false, status: 502, error: aiFailure(error) };
   }
 }
@@ -1395,7 +1404,7 @@ function creatorSearchBlocker(ctx: MarketingContext, rows: Map<string, any>, pla
       ? "Instagram is connected without permission to look up other accounts (instagram_manage_insights). Connect Instagram again (Integrations) and allow it."
       : "Connect Instagram (Integrations) with a business or creator account, so the search can check creators on Instagram."
     : !ctx.llm?.research
-      ? "The Instagram search finds profiles through Google Search with the AI, and that needs GEMINI_API_KEY."
+      ? "The Instagram search finds profiles through a web search with the AI: set TAVILY_API_KEY and GROQ_API_KEY (both free), or GEMINI_API_KEY."
       : null;
   const youtube = hasGoogleScope(rows, GOOGLE_SCOPES.youtube) ? null : "Connect Google with YouTube access (Integrations).";
   if (platforms === "instagram") return instagram ?? "Instagram is not ready.";
@@ -3831,7 +3840,7 @@ async function seoPagesNext(ctx: MarketingContext, body: any): Promise<{ status:
   if (config.hold) return skip(HELD_MESSAGE);
   if (!config.enabled) return skip("Autopilot is off.");
   if (!config.seoPages) return skip("New SEO pages are off (Marketing > Autopilot).");
-  if (!ctx.llm?.research) return skip("AI with Google Search is off: set the GEMINI_API_KEY secret in Supabase.");
+  if (!ctx.llm?.research) return skip("AI with web search is off: set TAVILY_API_KEY and GROQ_API_KEY (both free), or GEMINI_API_KEY, in Supabase.");
   const notDue = pageNotDueReason(rows, config.seoPagesPerWeek, now);
   if (notDue) return skip(notDue);
 
@@ -3857,7 +3866,7 @@ async function seoPagesNext(ctx: MarketingContext, body: any): Promise<{ status:
   const fetchImpl = ctx.fetch ?? ((input, init) => fetch(input, init));
   const raw = parseJsonObject(answer.text);
   const errors: string[] = [];
-  if (!answer.chunks.length) errors.push("Google Search returned no sources, so the steps could not be checked.");
+  if (!answer.chunks.length) errors.push("The web search returned no sources, so the steps could not be checked.");
   const resolved = await resolveGroundingUrls(answer.chunks, fetchImpl);
   const verified = await verifySources(raw?.sources, raw?.officialDomain, { urls: resolved, domains: groundingDomains(answer.chunks, resolved) }, fetchImpl);
   errors.push(...verified.errors);
@@ -4620,7 +4629,7 @@ async function goalView(ctx: MarketingContext) {
 
 /** The research desk: statistics with a source, checked on the page. One AI call. */
 async function runResearch(ctx: MarketingContext): Promise<{ status: "done" | "failed" | "skipped"; note: string; added: number }> {
-  if (!ctx.llm?.research) return { status: "skipped", note: "AI with Google Search is off: set the GEMINI_API_KEY secret.", added: 0 };
+  if (!ctx.llm?.research) return { status: "skipped", note: "AI with web search is off: set TAVILY_API_KEY and GROQ_API_KEY (both free), or GEMINI_API_KEY.", added: 0 };
   const now = nowOf(ctx);
   const stored = await readResearch(ctx.db);
   const answer = await generateResearch(ctx, buildFactResearchPrompt({ have: stored.facts.map((fact) => fact.claim), today: now.toISOString().slice(0, 10) }), { purpose: "fact_research", agent: null });

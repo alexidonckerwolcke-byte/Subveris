@@ -45,6 +45,7 @@ import { extractVerifiedBearerUserId } from "./auth.ts";
 import { openGmailToken, sealGmailToken } from "./gmail-token-store.ts";
 import { isReelVoice } from "./marketing-reels.ts";
 import { DEFAULT_GEMINI_FALLBACK_MODEL, withGeminiFallback } from "./gemini-fallback.ts";
+import { webResearch } from "./tavily.ts";
 import { DEFAULT_GROQ_FALLBACK_MODEL, DEFAULT_GROQ_MODEL, DEFAULT_GROQ_TTS_MODEL, GROQ_VOICES, groqGenerate, groqInteractions, groqSpeak, groqVoiceFor } from "./groq.ts";
 
 // A marketing AI call that takes longer is given up (the run then reports it as
@@ -81,6 +82,8 @@ const GROQ_MODEL = runtimeDeno?.env?.get("GROQ_MODEL")?.trim() || DEFAULT_GROQ_M
 const GROQ_FALLBACK_MODEL = runtimeDeno?.env?.get("GROQ_FALLBACK_MODEL")?.trim() || DEFAULT_GROQ_FALLBACK_MODEL;
 const USE_GROQ = Boolean(GROQ_API_KEY) && runtimeDeno?.env?.get("AI_TEXT_PROVIDER")?.trim().toLowerCase() !== "gemini";
 const AI_TEXT_READY = USE_GROQ || Boolean(GEMINI_API_KEY);
+// Optional: Tavily searches the web for research (free plan), and Groq writes from the results.
+const TAVILY_API_KEY = runtimeDeno?.env?.get("TAVILY_API_KEY")?.trim() ?? "";
 const GROQ_TTS_MODEL = runtimeDeno?.env?.get("GROQ_TTS_MODEL")?.trim() || DEFAULT_GROQ_TTS_MODEL;
 const GROQ_TTS_VOICE_SETTING = runtimeDeno?.env?.get("GROQ_TTS_VOICE")?.trim().toLowerCase() ?? "";
 const GROQ_TTS_VOICE = (GROQ_VOICES as readonly string[]).includes(GROQ_TTS_VOICE_SETTING) ? GROQ_TTS_VOICE_SETTING : GROQ_VOICES[0];
@@ -2357,17 +2360,33 @@ runtimeDeno?.serve?.(async (req: Request) => {
           }
         : null,
     });
-    // English voice-overs go to Groq first (free plan); Gemini is the backup when it has
-    // quota, and the only one for searches, Dutch and French voices and videos.
+    // English voice-overs go to Groq first, and research to Tavily with Groq (free plans);
+    // Gemini is the backup when it has quota, and the only one for Dutch and French voices and videos.
     function searchAndVoice() {
       const gemini = GEMINI_API_KEY ? geminiOnlyAi() : null;
       if (!USE_GROQ) return gemini ?? {};
       return {
         ...(gemini ? { watch: gemini.watch } : {}),
-        // Searches stay with Gemini: Groq's browser search reads whole pages into one
-        // request (over a million tokens for one search), far past the free plan's
-        // 200,000 tokens a day, and it would use up the day's budget for the texts.
-        ...(gemini ? { research: gemini.research } : {}),
+        // Searches: Tavily finds the pages and Groq writes from short pieces of them
+        // (a few thousand tokens). Never Groq's own browser search: it read whole pages
+        // into one request (over a million tokens), far past the free plan.
+        ...(TAVILY_API_KEY
+          ? {
+            research: async (prompt: string) => {
+              const write = async (text: string, options?: { json?: boolean }) => {
+                const { result } = await withGeminiFallback(GROQ_MODEL, GROQ_FALLBACK_MODEL, (model) => withTimeout(groqGenerate(fetch, GROQ_API_KEY, model, text, options), GEMINI_CALL_TIMEOUT_MS, "The AI"));
+                return result;
+              };
+              try {
+                return await webResearch(fetch, TAVILY_API_KEY, write, prompt);
+              } catch (error) {
+                if (!gemini) throw error;
+                console.warn("[Tavily] Research failed; asking Gemini instead.");
+                return await gemini.research(prompt).catch(() => { throw error; });
+              }
+            },
+          }
+          : gemini ? { research: gemini.research } : {}),
         speak: async (text: string, language: string, voice?: string) => {
           if (language !== "en") {
             if (gemini) return await gemini.speak(text, language, voice);
