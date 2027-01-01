@@ -271,7 +271,7 @@ describe("studying viral videos", () => {
 });
 
 describe("viral reels from Instagram", () => {
-  it("finds the top reels of two hashtags and saves their formats from caption and likes", async () => {
+  it("finds the top reels of the week's hashtags and saves their formats from caption and likes", async () => {
     const env = setup({ watch: true });
     await env.connectInstagram();
     const page = await env.call("GET", "/marketing/reels/formats");
@@ -280,7 +280,8 @@ describe("viral reels from Instagram", () => {
     expect(res.body.status).toBe("done");
     expect(res.body.note).toContain("from their captions and notes");
     expect(res.body.note).toContain("(184k likes)");
-    expect(env.calls.filter((item) => item.url.includes("/ig_hashtag_search"))).toHaveLength(2);
+    // Fewer than 3 viral reels in the sample, so it tries up to 4 hashtags (Instagram allows 30 a week).
+    expect(env.calls.filter((item) => item.url.includes("/ig_hashtag_search"))).toHaveLength(4);
     expect(env.calls.some((item) => item.url.includes("youtube"))).toBe(false);
     // No video goes to the AI for Instagram; the caption does.
     expect(env.watched).toHaveLength(0);
@@ -307,5 +308,16 @@ describe("viral reels from Instagram", () => {
     const env = setup();
     const res = await env.call("POST", "/marketing/reels/formats/run");
     expect(res.body).toMatchObject({ status: "skipped", note: expect.stringContaining("Connect Instagram") });
+  });
+});
+
+import { describeInstagramSearch } from "../supabase/functions/api/marketing-viral";
+
+describe("An empty Instagram week says why", () => {
+  const reel = (id: string, likes: number, isVideo = true) => ({ id, url: `https://www.instagram.com/reel/${id}/`, caption: "c", likes, comments: 1, isVideo, timestamp: null } as any);
+  it("counts posts, reels, hidden likes and the best like count", () => {
+    expect(describeInstagramSearch(["personalfinance", "budgettips"], [reel("a", 1200), reel("b", 0), reel("c", 90000, false)]))
+      .toBe("Instagram returned 3 top posts for #personalfinance, #budgettips: 2 reels, 1 with hidden likes, the most-liked reel had 1,200 likes (a viral reel needs 5,000).");
+    expect(describeInstagramSearch(["x"], [])).toBe("Instagram returned no posts for #x.");
   });
 });

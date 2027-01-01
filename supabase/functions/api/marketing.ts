@@ -281,7 +281,7 @@ import {
 } from "./marketing-seo-pages.ts";
 import { CHANNEL_GUIDES, CHANNEL_LABELS, isSocialChannel, type SocialChannel, tiktokSlides } from "./marketing-social.ts";
 import { buildPackPrompt, chunk, EMAILS_PER_CALL, type PackJob, parsePackAnswer } from "./marketing-pack.ts";
-import { buildViralFormatPrompt, type FormatSource, formatGuide, type InstagramReel, mergeFormats, nextFormat, parseViralFormats, pickInstagramReels, pickViralVideos, platformOf, proofOf, readStoredReels, splitExample, VIRAL_DEFAULT_QUERIES, VIRAL_HASHTAGS, VIRAL_RULES, type ViralFormat, type ViralVideo, youTubeId } from "./marketing-viral.ts";
+import { buildViralFormatPrompt, describeInstagramSearch, type FormatSource, formatGuide, type InstagramReel, mergeFormats, nextFormat, parseViralFormats, pickInstagramReels, pickViralVideos, platformOf, proofOf, readStoredReels, splitExample, VIRAL_DEFAULT_QUERIES, VIRAL_HASHTAGS, VIRAL_RULES, type ViralFormat, type ViralVideo, youTubeId } from "./marketing-viral.ts";
 
 type Json = (body: unknown, init?: ResponseInit) => Response;
 
@@ -3282,19 +3282,25 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
   }
   const week = Math.floor(now.getTime() / (7 * 86_400_000));
   let searched = 0;
+  let instagramSummary: string | null = null;
   // Instagram: the top reels of two hashtags a week, a different two each week.
   if (available.instagram && sources.length < VIRAL_RULES.studyMax) {
     const tags = Array.from({ length: VIRAL_RULES.hashtagsPerWeek }, (_, offset) => VIRAL_HASHTAGS[(week * VIRAL_RULES.hashtagsPerWeek + offset) % VIRAL_HASHTAGS.length]);
     const found: InstagramReel[] = [];
+    const asked: string[] = [];
     for (const tag of tags) {
+      // Stop once enough viral reels are found: each hashtag counts toward Instagram's 30 a week.
+      if (pickInstagramReels(found, studied, VIRAL_RULES.studyMax - sources.length).length >= VIRAL_RULES.studyMax - sources.length) break;
       try {
         found.push(...await searchInstagramHashtagReels(connectionContext(ctx), tag));
+        asked.push(tag);
         searched++;
       } catch (error) {
         problems.push(error instanceof ConnectionError ? error.message : "The Instagram hashtag search failed.");
         break;
       }
     }
+    if (asked.length) instagramSummary = describeInstagramSearch(asked, found);
     for (const reel of pickInstagramReels(found, studied, VIRAL_RULES.studyMax - sources.length)) {
       const caption = reel.caption.replace(/\s+/g, " ").trim();
       sources.push({ id: reel.id, url: reel.url, title: caption.slice(0, 80) || "Instagram reel", views: null, likes: reel.likes, platform: "instagram", about: `Caption: ${caption.slice(0, 400)} · ${reel.comments.toLocaleString("en")} comments`, video: false });
@@ -3322,7 +3328,7 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
   const save = async (formats: ViralFormat[], problem: string | null) => writeConfig(ctx, "reels", { formats, checkedAt: now.toISOString(), studiedExamples: [...new Set([...stored.studiedExamples, ...examples])].slice(-40), problem } as unknown as Record<string, unknown>);
   if (!sources.length) {
     await save(stored.formats, problems[0] ?? null);
-    return { status: "skipped", note: problems[0] ?? (searched ? `No new viral reels found this week; the reels keep using the ${stored.formats.length} formats they have.` : available.blocker ?? "Nothing to study."), added: [] };
+    return { status: "skipped", note: problems[0] ?? (searched ? `No new viral reels found this week; the reels keep using the ${stored.formats.length} formats they have.${instagramSummary ? ` ${instagramSummary}` : ""}` : available.blocker ?? "Nothing to study."), added: [] };
   }
   // Watch the YouTube videos; the rest (and everything when watching fails) from captions, titles and notes.
   const videos = sources.filter((source) => source.video).map((source) => source.url);

@@ -22,8 +22,8 @@ export const VIRAL_RULES = {
   minViews: 50_000,
   /** Likes an Instagram reel needs (Instagram gives apps no view counts). */
   minLikes: 5_000,
-  /** Hashtags searched a week (Instagram allows 30 different ones per 7 days). */
-  hashtagsPerWeek: 2,
+  /** Hashtags searched a week at most, stopping once enough reels are found (Instagram allows 30 different ones per 7 days). */
+  hashtagsPerWeek: 4,
   /** How far back the search looks. */
   days: 180,
   /** Videos studied per run (one AI call watches them all). */
@@ -73,6 +73,19 @@ export function pickInstagramReels(reels: InstagramReel[], studied: Set<string>,
     .filter((reel) => !studied.has(reel.id) && !seen.has(reel.id) && seen.add(reel.id))
     .sort((a, b) => b.likes - a.likes)
     .slice(0, max);
+}
+
+/** What Instagram returned for the hashtags, so an empty week can say why. */
+export function describeInstagramSearch(tags: string[], reels: InstagramReel[]): string {
+  const videos = reels.filter((reel) => reel.isVideo);
+  const hidden = videos.filter((reel) => !reel.likes).length;
+  const best = videos.reduce((top, reel) => Math.max(top, reel.likes), 0);
+  const list = tags.map((tag) => `#${tag}`).join(", ");
+  if (!reels.length) return `Instagram returned no posts for ${list}.`;
+  const parts = [`Instagram returned ${reels.length} top ${reels.length === 1 ? "post" : "posts"} for ${list}: ${videos.length} ${videos.length === 1 ? "reel" : "reels"}`];
+  if (hidden) parts.push(`${hidden} with hidden likes`);
+  if (best) parts.push(`the most-liked reel had ${best.toLocaleString("en")} likes (a viral reel needs ${VIRAL_RULES.minLikes.toLocaleString("en")})`);
+  return `${parts.join(", ")}.`;
 }
 
 export interface ViralVideo {
