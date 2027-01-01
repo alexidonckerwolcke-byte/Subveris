@@ -1495,6 +1495,16 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
   const topics = new Map<string, string>();
   const failedTopics: string[] = [];
   let failed: string | null = null;
+  // Accounts a run found but had no time left to look up: checked first, before any new search.
+  const creatorsRaw = await readConfig(ctx.db, "creators");
+  const waitingSince = typeof creatorsRaw.waitingSince === "string" ? Date.parse(creatorsRaw.waitingSince) : NaN;
+  const fresh = Number.isFinite(waitingSince) && nowOf(ctx).getTime() - waitingSince < 7 * DAY_MS;
+  const waiting = fresh && Array.isArray(creatorsRaw.waiting) ? creatorsRaw.waiting : [];
+  for (const item of waiting.slice(0, INSTAGRAM_SCAN_MAX_LOOKUPS)) {
+    const handle = typeof item?.handle === "string" ? item.handle.toLowerCase() : "";
+    if (/^[a-z0-9._]{1,30}$/.test(handle) && !topics.has(handle)) topics.set(handle, typeof item?.topic === "string" ? item.topic.slice(0, 80) : "");
+  }
+  const fromEarlier = topics.size;
   // Autopilot searches a few topics per run, a different few each day.
   let queries = config.queries;
   if (maxTopics !== undefined && maxTopics < queries.length) {
@@ -1502,7 +1512,8 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
     queries = [...queries.slice(start), ...queries.slice(0, start)].slice(0, Math.max(0, maxTopics));
   }
   for (const query of queries) {
-    if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS || outOfTime(ctx)) break;
+    // Enough accounts waiting already: look them up now, search again next run.
+    if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS || fromEarlier >= INSTAGRAM_SCAN_PER_TOPIC || outOfTime(ctx)) break;
     const answer = await generateResearch(ctx, buildInstagramDiscoveryPrompt(query, config.region, config.language, { min: config.minSubscribers, max: config.maxSubscribers }, examples), { purpose: "instagram_creator_search", agent: "influencer" });
     if (!answer.ok) {
       failedTopics.push(query);
@@ -1532,8 +1543,14 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
   });
   const count = (status: string) => results.filter((item) => item.status === status).length;
   const lookupError = results.find((item) => item.status === "error")?.error ?? null;
+  // What this run could not look up (out of time or enough added) waits for the next run, a week at most.
+  const checkedHandles = new Set(results.map((item) => item.handle));
+  const left = Array.from(topics.entries()).filter(([handle]) => !checkedHandles.has(handle)).slice(0, INSTAGRAM_SCAN_MAX_LOOKUPS * 2).map(([handle, topic]) => ({ handle, topic }));
+  if (left.length || Array.isArray(creatorsRaw.waiting) && creatorsRaw.waiting.length) await writeConfig(ctx, "creators", { ...creatorsRaw, waiting: left, waitingSince: left.length ? (waiting.length ? creatorsRaw.waitingSince : nowOf(ctx).toISOString()) : null });
   return {
     found: topics.size,
+    fromEarlierRun: fromEarlier,
+    waiting: left.length,
     checked: results.length,
     added: count("added"),
     withEmail: results.filter((item) => item.status === "added" && item.email).length,
@@ -2352,7 +2369,7 @@ const ADVICE_WINDOW_DAYS = 30;
 const CAMPAIGN_LOOKBACK_DAYS = 120;
 const ATTRIBUTION_MAX_DAYS = 30;
 
-type ConfigKey = "weekly_report" | "ai_prices" | "autopilot" | "voice" | "strategy" | "goal" | "research" | "reels";
+type ConfigKey = "weekly_report" | "ai_prices" | "autopilot" | "voice" | "strategy" | "goal" | "research" | "reels" | "creators";
 
 async function readConfig(db: any, key: ConfigKey): Promise<Record<string, unknown>> {
   const { data, error } = await db.from("marketing_config").select("value").eq("key", key).maybeSingle();

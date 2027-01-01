@@ -548,6 +548,34 @@ describe("staying inside Supabase's time limit", () => {
     }
   });
 
+  it("keeps the accounts a slow search found for the next run when this run runs out of time", async () => {
+    let deadline = 0;
+    const research = vi.fn(async () => {
+      // The search itself used up the run's time.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return { text: "https://www.instagram.com/budgetwithlisa/", chunks: [], queries: [] };
+    });
+    const llm = { name: "test", generate: async () => JSON.stringify({ verdicts: [{ handle: "budgetwithlisa", fit: "good", why: "budget tips" }] }), research } as any;
+    const env = setup({ ctx: { llm } });
+    env.tables.marketing_integrations.push({
+      provider: "instagram", status: "connected", account_id: "1784", account_label: "@subveris",
+      scopes: ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list"],
+      metadata: { pageId: "111", username: "subveris" },
+      access_token_encrypted: await encryptToken("ig-page-token", TOKEN_KEY), refresh_token_encrypted: await encryptToken("ig-user-token", TOKEN_KEY), token_expires_at: null,
+    });
+    await env.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "is chatgpt plus worth it", region: "", minSubscribers: "1000", maxSubscribers: "250000" });
+    deadline = Date.now() + 10;
+    const first = await env.call("POST", "/marketing/agents/run", { agent: "influencer" }, { deadline });
+    expect(first.body.run.summary.instagram).toMatchObject({ found: 1, checked: 0, waiting: 1 });
+    expect(env.tables.marketing_config.find((row: any) => row.key === "creators").value.waiting).toEqual([{ handle: "budgetwithlisa", topic: "is chatgpt plus worth it" }]);
+    // Next run, with time: the waiting account is looked up first.
+    const second = await env.call("POST", "/marketing/agents/run", { agent: "influencer" }, { deadline: null });
+    expect(second.body.run.summary.instagram).toMatchObject({ fromEarlierRun: 1, waiting: 0 });
+    expect(second.body.run.summary.instagram.checked).toBeGreaterThan(0);
+    expect(env.sent.some((item) => decodeURIComponent(item.url).includes("business_discovery.username(budgetwithlisa)"))).toBe(true);
+    expect(env.tables.marketing_config.find((row: any) => row.key === "creators").value.waiting).toEqual([]);
+  });
+
   it("skips the Instagram search when the run has no time left", async () => {
     const research = vi.fn(async () => ({ text: "https://www.instagram.com/budgetwithlisa/", chunks: [], queries: [] }));
     const env = setup({ ctx: { deadline: Date.now() - 1, llm: { name: "test", generate: async () => "x", research } as any } });
