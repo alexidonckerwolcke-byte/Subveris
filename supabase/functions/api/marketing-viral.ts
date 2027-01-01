@@ -384,7 +384,7 @@ export function formatGuide(format: ViralFormat): string {
     format.pacing ? `- Pacing: ${format.pacing}` : "",
     format.tone ? `- Narrator: ${format.tone}. Write the voice lines so they sound like that.` : "",
     format.whyItWorks ? `- Why it works: ${format.whyItWorks}` : "",
-    format.idea ? `- A Subveris idea for it (use it or a better one on today's topic): ${format.idea}` : "",
+    format.idea ? `- A Subveris idea for it (use it or a better one on today's topic; it may name a feature, number or comparison Subveris does not have: keep only what the facts above say): ${format.idea}` : "",
     "Never copy lines, jokes or names from the original and never mention it; the same kind of line, in your words, with Subveris facts. The facts rules above still apply.",
   ].filter(Boolean).join("\n");
 }

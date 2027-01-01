@@ -394,6 +394,21 @@ describe("Instagram accounts to learn from", () => {
     expect(stored.linkOwners).toEqual({ "https://www.instagram.com/reel/PIN123/": "moneycoach" });
   });
 
+  it("finds a reel link among the posts of an account in the list when Meta does not say who posted it", async () => {
+    const env = setup({ noOembed: true });
+    await env.connectInstagram();
+    await env.call("POST", "/marketing/autopilot/config", { viralAccounts: ["@moneycoach"], reelExamples: ["https://www.instagram.com/reel/PIN123/"] });
+    const res = await env.call("POST", "/marketing/reels/formats/run");
+    expect(res.body.note).not.toContain("Meta did not say");
+    const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
+    expect(stored.formats[0].source.url).toBe("https://www.instagram.com/reel/PIN123/");
+    expect(stored.linkOwners).toEqual({ "https://www.instagram.com/reel/PIN123/": "moneycoach" });
+    // Not among the account's posts: said plainly, with the account it looked at.
+    await env.call("POST", "/marketing/autopilot/config", { reelExamples: ["https://www.instagram.com/reel/GONE42/"] });
+    const other = await env.call("POST", "/marketing/reels/formats/run");
+    expect(other.body.note).toContain("it is not among the latest 50 posts of @moneycoach");
+  });
+
   it("refuses a guessed account whose posts do not include the reel", async () => {
     const env = setup({ noOembed: true });
     await env.connectInstagram();

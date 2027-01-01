@@ -3338,6 +3338,7 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
   if (instagramConnected && accountLines.length && sources.length < VIRAL_RULES.studyMax) {
     const pinned = new Set<string>();
     const guessed = new Map<string, { owner: string; url: string }>();
+    const unknown: string[] = [];
     const names: string[] = [];
     for (const line of accountLines) {
       const parsed = parseAccountLine(line);
@@ -3356,7 +3357,7 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
         pinned.add(reelCode(parsed.reelUrl));
         if (!names.includes(owner)) names.unshift(owner);
       } else {
-        problems.push(`Meta did not say which account posted ${parsed.reelUrl}: add that account's @username to the list (the name above the reel).`);
+        unknown.push(parsed.reelUrl);
       }
     }
     // A different set of accounts each week when there are more than fit in one run.
@@ -3377,6 +3378,18 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
     }
     accountSummary = describeAccountSearch(read, missing) || null;
     const all = read.flatMap((account) => account.reels.map((reel) => ({ reel, account: account.username })));
+    // A link nobody named: it may be among the posts of an account in the list.
+    for (const url of unknown) {
+      const found = all.find(({ reel }) => reelCode(reel.url) === reelCode(url));
+      if (found) {
+        linkOwners[url] = found.account;
+        pinned.add(reelCode(url));
+      } else {
+        problems.push(read.length
+          ? `Meta did not say which account posted ${url}, and it is not among the latest 50 posts of ${read.map((account) => `@${account.username}`).join(", ")}: add the @username of the account behind it (the name above the reel).`
+          : `Meta did not say which account posted ${url}: add that account's @username to the list (the name above the reel).`);
+      }
+    }
     // A guessed owner counts only when the reel is really among that account's posts.
     for (const [code, guess] of guessed) {
       const confirmed = all.some(({ reel, account }) => account === guess.owner && reelCode(reel.url) === code);
