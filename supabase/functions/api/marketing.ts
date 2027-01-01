@@ -1593,6 +1593,9 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
     added: count("added"),
     withEmail: results.filter((item) => item.status === "added" && item.email).length,
     outOfRange: count("out_of_range"),
+    // Which side of the follower range they fell on, so the range can be set well.
+    tooSmall: results.filter((item) => item.status === "out_of_range" && typeof item.followers === "number" && item.followers < (config.minSubscribers ?? 0)).length,
+    tooBig: results.filter((item) => item.status === "out_of_range" && typeof item.followers === "number" && item.followers > (config.maxSubscribers ?? Infinity)).length,
     inactive: count("inactive"),
     offTopic: count("off_topic"),
     otherLanguage: count("other_language"),
@@ -2180,7 +2183,7 @@ async function lookupInstagramCreators(
   options: { range?: { min: number; max: number }; topics?: Map<string, string>; maxAdded?: number; agent?: string; language?: string; minLikes?: number } = {},
 ) {
   type Status = "added" | "exists" | "not_found" | "out_of_range" | "inactive" | "off_topic" | "other_language" | "low_likes" | "ai_rejected" | "error";
-  const results: Array<{ handle: string; status: Status; leadId?: string; email?: boolean; error?: string }> = [];
+  const results: Array<{ handle: string; status: Status; leadId?: string; email?: boolean; error?: string; followers?: number | null }> = [];
   const automatic = Boolean(options.range);
   let added = 0;
   const { data: known, error } = await ctx.db.from("marketing_leads").select("id, platform, handle, email");
@@ -2259,7 +2262,7 @@ async function lookupInstagramCreators(
     }
     // Unknown follower counts are left out.
     if (found.followers === null || found.followers < options.range!.min || found.followers > options.range!.max) {
-      results.push({ handle, status: "out_of_range" });
+      results.push({ handle, status: "out_of_range", followers: found.followers });
       continue;
     }
     if (!creatorActive(found.lastPostAt, nowOf(ctx)) || (found.mediaCount !== null && found.mediaCount < CREATOR_FIT_RULES.minPosts)) {
