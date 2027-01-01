@@ -1399,7 +1399,13 @@ export async function runSeoAgent(ctx: MarketingContext, trigger: "admin" | "sch
 }
 
 /** At most this many Instagram usernames are checked per creator search (each is one Business Discovery call). */
-export const INSTAGRAM_SCAN_MAX_LOOKUPS = 15;
+export const INSTAGRAM_SCAN_MAX_LOOKUPS = 30;
+/** Accounts found but not looked up yet, kept for the next runs. */
+const INSTAGRAM_QUEUE_MAX = 200;
+/** An account that did not fit is not looked up again for this long. */
+const INSTAGRAM_SEEN_DAYS = 60;
+/** Accounts in the list (and creators already found) whose posts are read for the creators they mention, per run. */
+const INSTAGRAM_SEEDS_PER_RUN = 3;
 const INSTAGRAM_SCAN_PER_TOPIC = 6;
 
 /** Why the creator search cannot run on the chosen platforms, in words the founder can act on. */
@@ -1484,6 +1490,26 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
 }
 
 /** Gemini with Google Search finds public Instagram profiles per topic; each one is checked through Instagram's own API. */
+/** Broader searches besides the founder's topics, three a day in turn. */
+const INSTAGRAM_NICHE_SEARCHES: Record<string, string[]> = {
+  en: ["personal finance tips", "budgeting tips", "save money tips", "frugal living", "money saving hacks", "side hustle ideas", "AI tools for productivity", "best apps to save money", "financial freedom tips", "budget with me", "cancel subscriptions", "money mistakes", "student budget", "family budget", "ChatGPT tips"],
+  nl: ["geld besparen tips", "budgetteren", "persoonlijke financiën", "sparen tips", "abonnementen opzeggen", "besparen gezin", "financieel vrij", "AI tools tips"],
+  fr: ["conseils argent", "budget astuces", "économiser de l'argent", "finances personnelles", "résilier abonnements", "outils IA astuces"],
+  de: ["Geld sparen Tipps", "Budget planen", "Finanzen Tipps", "Abos kündigen", "KI Tools Tipps"],
+};
+
+/** Accounts named with @ in captions (collaborations, shout-outs), without the account itself. */
+export function instagramMentions(captions: string[], self: string): string[] {
+  const found: string[] = [];
+  for (const caption of captions) {
+    for (const match of caption.matchAll(/(?:^|[^A-Za-z0-9._@])@([A-Za-z0-9._]{2,30})/g)) {
+      const handle = match[1].toLowerCase().replace(/\.+$/, "");
+      if (handle !== self && !found.includes(handle) && !["instagram", "threads", "facebook", "tiktok", "youtube"].includes(handle)) found.push(handle);
+    }
+  }
+  return found;
+}
+
 /** Words added to an instagram.com search so it finds people who make content, in the search's language. */
 const INSTAGRAM_SEARCH_WORDS: Record<string, string> = { en: "creator", nl: "creator tips", fr: "créateur conseils", de: "Creator Tipps" };
 
@@ -1524,24 +1550,61 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
     if (/^[a-z0-9._]{1,30}$/.test(handle) && !topics.has(handle)) topics.set(handle, typeof item?.topic === "string" ? item.topic.slice(0, 80) : "");
   }
   const fromEarlier = topics.size;
+  // Accounts that did not fit (too small, too big, personal, off topic...) are not looked up again for 60 days.
+  const seen: Record<string, string> = creatorsRaw.seen && typeof creatorsRaw.seen === "object" ? { ...(creatorsRaw.seen as Record<string, string>) } : {};
+  const isSeen = (handle: string) => {
+    const at = Date.parse(seen[handle] ?? "");
+    return Number.isFinite(at) && nowOf(ctx).getTime() - at < INSTAGRAM_SEEN_DAYS * DAY_MS;
+  };
+  const { data: knownLeads } = await ctx.db.from("marketing_leads").select("handle, platform, status, created_at").eq("platform", "instagram");
+  const known = new Set((knownLeads ?? []).map((row: any) => String(row.handle ?? "").replace(/^@/, "").toLowerCase()).filter(Boolean));
+  const sources = { examples: 0, mentions: 0, search: 0 };
+  const knownSkipped = new Set<string>();
+  const addCandidate = (handle: string, topic: string, source: keyof typeof sources) => {
+    const clean = handle.toLowerCase().replace(/\.+$/, "");
+    if (known.has(clean)) knownSkipped.add(clean);
+    if (!/^[a-z0-9._]{1,30}$/.test(clean) || topics.has(clean) || known.has(clean) || isSeen(clean) || topics.size >= INSTAGRAM_QUEUE_MAX) return false;
+    topics.set(clean, topic);
+    sources[source]++;
+    return true;
+  };
+  // 1. The accounts in the list are creators to check themselves.
+  for (const name of examples) addCandidate(name, "like your example accounts", "examples");
+  // 2. The creators those accounts (and creators already found) mention or work with in their posts.
+  if (!outOfTime(ctx)) {
+    const found = (knownLeads ?? []).filter((row: any) => row.status !== "lost").sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))).map((row: any) => String(row.handle ?? "").replace(/^@/, "").toLowerCase()).filter(Boolean);
+    const seeds = Array.from(new Set([...examples, ...found.slice(0, 20)]));
+    const start = seeds.length > INSTAGRAM_SEEDS_PER_RUN ? Math.floor(nowOf(ctx).getTime() / DAY_MS) * INSTAGRAM_SEEDS_PER_RUN % seeds.length : 0;
+    for (const seed of [...seeds.slice(start), ...seeds.slice(0, start)].slice(0, INSTAGRAM_SEEDS_PER_RUN)) {
+      if (outOfTime(ctx)) break;
+      try {
+        const account = await instagramAccountReels(connectionContext(ctx), seed);
+        for (const handle of instagramMentions(account?.reels.map((reel) => reel.caption) ?? [], seed)) addCandidate(handle, `mentioned by @${seed}`, "mentions");
+      } catch (error) {
+        if (!(error instanceof ConnectionError)) throw error;
+        break;
+      }
+    }
+  }
   // Autopilot searches a few topics per run, a different few each day.
   let queries = config.queries;
   if (maxTopics !== undefined && maxTopics < queries.length) {
     const start = Math.floor(nowOf(ctx).getTime() / DAY_MS) % queries.length;
     queries = [...queries.slice(start), ...queries.slice(0, start)].slice(0, Math.max(0, maxTopics));
   }
+  // 3. Besides the founder's topics, a few broader phrasings each day, so the search is not stuck on the same words.
+  const broader = INSTAGRAM_NICHE_SEARCHES[config.language] ?? INSTAGRAM_NICHE_SEARCHES.en;
+  const day = Math.floor(nowOf(ctx).getTime() / DAY_MS);
+  queries = Array.from(new Set([...queries, ...[0, 1, 2].map((i) => broader[(day * 3 + i) % broader.length])]));
   for (const query of queries) {
     // Enough accounts waiting already: look them up now, search again next run.
-    if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS || fromEarlier >= INSTAGRAM_SCAN_PER_TOPIC || outOfTime(ctx)) break;
+    if (topics.size >= INSTAGRAM_QUEUE_MAX || outOfTime(ctx)) break;
     // A web search on instagram.com itself: its results are the profiles and reels, with the account in the link.
     if (ctx.searchWeb) {
       try {
         const hits = await ctx.searchWeb(`${query} ${INSTAGRAM_SEARCH_WORDS[config.language] ?? "creator"}`, { domains: ["instagram.com"], max: 15 });
-        const handles = instagramHandlesFromHits(hits, INSTAGRAM_SCAN_PER_TOPIC, examples);
-        for (const handle of handles) {
-          if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS) break;
-          if (!topics.has(handle)) topics.set(handle, query);
-        }
+        const handles = instagramHandlesFromHits(hits, 15);
+        for (const handle of handles) addCandidate(handle, query, "search");
         if (handles.length) continue;
       } catch (error) {
         // Searches used up or refused: the AI search below still runs.
@@ -1565,13 +1628,10 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
     // Profile links in the answer, and in the search results Google returned for it.
     const resolved = answer.chunks.length ? await resolveGroundingUrls(answer.chunks, ctx.fetch ?? ((input, init) => fetch(input, init)), 10) : [];
     const handles = instagramHandlesFromText([answer.text, ...resolved].join("\n"), INSTAGRAM_SCAN_PER_TOPIC);
-    for (const handle of handles) {
-      if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS) break;
-      if (!topics.has(handle)) topics.set(handle, query);
-    }
+    for (const handle of handles) addCandidate(handle, query, "search");
   }
-  if (!topics.size) return { found: 0, checked: 0, added: 0, withEmail: 0, outOfRange: 0, notCreatorAccounts: 0, alreadyLeads: 0, failedTopics, failed: failed ?? (failedTopics.length ? "The Instagram search failed." : null) };
-  const results = await lookupInstagramCreators(ctx, Array.from(topics.keys()), {
+  if (!topics.size) return { found: 0, checked: 0, added: 0, withEmail: 0, outOfRange: 0, notCreatorAccounts: 0, alreadyLeads: knownSkipped.size, failedTopics, failed: failed ?? (failedTopics.length ? "The Instagram search failed." : null) };
+  const results = await lookupInstagramCreators(ctx, Array.from(topics.keys()).slice(0, INSTAGRAM_SCAN_MAX_LOOKUPS), {
     range: { min: config.minSubscribers, max: config.maxSubscribers },
     topics,
     maxAdded: remaining,
@@ -1583,11 +1643,17 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
   const lookupError = results.find((item) => item.status === "error")?.error ?? null;
   // What this run could not look up (out of time or enough added) waits for the next run, a week at most.
   const checkedHandles = new Set(results.map((item) => item.handle));
-  const left = Array.from(topics.entries()).filter(([handle]) => !checkedHandles.has(handle)).slice(0, INSTAGRAM_SCAN_MAX_LOOKUPS * 2).map(([handle, topic]) => ({ handle, topic }));
-  if (left.length || Array.isArray(creatorsRaw.waiting) && creatorsRaw.waiting.length) await writeConfig(ctx, "creators", { ...creatorsRaw, waiting: left, waitingSince: left.length ? (waiting.length ? creatorsRaw.waitingSince : nowOf(ctx).toISOString()) : null });
+  const left = Array.from(topics.entries()).filter(([handle]) => !checkedHandles.has(handle)).slice(0, INSTAGRAM_QUEUE_MAX).map(([handle, topic]) => ({ handle, topic }));
+  for (const item of results) if (!["added", "exists", "error"].includes(item.status)) seen[item.handle] = nowOf(ctx).toISOString();
+  // The newest 2,000 are remembered.
+  const seenKept = Object.fromEntries(Object.entries(seen).filter(([handle]) => isSeen(handle)).sort((a, b) => b[1].localeCompare(a[1])).slice(0, 2000));
+  await writeConfig(ctx, "creators", { ...creatorsRaw, waiting: left, waitingSince: left.length ? (waiting.length ? creatorsRaw.waitingSince : nowOf(ctx).toISOString()) : null, seen: seenKept });
   return {
     found: topics.size,
     fromEarlierRun: fromEarlier,
+    fromExamples: sources.examples,
+    fromMentions: sources.mentions,
+    fromSearch: sources.search,
     waiting: left.length,
     checked: results.length,
     added: count("added"),
@@ -1603,7 +1669,7 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
     aiRejected: count("ai_rejected"),
     leadIds: results.filter((item) => item.status === "added" && item.leadId).map((item) => String(item.leadId)),
     notCreatorAccounts: count("not_found"),
-    alreadyLeads: count("exists"),
+    alreadyLeads: count("exists") + knownSkipped.size,
     failedTopics,
     failed: lookupError && !count("added") ? lookupError : failed,
   };
@@ -2212,7 +2278,7 @@ async function lookupInstagramCreators(
       source: "instagram_api",
       lawfulBasis: "legitimate_interest",
       notes: [
-        `${topic ? `Found by the creator search on Google for "${topic}", then checked on Instagram. ` : ""}Looked up on Instagram (@${found.username}${found.mediaCount !== null ? `, ${found.mediaCount} posts` : ""}).`,
+        `${topic ? /^(mentioned by|like your)/.test(topic) ? `Found by the creator search: ${topic}, then checked on Instagram. ` : `Found by the creator search on the web for "${topic}", then checked on Instagram. ` : ""}Looked up on Instagram (@${found.username}${found.mediaCount !== null ? `, ${found.mediaCount} posts` : ""}).`,
         fit.matched.length ? `Fits because their bio and recent posts mention: ${fit.matched.join(", ")}.` : null,
         found.lastPostAt ? `Newest post: ${found.lastPostAt.slice(0, 10)}.` : null,
         likes !== null ? `About ${likes.toLocaleString("en")} likes per recent post.` : automatic ? "They hide their likes." : null,

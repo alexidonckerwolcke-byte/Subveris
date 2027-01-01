@@ -56,6 +56,9 @@ function setup(options: { answers?: string[]; aiCallsLeft?: number; ctx?: Partia
     if (discovery) {
       const fields = new URLSearchParams(discovery[1]).get("fields") ?? "";
       const name = fields.match(/business_discovery\.username\(([^)]+)\)/)?.[1];
+      if (name === "seedcoach") {
+        return jsonResponse({ business_discovery: { username: "seedcoach", name: "Seed", biography: "Budget coach", followers_count: 90000, media_count: 200, media: { data: [{ id: "s1", permalink: "https://www.instagram.com/reel/S1/", media_type: "VIDEO", timestamp: new Date(Date.now() - 2 * 86_400_000).toISOString(), caption: "Collab with @budgetwithlisa and @Tiny.Saver. Follow @seedcoach!", like_count: 5000 }] } }, id: "1784" });
+      }
       if (name === "budgetwithlisa") {
         return jsonResponse({ business_discovery: { username: "budgetwithlisa", name: "Lisa | Budget tips", biography: "Money tips for families 💸 Business: lisa.collabs@example.org", website: "https://lisa.example", followers_count: 48200, media_count: 310, media: { data: [{ timestamp: new Date(Date.now() - 5 * 86_400_000).toISOString(), caption: "I cut my subscriptions: Netflix, Spotify and ChatGPT Plus", like_count: lisaLikes }, { timestamp: new Date(Date.now() - 12 * 86_400_000).toISOString(), caption: "Budgeting for a family of four", like_count: lisaLikes }] } }, id: "1784" });
       }
@@ -422,14 +425,15 @@ describe("Instagram creator search (Google Search, then Instagram's API)", () =>
     const res = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
     expect(res.status).toBe(200);
     expect(res.body.run.status).toBe("ok");
-    expect(prompts).toHaveLength(1);
+    // The founder's topic, then three broader searches of the day.
+    expect(prompts).toHaveLength(4);
     expect(prompts[0]).toContain("is chatgpt plus worth it");
     const summary = res.body.run.summary;
     expect(summary.youtube).toBeUndefined(); // Google is not connected: only Instagram ran
     expect(summary.instagram).toMatchObject({ found: 2, added: 1, withEmail: 1, notCreatorAccounts: 1 });
     const lead = env.tables.marketing_leads.find((row: any) => row.platform === "instagram");
     expect(lead).toMatchObject({ handle: "@budgetwithlisa", email: "lisa.collabs@example.org", source: "instagram_api", topics: expect.arrayContaining(["chatgpt"]) });
-    expect(lead.notes).toContain('Found by the creator search on Google for "is chatgpt plus worth it"');
+    expect(lead.notes).toContain('Found by the creator search on the web for "is chatgpt plus worth it"');
     // Only Instagram's official API was called, never instagram.com itself.
     expect(env.sent.some((item) => /instagram\.com/.test(new URL(item.url).hostname))).toBe(false);
     expect(env.sent.filter((item) => item.url.includes("business_discovery"))).toHaveLength(2);
@@ -546,6 +550,31 @@ describe("staying inside Supabase's time limit", () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it("checks the example accounts, the creators they mention, and does not look up a rejected account again", async () => {
+    const searchWeb = async () => [];
+    const env = setup({ ctx: { llm: { name: "test", generate: async () => JSON.stringify({ verdicts: [{ handle: "budgetwithlisa", fit: "good", why: "budget tips" }] }), research: async () => ({ text: "", chunks: [], queries: [] }) } as any, searchWeb } as any });
+    env.tables.marketing_integrations.push({
+      provider: "instagram", status: "connected", account_id: "1784", account_label: "@subveris",
+      scopes: ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list"],
+      metadata: { pageId: "111", username: "subveris" },
+      access_token_encrypted: await encryptToken("ig-page-token", TOKEN_KEY), refresh_token_encrypted: await encryptToken("ig-user-token", TOKEN_KEY), token_expires_at: null,
+    });
+    env.tables.marketing_config.push({ key: "autopilot", value: { viralAccounts: ["@seedcoach"] } });
+    await env.call("POST", "/marketing/agents/config", { agent: "influencer", queries: "cancel subscriptions", region: "", minSubscribers: "1000", maxSubscribers: "250000" });
+    const res = await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
+    const summary = res.body.run.summary.instagram;
+    // The example itself, and the two creators its posts mention (not itself).
+    expect(summary).toMatchObject({ fromExamples: 1, fromMentions: 2 });
+    expect(env.tables.marketing_leads.some((lead: any) => lead.handle === "@budgetwithlisa")).toBe(true);
+    const lead = env.tables.marketing_leads.find((row: any) => row.handle === "@budgetwithlisa");
+    expect(lead.notes).toContain("Found by the creator search: mentioned by @seedcoach");
+    // tiny.saver is not a business account: remembered, and not looked up again on the next run.
+    expect(env.tables.marketing_config.find((row: any) => row.key === "creators").value.seen).toHaveProperty("tiny.saver");
+    const before = env.sent.filter((item) => decodeURIComponent(item.url).includes("business_discovery.username(tiny.saver)")).length;
+    await env.call("POST", "/marketing/agents/run", { agent: "influencer" });
+    expect(env.sent.filter((item) => decodeURIComponent(item.url).includes("business_discovery.username(tiny.saver)")).length).toBe(before);
   });
 
   it("finds Instagram creators with a web search on instagram.com, without the AI search", async () => {
