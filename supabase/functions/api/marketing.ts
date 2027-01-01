@@ -4659,8 +4659,8 @@ async function runResearch(ctx: MarketingContext): Promise<{ status: "done" | "f
   const facts = mergeFacts(stored.facts, fresh, now);
   const notChecked = candidates.length - fresh.length + dropped;
   const note = fresh.length
-    ? `Found ${fresh.length} new ${fresh.length === 1 ? "statistic" : "statistics"} with a checked source${notChecked ? ` (${notChecked} left out: the source was not one Google returned, or the number was not on the page)` : ""}. ${facts.length} in total.`
-    : `No new statistic passed the checks${notChecked ? ` (${notChecked} left out: the source was not one Google returned, or the number was not on the page)` : ""}. The writers keep using the ${facts.length} they have.`;
+    ? `Found ${fresh.length} new ${fresh.length === 1 ? "statistic" : "statistics"} with a checked source${notChecked ? ` (${notChecked} left out: the source was not one the web search returned, or the number was not on the page)` : ""}. ${facts.length} in total.`
+    : `No new statistic passed the checks${notChecked ? ` (${notChecked} left out: the source was not one the web search returned, or the number was not on the page)` : ""}. The writers keep using the ${facts.length} they have.`;
   const problem = await save(facts, note);
   if (problem) return { status: "failed", note: problem, added: 0 };
   await audit(ctx, "goal.research", "config", "research", { added: fresh.length, total: facts.length, dropped: notChecked });

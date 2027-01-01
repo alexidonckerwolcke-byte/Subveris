@@ -4,7 +4,7 @@
 // - who counts as a paying customer, and the daily history that gives the pace;
 // - the funnel (visits, sign-ups, started, at the free limit, paying) and its weakest step;
 // - the research desk: statistics found with Google Search, kept only when the
-//   source is one Google returned and the number is really on that page;
+//   source is one the web search returned and the number is really on that page;
 // - what each channel needs before people buy (the playbooks);
 // - the Premium email to free users who asked for tips.
 //
