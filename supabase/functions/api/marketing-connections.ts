@@ -1395,6 +1395,62 @@ export async function searchInstagramHashtagReels(ctx: ConnectionContext, hashta
     }));
 }
 
+/**
+ * The recent posts of another Instagram professional account (Business Discovery,
+ * through the connected account): the reels with their captions and likes. Null
+ * when the account is personal, age-gated or does not exist.
+ */
+export async function instagramAccountReels(ctx: ConnectionContext, username: string): Promise<{ username: string; followers: number | null; reels: InstagramReel[] } | null> {
+  if (!/^[a-z0-9._]{1,30}$/.test(username)) throw new ConnectionError("That is not a valid Instagram username.", 400);
+  const { token, row } = await getAccessToken(ctx, "instagram");
+  if (!row.account_id) throw new ConnectionError("The Instagram connection has no account. Connect Instagram again.", 409);
+  if (!Array.isArray(row.scopes) || !row.scopes.includes("instagram_manage_insights")) {
+    throw new ConnectionError("The Instagram connection cannot look up other accounts (instagram_manage_insights missing). Connect Instagram again.", 409);
+  }
+  const fields = `business_discovery.username(${username}){username,followers_count,media.limit(50){id,caption,media_type,media_product_type,like_count,comments_count,permalink,timestamp}}`;
+  const response = await ctx.fetch(`${graphUrl(ctx, encodeURIComponent(row.account_id))}?${new URLSearchParams({ fields, access_token: token })}`, { headers: { Accept: "application/json" } });
+  const body = await readJson(response);
+  if (!response.ok) {
+    if (body?.error?.code === 110 || body?.error?.error_subcode === 2207013 || /cannot be found|not.*business/i.test(String(body?.error?.message ?? body?.error?.error_user_msg ?? ""))) return null;
+    throw await graphFailure(ctx, "instagram", body, response.status, "Instagram did not return the account");
+  }
+  const found = body?.business_discovery;
+  if (!found || typeof found.username !== "string") return null;
+  const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0);
+  const reels = (Array.isArray(found.media?.data) ? found.media.data : [])
+    .filter((item: any) => typeof item?.id === "string" && typeof item?.permalink === "string")
+    .map((item: any) => ({
+      id: `ig:${item.id}`,
+      url: item.permalink,
+      caption: typeof item.caption === "string" ? item.caption.slice(0, 600) : "",
+      likes: count(item.like_count),
+      comments: count(item.comments_count),
+      isVideo: item.media_type === "VIDEO" || item.media_product_type === "REELS",
+      postedAt: typeof item.timestamp === "string" ? item.timestamp : null,
+    }));
+  return { username: found.username.toLowerCase(), followers: typeof found.followers_count === "number" ? found.followers_count : null, reels };
+}
+
+/**
+ * The account behind a public reel link, through Meta's official oEmbed
+ * endpoint with the app's own token. Needs the "oEmbed Read" feature on the
+ * Meta app; null when Meta does not say.
+ */
+export async function instagramReelOwner(ctx: ConnectionContext, reelUrl: string): Promise<string | null> {
+  const client = ctx.oauthClients.instagram ?? ctx.oauthClients.facebook;
+  if (!client) return null;
+  const params = new URLSearchParams({ url: reelUrl, fields: "author_name", access_token: `${client.clientId}|${client.clientSecret}` });
+  try {
+    const response = await ctx.fetch(`${graphUrl(ctx, "instagram_oembed")}?${params}`, { headers: { Accept: "application/json" } });
+    if (!response.ok) return null;
+    const body = await readJson(response);
+    const name = typeof body?.author_name === "string" ? body.author_name.trim().replace(/^@/, "").toLowerCase() : "";
+    return /^[a-z0-9._]{1,30}$/.test(name) ? name : null;
+  } catch {
+    return null;
+  }
+}
+
 /** YouTube Short: a resumable upload of the vertical video. */
 export async function publishYouTubeShort(ctx: ConnectionContext, input: { title: string; description: string; video: Uint8Array }): Promise<PublishedVideo> {
   if (!input.video.length) throw new ConnectionError("The video is empty.", 400);

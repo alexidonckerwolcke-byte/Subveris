@@ -26,7 +26,7 @@ import { pickLearnedTopic, type PostStat, type TopicStat } from "./marketing-lea
 import { type GrowthStage, nextPlannedPost, pickFormat, type PostFormat, type StrategyPlan } from "./marketing-strategy.ts";
 import { cleanReelChannels, REEL_CHANNEL_LABELS, REEL_CHANNELS, type ReelChannel } from "./marketing-reels.ts";
 import { EMAILS_PER_CALL } from "./marketing-pack.ts";
-import { cleanReelExamples, cleanViralSource, VIRAL_RULES, VIRAL_SOURCES, type ViralSource } from "./marketing-viral.ts";
+import { cleanReelExamples, cleanViralAccounts, cleanViralSource, parseAccountLine, VIRAL_RULES, VIRAL_SOURCES, type ViralSource } from "./marketing-viral.ts";
 
 export const AUTOPILOT_DEFAULT_TOPICS = [
   "How to find subscriptions you forgot about",
@@ -103,6 +103,8 @@ export interface AutopilotConfig {
   reelChannels: ReelChannel[];
   /** Viral videos the founder wants the reels to learn from: a link per line, then what happens in it. */
   reelExamples: string[];
+  /** Instagram accounts (and reel links) whose reels the formats are learned from; also examples for the creator search. */
+  viralAccounts: string[];
   /** Where the weekly search for viral reels looks: Instagram hashtags (default), YouTube shorts or both. */
   viralSource: ViralSource;
   /** First messages and follow-ups to creators with a public business email go out without approval. */
@@ -190,6 +192,7 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
     reelsPerWeek: intIn(raw.reelsPerWeek, AUTOPILOT_LIMITS.reelsPerWeek),
     reelChannels: cleanReelChannels(raw.reelChannels),
     reelExamples: cleanReelExamples(raw.reelExamples),
+    viralAccounts: cleanViralAccounts(raw.viralAccounts),
     viralSource: cleanViralSource(raw.viralSource),
     autoOutreach: raw.autoOutreach === true,
     creatorReplies: raw.creatorReplies === true,
@@ -204,7 +207,7 @@ export function readAutopilotConfig(value: Record<string, unknown> | null | unde
 export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): { ok: true; value: AutopilotConfig } | { ok: false; error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "Send the settings to change" };
   const input = body as Record<string, unknown>;
-  const next: AutopilotConfig = { ...current, guardNotes: [...current.guardNotes], topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions], instructions: [...current.instructions], reelChannels: [...current.reelChannels], reelExamples: [...current.reelExamples] };
+  const next: AutopilotConfig = { ...current, guardNotes: [...current.guardNotes], topics: [...current.topics], channels: [...current.channels], pageTopics: [...current.pageTopics], visibilityQuestions: [...current.visibilityQuestions], instructions: [...current.instructions], reelChannels: [...current.reelChannels], reelExamples: [...current.reelExamples], viralAccounts: [...current.viralAccounts] };
   for (const key of ["enabled", "autoNewsletter", "autoLimits", "digest", "seoPages", "aiVisibility", "reels", "autoOutreach", "creatorReplies", "checkCreatorEmails"] as const) {
     if (key in input) {
       if (typeof input[key] !== "boolean") return { ok: false, error: `${key} must be true or false` };
@@ -235,6 +238,14 @@ export function parseAutopilotUpdate(body: unknown, current: AutopilotConfig): {
     if (lines.length > VIRAL_RULES.examplesMax) return { ok: false, error: `At most ${VIRAL_RULES.examplesMax} example videos` };
     if (lines.some((line) => !/^https:\/\/\S+/.test(line))) return { ok: false, error: "Each example video starts with its link (https://...)" };
     next.reelExamples = cleanReelExamples(lines);
+  }
+  if ("viralAccounts" in input) {
+    if (!Array.isArray(input.viralAccounts) || input.viralAccounts.some((item) => typeof item !== "string")) return { ok: false, error: "viralAccounts must be a list of text" };
+    const lines = input.viralAccounts.map((item) => String(item).trim()).filter(Boolean);
+    if (lines.length > VIRAL_RULES.accountsMax) return { ok: false, error: `At most ${VIRAL_RULES.accountsMax} Instagram accounts` };
+    const wrong = lines.find((line) => !parseAccountLine(line));
+    if (wrong) return { ok: false, error: `Not an Instagram account or reel link: ${wrong.slice(0, 60)}` };
+    next.viralAccounts = cleanViralAccounts(lines);
   }
   if ("topics" in input) {
     if (!Array.isArray(input.topics) || input.topics.some((item) => typeof item !== "string")) return { ok: false, error: "topics must be a list of text" };

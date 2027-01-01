@@ -2533,7 +2533,8 @@ const compactViews = (views: number) => (views >= 1_000_000 ? `${(views / 1_000_
 /** The formats of short videos that went viral, which the reels follow (structure only). */
 function ViralFormats({ userId, say }: { userId: string; say: (text: string, tone?: "ok" | "error") => void }) {
   const [examples, setExamples] = useState<string | null>(null);
-  const data = useQuery<{ formats: ViralFormatView[]; checkedAt: string | null; problem: string | null; examples: string[]; next: string | null; canWatch: boolean; youtube: boolean; instagram: boolean; viralSource: string; sourceReady: boolean; blocker: string | null; voices: Record<string, string> }>({
+  const [accounts, setAccounts] = useState<string | null>(null);
+  const data = useQuery<{ formats: ViralFormatView[]; checkedAt: string | null; problem: string | null; examples: string[]; accounts?: string[]; next: string | null; canWatch: boolean; youtube: boolean; instagram: boolean; viralSource: string; sourceReady: boolean; blocker: string | null; voices: Record<string, string> }>({
     queryKey: ["/api/marketing/reels/formats", userId],
     queryFn: async () => (await apiRequest("GET", "/api/marketing/reels/formats")).json(),
   });
@@ -2557,7 +2558,13 @@ function ViralFormats({ userId, say }: { userId: string; say: (text: string, ton
     onSuccess: () => { say("Example videos saved. The next run studies them, or press Study viral videos now."); setExamples(null); data.refetch(); },
     onError: (error) => say(errorMessage(error, "Could not save the example videos."), "error"),
   });
+  const saveAccounts = useMutation({
+    mutationFn: async (value: string) => (await apiRequest("POST", "/api/marketing/autopilot/config", { viralAccounts: value.split("\n").map((line) => line.trim()).filter(Boolean) })).json(),
+    onSuccess: () => { say("Accounts saved. The next weekly look reads their reels, or press Study viral videos now. The creator search also looks for creators like them."); setAccounts(null); data.refetch(); },
+    onError: (error) => say(errorMessage(error, "Could not save the accounts."), "error"),
+  });
   const formats = data.data?.formats ?? [];
+  const accountText = accounts ?? (data.data?.accounts ?? []).join("\n");
   const exampleText = examples ?? (data.data?.examples ?? []).join("\n");
   return (
     <div className="space-y-3 rounded-md border p-3" data-testid="viral-formats">
@@ -2577,10 +2584,16 @@ function ViralFormats({ userId, say }: { userId: string; say: (text: string, ton
         <select id="viral-source" className={`${selectClass} w-full`} value={data.data?.viralSource ?? "instagram"} disabled={!data.data || saveSource.isPending} onChange={(event) => saveSource.mutate(event.target.value)}>
           {Object.entries(VIRAL_SOURCE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-        {data.data?.viralSource !== "youtube" && <p className="text-xs text-muted-foreground">Instagram gives apps the caption and likes of a reel, not the video, so the AI learns the format from the caption and your notes. The hashtag search needs Meta's approval of "Instagram Public Content Access" for your Meta app.</p>}
+        {data.data?.viralSource !== "youtube" && <p className="text-xs text-muted-foreground">Instagram gives apps the caption and likes of a reel, not the video, so the AI learns the format from the caption and your notes. It reads the accounts below first, then the top posts of hashtags (those are mostly photos).</p>}
       </div>
       {data.data?.blocker && <p className="text-amber-700">{data.data.blocker} Until then it only studies the example videos you add below.</p>}
       {data.data?.problem && <p className="text-amber-700">{data.data.problem}</p>}
+      <div className="space-y-1">
+        <Label htmlFor="viral-accounts">Instagram accounts to learn from (one per line)</Label>
+        <Textarea id="viral-accounts" rows={3} value={accountText} placeholder={"@accountname\nhttps://www.instagram.com/accountname/\nhttps://www.instagram.com/reel/…"} onChange={(event) => setAccounts(event.target.value)} />
+        <p className="text-xs text-muted-foreground">Accounts whose reels about money and subscriptions go viral. Each week it reads the latest posts of up to 8 of them (official Business Discovery) and studies their most-liked reels; a reel link you add is studied whatever its likes. Only business and creator accounts can be read. The creator search also looks for creators like these.</p>
+        <Button size="sm" variant="outline" disabled={accounts === null || saveAccounts.isPending} onClick={() => saveAccounts.mutate(accountText)}>Save accounts</Button>
+      </div>
       <div className="space-y-1">
         <Label htmlFor="reel-examples">Viral videos you want it to learn from (optional, one per line)</Label>
         <Textarea id="reel-examples" rows={3} value={exampleText} placeholder={"https://www.youtube.com/shorts/…\nhttps://www.instagram.com/reel/… - she shows her yearly subscription total, then cancels three apps"} onChange={(event) => setExamples(event.target.value)} />

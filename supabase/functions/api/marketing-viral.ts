@@ -32,6 +32,9 @@ export const VIRAL_RULES = {
   keepFormats: 10,
   /** The search runs weekly. */
   everyDays: 7,
+  /** Instagram accounts to learn from: kept, and read per run (Business Discovery, one request each). */
+  accountsMax: 20,
+  accountsPerRun: 8,
   /** Founder examples. */
   examplesMax: 10,
   exampleLength: 400,
@@ -130,6 +133,46 @@ export interface StoredReels {
   /** Founder examples already studied (by link). */
   studiedExamples: string[];
   problem: string | null;
+  /** The account behind a reel link in the accounts list (link → username), found once. */
+  linkOwners: Record<string, string>;
+}
+
+/** One line of the accounts list: an account ("@name", "name" or its profile link) or a reel link. */
+export function parseAccountLine(line: string): { username: string } | { reelUrl: string } | null {
+  const text = line.trim();
+  const reel = /^https?:\/\/(?:www\.)?instagram\.com\/(?:[a-z0-9._]+\/)?(?:reel|reels|p)\/([A-Za-z0-9_-]{5,40})/i.exec(text);
+  if (reel) return { reelUrl: `https://www.instagram.com/reel/${reel[1]}/` };
+  const profile = /^https?:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9._]{1,30})\/?(?:[?#].*)?$/i.exec(text);
+  const name = (profile ? profile[1] : text.replace(/^@/, "")).toLowerCase();
+  if (!/^[a-z0-9._]{1,30}$/.test(name) || ["reel", "reels", "p", "explore", "stories"].includes(name)) return null;
+  return { username: name };
+}
+
+/** The accounts list as saved: "@name" or a clean reel link per line, no doubles. */
+export function cleanViralAccounts(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const parsed = parseAccountLine(item);
+    if (!parsed) continue;
+    const line = "username" in parsed ? `@${parsed.username}` : parsed.reelUrl;
+    if (!result.includes(line)) result.push(line);
+    if (result.length >= VIRAL_RULES.accountsMax) break;
+  }
+  return result;
+}
+
+/** What the accounts read this run returned, so a week without reels can say why. */
+export function describeAccountSearch(read: { username: string; reels: InstagramReel[] }[], missing: string[]): string {
+  const parts: string[] = [];
+  if (read.length) {
+    const videos = read.flatMap((account) => account.reels.filter((reel) => reel.isVideo));
+    const best = videos.reduce((top, reel) => Math.max(top, reel.likes), 0);
+    parts.push(`Read ${read.map((account) => `@${account.username}`).join(", ")}: ${videos.length} ${videos.length === 1 ? "reel" : "reels"}${best ? `, the most-liked with ${best.toLocaleString("en")} likes` : ""}.`);
+  }
+  if (missing.length) parts.push(`Not readable (not a business or creator account, or the name is wrong): ${missing.map((name) => `@${name}`).join(", ")}.`);
+  return parts.join(" ");
 }
 
 /** "PT1M5S" → 65. */
@@ -195,6 +238,9 @@ export function readStoredReels(value: Record<string, unknown> | null | undefine
     checkedAt: typeof raw.checkedAt === "string" ? raw.checkedAt : null,
     studiedExamples: Array.isArray(raw.studiedExamples) ? raw.studiedExamples.filter((item): item is string => typeof item === "string").slice(0, 40) : [],
     problem: typeof raw.problem === "string" ? raw.problem.slice(0, 300) : null,
+    linkOwners: Object.fromEntries(Object.entries(raw.linkOwners && typeof raw.linkOwners === "object" ? raw.linkOwners as Record<string, unknown> : {})
+      .filter((entry): entry is [string, string] => /^https:\/\/www\.instagram\.com\/reel\//.test(entry[0]) && typeof entry[1] === "string" && /^[a-z0-9._]{1,30}$/.test(entry[1]))
+      .slice(0, 40)),
   };
 }
 

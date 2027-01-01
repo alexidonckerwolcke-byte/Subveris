@@ -40,6 +40,8 @@ import {
   searchYouTubeChannels,
   searchViralShorts,
   searchInstagramHashtagReels,
+  instagramAccountReels,
+  instagramReelOwner,
   youTubeVideos,
   youTubeChannelActivity,
   startOAuth,
@@ -281,7 +283,7 @@ import {
 } from "./marketing-seo-pages.ts";
 import { CHANNEL_GUIDES, CHANNEL_LABELS, isSocialChannel, type SocialChannel, tiktokSlides } from "./marketing-social.ts";
 import { buildPackPrompt, chunk, EMAILS_PER_CALL, type PackJob, parsePackAnswer } from "./marketing-pack.ts";
-import { buildViralFormatPrompt, describeInstagramSearch, type FormatSource, formatGuide, type InstagramReel, mergeFormats, nextFormat, parseViralFormats, pickInstagramReels, pickViralVideos, platformOf, proofOf, readStoredReels, splitExample, VIRAL_DEFAULT_QUERIES, VIRAL_HASHTAGS, VIRAL_RULES, type ViralFormat, type ViralVideo, youTubeId } from "./marketing-viral.ts";
+import { buildViralFormatPrompt, describeAccountSearch, describeInstagramSearch, type FormatSource, formatGuide, type InstagramReel, mergeFormats, nextFormat, parseViralFormats, parseAccountLine, pickInstagramReels, pickViralVideos, platformOf, proofOf, readStoredReels, splitExample, VIRAL_DEFAULT_QUERIES, VIRAL_HASHTAGS, VIRAL_RULES, type ViralFormat, type ViralVideo, youTubeId } from "./marketing-viral.ts";
 
 type Json = (body: unknown, init?: ResponseInit) => Response;
 
@@ -1480,6 +1482,13 @@ export async function runInfluencerAgent(ctx: MarketingContext, trigger: "admin"
 
 /** Gemini with Google Search finds public Instagram profiles per topic; each one is checked through Instagram's own API. */
 async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<typeof readInfluencerConfig>, remaining: number, maxTopics?: number) {
+  // The Instagram accounts the founder chose for reels are also examples of the creators to find.
+  const [autopilotRaw, reelsRaw] = await Promise.all([readConfig(ctx.db, "autopilot"), readConfig(ctx.db, "reels")]);
+  const owners = readStoredReels(reelsRaw).linkOwners;
+  const examples = Array.from(new Set(readAutopilotConfig(autopilotRaw).viralAccounts.map((line) => {
+    const parsed = parseAccountLine(line);
+    return !parsed ? null : "username" in parsed ? parsed.username : owners[parsed.reelUrl] ?? null;
+  }).filter((name): name is string => Boolean(name)))).slice(0, 8);
   const topics = new Map<string, string>();
   const failedTopics: string[] = [];
   let failed: string | null = null;
@@ -1491,7 +1500,7 @@ async function instagramCreatorScan(ctx: MarketingContext, config: ReturnType<ty
   }
   for (const query of queries) {
     if (topics.size >= INSTAGRAM_SCAN_MAX_LOOKUPS || outOfTime(ctx)) break;
-    const answer = await generateResearch(ctx, buildInstagramDiscoveryPrompt(query, config.region, config.language, { min: config.minSubscribers, max: config.maxSubscribers }), { purpose: "instagram_creator_search", agent: "influencer" });
+    const answer = await generateResearch(ctx, buildInstagramDiscoveryPrompt(query, config.region, config.language, { min: config.minSubscribers, max: config.maxSubscribers }, examples), { purpose: "instagram_creator_search", agent: "influencer" });
     if (!answer.ok) {
       failedTopics.push(query);
       // No AI left today, or search not available: the next topics fail the same way.
@@ -3212,9 +3221,14 @@ async function writeLeadMessages(ctx: MarketingContext, leadIds: string[], optio
 }
 
 /** Which viral sources can be searched now, and what blocks the chosen one. */
+/** The short code of an Instagram post link (/reel/ABC/ and /p/ABC/ are the same post). */
+function reelCode(url: string): string {
+  return /instagram\.com\/(?:[a-z0-9._]+\/)?(?:reel|reels|p)\/([A-Za-z0-9_-]+)/i.exec(url)?.[1] ?? url;
+}
+
 function viralSources(rows: Map<string, any>, config: AutopilotConfig): { instagram: boolean; youtube: boolean; blocker: string | null } {
   const instagramRow = rows.get("instagram")?.status === "connected" && rows.get("instagram")?.account_id;
-  const instagram = Boolean(instagramRow) && config.viralSource !== "youtube";
+  const instagram = Boolean(instagramRow) && (config.viralSource !== "youtube" || config.viralAccounts.length > 0);
   const youtube = hasGoogleScope(rows, GOOGLE_SCOPES.youtube) && config.viralSource !== "instagram";
   const blocker = instagram || youtube ? null
     : config.viralSource === "youtube" ? "Connect Google with YouTube access (Integrations) so the reels can learn from viral shorts, or add example videos under Autopilot > Reels."
@@ -3283,6 +3297,60 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
   const week = Math.floor(now.getTime() / (7 * 86_400_000));
   let searched = 0;
   let instagramSummary: string | null = null;
+  let accountSummary: string | null = null;
+  const linkOwners: Record<string, string> = { ...stored.linkOwners };
+  // Instagram accounts the founder chose (and the accounts behind reel links): their most-liked recent reels.
+  const instagramConnected = rows.get("instagram")?.status === "connected" && Boolean(rows.get("instagram")?.account_id);
+  if (instagramConnected && config.viralAccounts.length && sources.length < VIRAL_RULES.studyMax) {
+    const pinned = new Set<string>();
+    const names: string[] = [];
+    for (const line of config.viralAccounts) {
+      const parsed = parseAccountLine(line);
+      if (!parsed) continue;
+      if ("username" in parsed) {
+        if (!names.includes(parsed.username)) names.push(parsed.username);
+        continue;
+      }
+      const owner = linkOwners[parsed.reelUrl] ?? await instagramReelOwner(connectionContext(ctx), parsed.reelUrl);
+      if (owner) {
+        linkOwners[parsed.reelUrl] = owner;
+        pinned.add(reelCode(parsed.reelUrl));
+        if (!names.includes(owner)) names.unshift(owner);
+      } else {
+        problems.push(`Meta did not say which account posted ${parsed.reelUrl}: add that account's @username to the list (the name above the reel).`);
+      }
+    }
+    // A different set of accounts each week when there are more than fit in one run.
+    const start = names.length > VIRAL_RULES.accountsPerRun ? (week * VIRAL_RULES.accountsPerRun) % names.length : 0;
+    const chosen = [...names.slice(start), ...names.slice(0, start)].slice(0, VIRAL_RULES.accountsPerRun);
+    const read: { username: string; reels: InstagramReel[] }[] = [];
+    const missing: string[] = [];
+    for (const name of chosen) {
+      try {
+        const account = await instagramAccountReels(connectionContext(ctx), name);
+        if (account) read.push(account);
+        else missing.push(name);
+        searched++;
+      } catch (error) {
+        problems.push(error instanceof ConnectionError ? error.message : "Reading the Instagram accounts failed.");
+        break;
+      }
+    }
+    accountSummary = describeAccountSearch(read, missing) || null;
+    const all = read.flatMap((account) => account.reels.map((reel) => ({ reel, account: account.username })));
+    // Reels the founder linked come first, whatever their likes; then the most-liked viral ones.
+    const picks = [
+      ...all.filter(({ reel }) => pinned.has(reelCode(reel.url)) && !studied.has(reel.id)).map(({ reel }) => reel),
+      ...pickInstagramReels(all.map(({ reel }) => reel), studied, VIRAL_RULES.studyMax),
+    ];
+    for (const reel of picks) {
+      if (sources.length >= VIRAL_RULES.studyMax || studied.has(reel.id)) continue;
+      const caption = reel.caption.replace(/\s+/g, " ").trim();
+      const owner = all.find((item) => item.reel.id === reel.id)?.account;
+      sources.push({ id: reel.id, url: reel.url, title: caption.slice(0, 80) || "Instagram reel", views: null, likes: reel.likes, platform: "instagram", about: `${owner ? `By @${owner}. ` : ""}Caption: ${caption.slice(0, 400)} · ${reel.comments.toLocaleString("en")} comments`, video: false });
+      studied.add(reel.id);
+    }
+  }
   // Instagram: the top reels of two hashtags a week, a different two each week.
   if (available.instagram && sources.length < VIRAL_RULES.studyMax) {
     const tags = Array.from({ length: VIRAL_RULES.hashtagsPerWeek }, (_, offset) => VIRAL_HASHTAGS[(week * VIRAL_RULES.hashtagsPerWeek + offset) % VIRAL_HASHTAGS.length]);
@@ -3325,10 +3393,10 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
       sources.push({ id: video.id, url: `https://www.youtube.com/watch?v=${video.id}`, title: video.title, views: video.views, platform: "youtube", about: video.description.slice(0, 300), video: true });
     }
   }
-  const save = async (formats: ViralFormat[], problem: string | null) => writeConfig(ctx, "reels", { formats, checkedAt: now.toISOString(), studiedExamples: [...new Set([...stored.studiedExamples, ...examples])].slice(-40), problem } as unknown as Record<string, unknown>);
+  const save = async (formats: ViralFormat[], problem: string | null) => writeConfig(ctx, "reels", { formats, checkedAt: now.toISOString(), studiedExamples: [...new Set([...stored.studiedExamples, ...examples])].slice(-40), problem, linkOwners } as unknown as Record<string, unknown>);
   if (!sources.length) {
     await save(stored.formats, problems[0] ?? null);
-    return { status: "skipped", note: problems[0] ?? (searched ? `No new viral reels found this week; the reels keep using the ${stored.formats.length} formats they have.${instagramSummary ? ` ${instagramSummary}` : ""}` : available.blocker ?? "Nothing to study."), added: [] };
+    return { status: "skipped", note: problems[0] ? `${problems[0]}${accountSummary ? ` ${accountSummary}` : ""}` : (searched ? `No new viral reels found this week; the reels keep using the ${stored.formats.length} formats they have.${accountSummary ? ` ${accountSummary}` : ""}${instagramSummary ? ` ${instagramSummary}` : ""}` : available.blocker ?? "Nothing to study."), added: [] };
   }
   // Watch the YouTube videos; the rest (and everything when watching fails) from captions, titles and notes.
   const videos = sources.filter((source) => source.video).map((source) => source.url);
@@ -3349,7 +3417,7 @@ export async function runViralFormats(ctx: MarketingContext, config: AutopilotCo
   await audit(ctx, "reels.viral_formats", "config", "reels", { added: added.length, watched: watched.size });
   const list = added.map((format) => `"${format.name}"${proofOf(format) ? ` (${proofOf(format)})` : ""}`).join(", ");
   const how = watched.size ? "" : videos.length ? " from their captions, titles and notes (the AI could not watch them)" : " from their captions and notes";
-  return { status: "done", note: `Studied ${added.length} viral ${added.length === 1 ? "reel" : "reels"}${how} and saved ${added.length === 1 ? "its format" : "their formats"} for the reels: ${list}.${problems.length ? ` ${problems[0]}` : ""}`, added };
+  return { status: "done", note: `Studied ${added.length} viral ${added.length === 1 ? "reel" : "reels"}${how} and saved ${added.length === 1 ? "its format" : "their formats"} for the reels: ${list}.${accountSummary ? ` ${accountSummary}` : ""}${problems.length ? ` ${problems[0]}` : ""}`, added };
 }
 
 
@@ -6567,7 +6635,7 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       const config = readAutopilotConfig(await readConfig(db, "autopilot"));
       const rows = await integrationRows(db);
       const sources = viralSources(rows, config);
-      return json({ ...stored, examples: config.reelExamples, viralSource: config.viralSource, next: nextFormat(stored.formats)?.id ?? null, canWatch: Boolean(ctx.llm?.watch), sourceReady: sources.instagram || sources.youtube, blocker: sources.blocker, instagram: rows.get("instagram")?.status === "connected", youtube: hasGoogleScope(rows, GOOGLE_SCOPES.youtube), voices: REEL_VOICES });
+      return json({ ...stored, examples: config.reelExamples, accounts: config.viralAccounts, viralSource: config.viralSource, next: nextFormat(stored.formats)?.id ?? null, canWatch: Boolean(ctx.llm?.watch), sourceReady: sources.instagram || sources.youtube, blocker: sources.blocker, instagram: rows.get("instagram")?.status === "connected", youtube: hasGoogleScope(rows, GOOGLE_SCOPES.youtube), voices: REEL_VOICES });
     }
 
     if (pathname === "/marketing/reels/formats/run" && method === "POST") {

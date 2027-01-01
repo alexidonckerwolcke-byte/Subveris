@@ -148,7 +148,7 @@ describe("Autopilot plans the viral formats", () => {
 
 type Call = { url: string };
 
-function setup(options: { watch?: boolean; watchFails?: boolean; hashtagDenied?: boolean } = {}) {
+function setup(options: { watch?: boolean; watchFails?: boolean; hashtagDenied?: boolean; noOembed?: boolean } = {}) {
   const { db, tables } = makeMarketingFakeDb();
   const calls: Call[] = [];
   const prompts: string[] = [];
@@ -163,6 +163,15 @@ function setup(options: { watch?: boolean; watchFails?: boolean; hashtagDenied?:
   };
   const fetch = async (url: string) => {
     calls.push({ url });
+    const plain = decodeURIComponent(url);
+    if (plain.includes("/instagram_oembed?")) return !options.noOembed && plain.includes("PIN123") ? json({ author_name: "moneycoach" }) : json({ error: { message: "oEmbed Read not enabled" } }, { status: 400 });
+    if (plain.includes("business_discovery.username(moneycoach)")) return json({ business_discovery: { username: "moneycoach", followers_count: 350000, media: { data: [
+      { id: "m1", caption: "The one subscription I cancelled first", media_type: "VIDEO", media_product_type: "REELS", like_count: 800, comments_count: 20, permalink: "https://www.instagram.com/reel/PIN123/" },
+      { id: "m2", caption: "I spent 2,400 a year on apps without knowing", media_type: "VIDEO", media_product_type: "REELS", like_count: 250000, comments_count: 3100, permalink: "https://www.instagram.com/reel/MC250/" },
+      { id: "m3", caption: "Photo dump", media_type: "IMAGE", like_count: 900000, comments_count: 5, permalink: "https://www.instagram.com/p/MC900/" },
+      { id: "m4", caption: "tiny", media_type: "VIDEO", like_count: 100, comments_count: 0, permalink: "https://www.instagram.com/reel/MC100/" },
+    ] } } });
+    if (plain.includes("business_discovery.username(")) return json({ error: { code: 110, message: "Invalid user id" } }, { status: 400 });
     if (url.includes("/ig_hashtag_search")) return options.hashtagDenied ? json({ error: { code: 10, message: "Application does not have permission for this action" } }, { status: 400 }) : json({ data: [{ id: "17841562" }] });
     if (url.includes("/17841562/top_media")) return json({ data: [
       { id: "901", caption: "I added up every app I pay for... #subscriptions", media_type: "VIDEO", media_product_type: "REELS", like_count: 184000, comments_count: 2300, permalink: "https://www.instagram.com/reel/AAA901/", timestamp: "2026-11-30T10:00:00+0000" },
@@ -189,7 +198,7 @@ function setup(options: { watch?: boolean; watchFails?: boolean; hashtagDenied?:
   if (options.watch) llm.watch = async (prompt: string, urls: string[]) => { watched.push(urls); if (options.watchFails) throw new Error("Cannot open that video"); prompts.push(prompt); return answer(prompt); };
   const ctx = {
     db, userId: ADMIN, adminUserIds: [ADMIN], json, configuredSecrets: [], now: () => NOW, sleep: async () => {}, fetch, tokenKey: TOKEN_KEY, llm,
-    oauthClients: { google: { clientId: "g", clientSecret: "s" } }, appOrigin: "https://subveris.com",
+    oauthClients: { google: { clientId: "g", clientSecret: "s" }, instagram: { clientId: "fb", clientSecret: "fs" } }, appOrigin: "https://subveris.com",
     storage: { uploadUrl: async (path: string) => `https://store.test/up/${path}`, publicUrl: (path: string) => `https://store.test/${path}` },
   } as unknown as MarketingContext;
   const call = async (method: string, path: string, body?: unknown, extra: Partial<MarketingContext> = {}) => {
@@ -199,7 +208,7 @@ function setup(options: { watch?: boolean; watchFails?: boolean; hashtagDenied?:
     return { status: res!.status, body: text ? JSON.parse(text) : null };
   };
   const connectGoogle = async () => tables.marketing_integrations.push({ provider: "google", status: "connected", account_id: "g-1", scopes: ["https://www.googleapis.com/auth/youtube.readonly"], metadata: {}, access_token_encrypted: await encryptToken("g", TOKEN_KEY), refresh_token_encrypted: await encryptToken("r", TOKEN_KEY), token_expires_at: new Date(NOW.getTime() + 3_600_000).toISOString() });
-  const connectInstagram = async () => tables.marketing_integrations.push({ provider: "instagram", status: "connected", account_id: "1784", scopes: ["instagram_basic", "instagram_content_publish"], metadata: { pageId: "111" }, access_token_encrypted: await encryptToken("i", TOKEN_KEY), refresh_token_encrypted: null, token_expires_at: null });
+  const connectInstagram = async () => tables.marketing_integrations.push({ provider: "instagram", status: "connected", account_id: "1784", scopes: ["instagram_basic", "instagram_content_publish", "instagram_manage_insights"], metadata: { pageId: "111" }, access_token_encrypted: await encryptToken("i", TOKEN_KEY), refresh_token_encrypted: null, token_expires_at: null });
   return { tables, calls, prompts, watched, voices, call, connectGoogle, connectInstagram };
 }
 
@@ -319,5 +328,56 @@ describe("An empty Instagram week says why", () => {
     expect(describeInstagramSearch(["personalfinance", "budgettips"], [reel("a", 1200), reel("b", 0), reel("c", 90000, false)]))
       .toBe("Instagram returned 3 top posts for #personalfinance, #budgettips: 2 reels, 1 with hidden likes, the most-liked reel had 1,200 likes (a viral reel needs 5,000).");
     expect(describeInstagramSearch(["x"], [])).toBe("Instagram returned no posts for #x.");
+  });
+});
+
+import { buildInstagramDiscoveryPrompt } from "../supabase/functions/api/marketing-creators";
+import { cleanViralAccounts, parseAccountLine } from "../supabase/functions/api/marketing-viral";
+
+describe("Instagram accounts to learn from", () => {
+  it("reads @names, profile links and reel links, and refuses anything else", async () => {
+    expect(parseAccountLine("@Money.Coach")).toEqual({ username: "money.coach" });
+    expect(parseAccountLine("https://www.instagram.com/money_coach/?hl=en")).toEqual({ username: "money_coach" });
+    expect(parseAccountLine("https://www.instagram.com/reel/DeZRiM5sYNb/?avpt=MW1uN2IwajM0dTJ6OA%3D%3D")).toEqual({ reelUrl: "https://www.instagram.com/reel/DeZRiM5sYNb/" });
+    expect(parseAccountLine("https://www.instagram.com/p/ABCDE12/")).toEqual({ reelUrl: "https://www.instagram.com/reel/ABCDE12/" });
+    expect(parseAccountLine("not a name!")).toBeNull();
+    expect(cleanViralAccounts(["@a", "A", "https://www.instagram.com/reel/XYZ12/"])).toEqual(["@a", "https://www.instagram.com/reel/XYZ12/"]);
+    const env = setup();
+    const bad = await env.call("POST", "/marketing/autopilot/config", { viralAccounts: ["@ok", "https://example.com/x"] });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toContain("Not an Instagram account or reel link");
+  });
+
+  it("studies the linked reel whatever its likes and the accounts' most-liked reels, before hashtags", async () => {
+    const env = setup();
+    await env.connectInstagram();
+    const saved = await env.call("POST", "/marketing/autopilot/config", { viralAccounts: ["https://www.instagram.com/reel/PIN123/?avpt=x", "@PersonalAcct"] });
+    expect(saved.status).toBe(200);
+    const res = await env.call("POST", "/marketing/reels/formats/run");
+    expect(res.body.status).toBe("done");
+    expect(res.body.note).toContain("Read @moneycoach: 3 reels, the most-liked with 250,000 likes.");
+    expect(res.body.note).toContain("Not readable (not a business or creator account, or the name is wrong): @personalacct.");
+    const stored = readStoredReels(env.tables.marketing_config.find((row: any) => row.key === "reels").value);
+    // The linked reel first (800 likes), then the viral one; the photo and the tiny reel are left out; one hashtag reel fills the third place.
+    expect(stored.formats.map((item) => item.source.url)).toEqual(["https://www.instagram.com/reel/PIN123/", "https://www.instagram.com/reel/MC250/", "https://www.instagram.com/reel/AAA901/"]);
+    expect(stored.linkOwners).toEqual({ "https://www.instagram.com/reel/PIN123/": "moneycoach" });
+    const prompt = env.prompts.find((item) => item.startsWith("You study short vertical videos"))!;
+    expect(prompt).toContain("By @moneycoach.");
+    // Hashtags only until enough reels are found: one search filled the last place.
+    expect(env.calls.filter((item) => item.url.includes("/ig_hashtag_search"))).toHaveLength(1);
+  });
+
+  it("asks for the @username when Meta does not say who posted a reel link", async () => {
+    const env = setup({ noOembed: true });
+    await env.connectInstagram();
+    await env.call("POST", "/marketing/autopilot/config", { viralAccounts: ["https://www.instagram.com/reel/OTHER99/"] });
+    const res = await env.call("POST", "/marketing/reels/formats/run");
+    expect(res.body.note).toContain("Meta did not say which account posted https://www.instagram.com/reel/OTHER99/: add that account's @username");
+  });
+
+  it("gives the creator search the accounts as examples, never as answers", () => {
+    const prompt = buildInstagramDiscoveryPrompt("save money", "BE", "nl", { min: 10_000, max: 500_000 }, ["moneycoach", "bad name!"]);
+    expect(prompt).toContain("Creators like these are a good fit (examples of the style and audience; do not list them themselves): @moneycoach.");
+    expect(buildInstagramDiscoveryPrompt("save money", null)).not.toContain("Creators like these");
   });
 });
