@@ -1,0 +1,123 @@
+{
+  "path": "/cancel-dropbox",
+  "productName": "Dropbox",
+  "badge": "Subscription cancel guide",
+  "title": "Cancel Dropbox subscription – step‑by‑step guide",
+  "description": "Learn how to cancel Dropbox on the web, iPhone, Android or PayPal and what happens after cancellation.",
+  "h1": "Cancel Dropbox subscription",
+  "quickAnswer": "Sign in at dropbox.com, click your avatar, choose Manage account and tap Cancel plan at the bottom. Pick a reason and confirm. If you bought the plan through Apple or Google Play, cancel it in the store’s subscription settings instead.",
+  "lastChecked": "2027-01-02",
+  "methods": [
+    {
+      "heading": "Cancel on the Dropbox website",
+      "steps": [
+        "Go to dropbox.com and sign in.",
+        "Click your avatar (profile picture or initials) in the bottom‑left corner.",
+        "Select Manage account.",
+        "Scroll to the bottom and click Cancel plan.",
+        "Choose a cancellation reason and click Confirm.",
+        "Check for a confirmation email."
+      ],
+      "intro": "Use this method if you subscribed directly on dropbox.com."
+    },
+    {
+      "heading": "Cancel on iPhone or iPad (Apple subscription)",
+      "steps": [
+        "Open the Settings app on your iOS device.",
+        "Tap your name at the top.",
+        "Select Subscriptions.",
+        "Find Dropbox in the list and tap it.",
+        "Tap Cancel Subscription and follow the prompts."
+      ],
+      "intro": "Apply when the plan was purchased through the App Store.",
+      "note": "Your plan stays active until the end of the current billing period."
+    },
+    {
+      "heading": "Cancel on Android (Google Play subscription)",
+      "steps": [
+        "Open the Dropbox app.",
+        "Tap the Account tab in the bottom‑right corner.",
+        "Tap Manage your subscription.",
+        "Tap How to cancel.",
+        "You are taken to Google Play; tap Cancel subscription.",
+        "Confirm the cancellation."
+      ],
+      "intro": "Use this when the plan was bought via Google Play."
+    },
+    {
+      "heading": "Cancel a PayPal‑based subscription",
+      "steps": [
+        "Sign in to paypal.com.",
+        "Go to Settings → Payments.",
+        "Select Manage automatic payments.",
+        "Find Dropbox in the list and click Cancel.",
+        "Return to dropbox.com, open Manage account and click Cancel plan.",
+        "Confirm both actions."
+      ],
+      "intro": "If you pay Dropbox through PayPal, stop the automatic payment there and also cancel in Dropbox.",
+      "note": "Stopping PayPal alone does not end the Dropbox plan; you must cancel in Dropbox as well."
+    }
+  ],
+  "afterCancel": {
+    "heading": "What happens after you cancel",
+    "paragraphs": [
+      "Your plan reverts to the free Dropbox tier at the end of the current billing cycle. Existing files remain, but storage is limited to the free allowance.",
+      "You receive a confirmation email with the cancellation date. If you cancel a Family plan, the family manager’s subscription ends and family members lose access to the shared storage."
+    ],
+    "points": [
+      "You can still download and view your files.",
+      "You may upgrade again at any time."
+    ]
+  },
+  "faqs": [
+    {
+      "question": "Can I get a refund after canceling?",
+      "answer": "Dropbox does not automatically issue refunds. If you are within the 14‑day trial period you may be eligible for a refund; otherwise contact Dropbox Support for a review."
+    },
+    {
+      "question": "Will I lose my files when I cancel?",
+      "answer": "No. All files stay in your account. After cancellation you will be limited to the free storage quota, so files exceeding that limit will be inaccessible until you upgrade or delete them."
+    },
+    {
+      "question": "Can I pause my Dropbox subscription instead of canceling?",
+      "answer": "Dropbox does not offer a pause option. To stop paying you must cancel the plan; you can reactivate later by upgrading again."
+    },
+    {
+      "question": "How long does it take for the cancellation to take effect?",
+      "answer": "The plan remains active until the end of the current billing period. After that date your account switches to the free tier automatically."
+    }
+  ],
+  "sources": [
+    {
+      "label": "Dropbox Help: Cancel or change a Dropbox subscription",
+      "url": "https://www.dropbox.com/help/158"
+    },
+    {
+      "label": "Dropbox Help: Cancel a subscription or trial purchased on a mobile device",
+      "url": "https://help.dropbox.com/plans/cancel-mobile"
+    },
+    {
+      "label": "Dropbox Help: Cancel a Dropbox Family plan",
+      "url": "https://help.dropbox.com/plans/cancel-family-plan"
+    },
+    {
+      "label": "Experte.com: Cancel Dropbox on iOS",
+      "url": "https://www.experte.com/cloud-storage/how-to-cancel-dropbox"
+    },
+    {
+      "label": "MoneyPilot: Cancel Dropbox through PayPal",
+      "url": "https://www.moneypilot.com/category/cancel/how-to-cancel-dropbox"
+    }
+  ],
+  "cta": "After you cancel, Subveris will keep track of the renewal date that was in place, remind you when the next billing cycle would have started, and help you see any remaining subscriptions so you stay in control of all your recurring payments.",
+  "warning": {
+    "heading": "Deleting the app does not cancel",
+    "text": "Removing the Dropbox app only stops access; the paid plan remains active until you cancel through the account page or the app store."
+  },
+  "findBiller": {
+    "heading": "How to see who bills you",
+    "paragraphs": [
+      "Open Settings → Plan → Billing in your Dropbox account. The listed payment method (credit card, PayPal, Apple ID or Google Play) shows who processes the charge."
+    ]
+  }
+}

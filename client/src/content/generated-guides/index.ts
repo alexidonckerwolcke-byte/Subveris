@@ -2,8 +2,10 @@
 
 /** Guides written by the marketing SEO agent and published after the type check, tests and build passed. */
 export const generatedGuideLinks: Array<{ href: string; label: string }> = [
+  { href: "/cancel-dropbox", label: "Dropbox" },
 ];
 
 /** Loads one guide's content on demand, so the pages stay out of the main bundle. */
 export const generatedGuideLoaders: Record<string, () => Promise<{ default: unknown }>> = {
+  "/cancel-dropbox": () => import("./cancel-dropbox.json"),
 };
