@@ -514,3 +514,12 @@ Turn it on under Marketing > Team > Goal (default goal: 100 paying customers). T
 **Learning from payments.** A paying customer from a post's link weighs 100, a sign-up 20, a visit 1, so topics that bring paying customers come back first.
 
 **Setup.** Run `supabase/migrations/20261223_000000_marketing_goal.sql` in the Supabase SQL editor (new config keys `goal` and `research`, and the table `marketing_conversion_emails`), then deploy the API.
+
+### Creator lists from a creator database
+
+Instagram's API has no search by topic, so lists of thousands of creators come from creator databases (Modash, Influencers.club, HypeAuditor, Heepsy), exported as CSV. Marketing > Leads > Creator list reads such a file (username, profile link or email column required; name, first/last name, followers such as "48.2K", category and country when present; up to 5,000 rows, 5 MB). Creators already on the list (same email, or same account on the same platform) and unsubscribed emails are left out; every creator is saved as a creator lead (source csv, legitimate interest), those with an email also in a queue.
+
+One general email (subject and text, editable, with a suggested default) is filled in per creator with `{first_name}` ("there" when the name is a brand, a handle or all capitals), `{name}`, `{handle}`, `{platform}`, `{followers}` (dropped with its words when unknown), `{topic}` ("money and apps" when unknown), `{commission}` (from the creator program settings) and `{apply_link}`; unknown placeholders are refused. No AI is used, so it costs nothing.
+
+The queue becomes drafts in Approvals (action outreach_message, `metadata.creatorList`) at a slow start: 20 on the first day, 10 more each day, 100 at most (editable, at most 500), never more than the email agent's daily limit; at upload and on every Autopilot run. "Send today's list emails" sends up to 50 waiting ones in one click, each one to one through the normal outreach checks (suppressions, unanswered limit, daily limit, unsubscribe footer). Replies go through the normal AI conversation flow.
+

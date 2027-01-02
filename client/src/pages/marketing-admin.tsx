@@ -693,7 +693,123 @@ function Conversations({ userId }: { userId: string }) {
   );
 }
 
+type CreatorListView = {
+  template: { subject: string; body: string };
+  defaultTemplate: { subject: string; body: string };
+  placeholders: string[];
+  example: { subject: string; body: string };
+  pace: { start: number; step: number; max: number };
+  waiting: number;
+  imported: number;
+  emailed: number;
+  todayAllowance: number;
+  emailDailyLimit: number;
+  pendingListEmails: number;
+  maxRows: number;
+};
+
+/** A creator list from a creator database: one general email, filled in per creator, sent at a slow start. */
+function CreatorList({ userId, say, refreshAll }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void }) {
+  const data = useQuery<CreatorListView>({
+    queryKey: ["/api/marketing/creators/list", userId],
+    queryFn: async () => (await apiRequest("GET", "/api/marketing/creators/list")).json(),
+  });
+  const [subject, setSubject] = useState<string | null>(null);
+  const [body, setBody] = useState<string | null>(null);
+  const [pace, setPace] = useState<{ start: string; step: string; max: string } | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const view = data.data;
+  const subjectText = subject ?? view?.template.subject ?? "";
+  const bodyText = body ?? view?.template.body ?? "";
+  const paceText = pace ?? (view ? { start: String(view.pace.start), step: String(view.pace.step), max: String(view.pace.max) } : { start: "", step: "", max: "" });
+  const refresh = () => { data.refetch(); refreshAll(); };
+  const saveTemplate = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/creators/list/settings", { template: { subject: subjectText, body: bodyText }, pace: { start: Number(paceText.start), step: Number(paceText.step), max: Number(paceText.max) } })).json(),
+    onSuccess: () => { say("Email and pace saved. New list emails use them."); setSubject(null); setBody(null); setPace(null); data.refetch(); },
+    onError: (error) => say(errorMessage(error, "Could not save the email."), "error"),
+  });
+  const upload = useMutation({
+    mutationFn: async () => {
+      if (!file) throw new Error("Choose the CSV file first.");
+      return (await apiRequest("POST", "/api/marketing/creators/list/import", { csv: await file.text() })).json();
+    },
+    onSuccess: (result) => {
+      say(`${result.imported} creators saved (${result.withEmail} with an email${result.withoutEmail ? `, ${result.withoutEmail} without` : ""}). ${result.duplicates ? `${result.duplicates} were already on your list. ` : ""}${result.unsubscribed ? `${result.unsubscribed} unsubscribed earlier and were left out. ` : ""}${result.queuedToday} emails are in Approvals for today; ${result.waiting} follow on the next days.${result.errors?.length ? ` ${result.errors[0]}` : ""}`);
+      setFile(null);
+      refresh();
+    },
+    onError: (error) => say(errorMessage(error, "Could not read the file."), "error"),
+  });
+  const send = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/marketing/creators/list/send", {})).json(),
+    onSuccess: (result) => { say(`${result.sent} emails sent.${result.left ? ` ${result.left} still wait in Approvals${result.problems?.[0] ? `: ${result.problems[0]}` : ""}.` : ""}`, result.sent || !result.left ? "ok" : "error"); refresh(); },
+    onError: (error) => say(errorMessage(error, "Could not send the emails."), "error"),
+  });
+  const edited = subject !== null || body !== null || pace !== null;
+  return (
+    <div className="space-y-4 rounded-md border p-4" data-testid="creator-list">
+      <div className="max-w-3xl space-y-1">
+        <p className="font-medium">Creator list from a creator database</p>
+        <p className="text-sm text-muted-foreground">
+          Export creators from a database such as Modash, Influencers.club or HypeAuditor as a CSV file and upload it here. Each creator with an email gets the email below, filled in with their first name, account and topic: no AI, so it costs nothing. The emails start slowly and grow each day, so your domain does not end up in spam, and they wait in Approvals until you send them.
+        </p>
+      </div>
+
+      {view && (
+        <div className="flex flex-wrap gap-2 text-sm">
+          <Badge variant="outline" className="font-normal">{view.imported} creators uploaded</Badge>
+          <Badge variant="outline" className="font-normal">{view.emailed} emails written</Badge>
+          <Badge variant="outline" className="font-normal">{view.waiting} waiting for the next days</Badge>
+          <Badge variant="outline" className="font-normal">{view.todayAllowance} more allowed today</Badge>
+        </div>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor="list-subject">Subject</Label>
+          <Input id="list-subject" value={subjectText} maxLength={150} onChange={(event) => setSubject(event.target.value)} />
+          <Label htmlFor="list-body">The general email</Label>
+          <Textarea id="list-body" rows={14} value={bodyText} onChange={(event) => setBody(event.target.value)} />
+          <p className="text-xs text-muted-foreground">
+            Filled in per creator: {(view?.placeholders ?? []).map((key) => `{${key}}`).join(", ")}. Without a first name it says "Hi there". The unsubscribe line and your business address are added to every email.
+          </p>
+          <div className="grid grid-cols-3 gap-2">
+            <div className="space-y-1"><Label htmlFor="list-start">First day</Label><Input id="list-start" inputMode="numeric" value={paceText.start} onChange={(event) => setPace({ ...paceText, start: event.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="list-step">More each day</Label><Input id="list-step" inputMode="numeric" value={paceText.step} onChange={(event) => setPace({ ...paceText, step: event.target.value })} /></div>
+            <div className="space-y-1"><Label htmlFor="list-max">At most a day</Label><Input id="list-max" inputMode="numeric" value={paceText.max} onChange={(event) => setPace({ ...paceText, max: event.target.value })} /></div>
+          </div>
+          {view && <p className="text-xs text-muted-foreground">The email agent's daily limit ({view.emailDailyLimit} emails, under Settings) also applies: raise it there to send more a day.</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={!edited || saveTemplate.isPending} onClick={() => saveTemplate.mutate()}>Save email and pace</Button>
+            {view && <Button size="sm" variant="ghost" onClick={() => { setSubject(view.defaultTemplate.subject); setBody(view.defaultTemplate.body); }}>Use the suggested email</Button>}
+          </div>
+        </div>
+        <div className="space-y-2">
+          <p className="text-sm font-medium">How it reads for one creator</p>
+          {view ? (
+            <div className="whitespace-pre-wrap rounded-md bg-muted/40 p-3 text-sm"><span className="font-medium">{view.example.subject}</span>{"\n\n"}{view.example.body}</div>
+          ) : <p className="text-sm text-muted-foreground">Loading…</p>}
+          <p className="text-xs text-muted-foreground">Save to see your changes here.</p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3 border-t pt-4">
+        <div className="space-y-1">
+          <Label htmlFor="list-file">CSV file (at most {view?.maxRows ?? 5000} creators)</Label>
+          <Input id="list-file" type="file" accept=".csv,text/csv" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+        </div>
+        <Button size="sm" disabled={!file || upload.isPending} onClick={() => upload.mutate()}><Upload className="mr-2 h-4 w-4" />{upload.isPending ? "Reading…" : "Upload creators"}</Button>
+        <Button size="sm" variant="outline" disabled={!view?.pendingListEmails || send.isPending} onClick={() => send.mutate()}>
+          {send.isPending ? "Sending…" : `Send today's list emails (${Math.min(view?.pendingListEmails ?? 0, 50)})`}
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">The file needs a username, profile link or email column; name, followers and category are used when present. Creators already on your list or who unsubscribed are left out. Only business emails belong in the file. You can also read and send the emails one by one in Approvals.</p>
+    </div>
+  );
+}
+
 function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: (text: string, tone?: "ok" | "error") => void; refreshAll: () => void; aiAvailable: boolean }) {
+  const [showList, setShowList] = useState(false);
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
   const [form, setForm] = useState(emptyLead);
@@ -791,10 +907,13 @@ function Leads({ userId, say, refreshAll, aiAvailable }: { userId: string; say: 
         <div className="ml-auto flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => { setShowYouTube((value) => !value); setShowImport(false); setShowForm(false); setShowInstagram(false); }}><Search className="mr-2 h-4 w-4" />Find YouTube creators</Button>
           <Button variant="outline" size="sm" onClick={() => { setShowInstagram((value) => !value); setShowYouTube(false); setShowImport(false); setShowForm(false); }}><Search className="mr-2 h-4 w-4" />Instagram creators</Button>
+          <Button variant="outline" size="sm" onClick={() => setShowList((value) => !value)}><Upload className="mr-2 h-4 w-4" />Creator list</Button>
           <Button variant="outline" size="sm" onClick={() => { setShowImport((value) => !value); setShowForm(false); setShowYouTube(false); }}><Upload className="mr-2 h-4 w-4" />Import CSV</Button>
           <Button size="sm" onClick={() => { setShowForm((value) => !value); setShowImport(false); }}>Add a lead</Button>
         </div>
       </div>
+
+      {showList && <CreatorList userId={userId} say={say} refreshAll={refreshAll} />}
 
       <Conversations userId={userId} />
 

@@ -5,6 +5,19 @@
 
 export { decryptToken, encryptToken } from "./marketing-crypto.ts";
 import {
+  DEFAULT_LIST_PACE,
+  DEFAULT_LIST_TEMPLATE,
+  fillListTemplate,
+  LIST_LIMITS,
+  LIST_PLACEHOLDERS,
+  listEmailsForDay,
+  type ListCreator,
+  parseCreatorRows,
+  readListPace,
+  readListTemplate,
+  unknownPlaceholders,
+} from "./marketing-creator-list.ts";
+import {
   analyticsReport,
   bingQueryReport,
   ConnectionError,
@@ -413,7 +426,7 @@ export const INTEGRATIONS: IntegrationSpec[] = [
   { provider: "x", label: "X", canDo: "Publishes approved posts from your X account.", cannotDo: "No cold DMs, no following or liking. Each post costs X API credits.", needs: ["X developer app with OAuth 2.0 (type: Web App, confidential client)", "API credits on your X developer account"], secrets: ["X_CLIENT_ID", "X_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "x", scope: "tweet.write" },
   { provider: "tiktok", label: "TikTok", canDo: "Sends photo posts (brand slides and a caption) and reels to your TikTok inbox. You add the caption or a sound and tap Post in the app.", cannotDo: "TikTok leaves the final Post tap to you; no comments, no messages.", needs: ["TikTok developer app with Login Kit and the Content Posting API", "Your site's domain verified in the TikTok developer portal (for the slide images)"], secrets: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "MARKETING_TOKEN_KEY"], availability: "built", connection: "tiktok", scope: "video.upload" },
   { provider: "reddit", label: "Reddit", canDo: "Kept manual: drafts only, you post them yourself.", cannotDo: "Automated promotion breaks subreddit rules; commercial API use needs Reddit's approval.", needs: ["Nothing: by hand only"], secrets: [], availability: "manual" },
-  { provider: "resend", label: "Email (Resend)", canDo: "Sends one-to-one business emails (approved, or by Autopilot to creators when you turn that on), reads replies that come back (Resend inbound) and answers them by AI, and sends the newsletter to users who turned on product news. Every email has an unsubscribe link.", cannotDo: "No bulk cold email. Nobody gets the newsletter without opting in. Money, contracts and anything the AI cannot answer from the program facts always go to you.", needs: ["RESEND_API_KEY secret (already used by reminders)", "UNSUBSCRIBE_TOKEN_SECRET (already used by reminders)", "MARKETING_SENDER_ADDRESS: the business address in every footer", "MARKETING_REPLY_TO: your Resend receiving address, so replies reach the AI", "The email.received event on the Resend webhook (RESEND_WEBHOOK_SECRET)"], secrets: ["RESEND_API_KEY", "UNSUBSCRIBE_TOKEN_SECRET", "MARKETING_SENDER_ADDRESS"], availability: "built" },
+  { provider: "resend", label: "Email (Resend)", canDo: "Sends one-to-one business emails (approved, or by Autopilot to creators when you turn that on), reads replies that come back (Resend inbound) and answers them by AI, and sends the newsletter to users who turned on product news. Every email has an unsubscribe link.", cannotDo: "No bulk blasts: emails to an uploaded creator list go one to one, at a slow start, after your approval. Nobody gets the newsletter without opting in. Money, contracts and anything the AI cannot answer from the program facts always go to you.", needs: ["RESEND_API_KEY secret (already used by reminders)", "UNSUBSCRIBE_TOKEN_SECRET (already used by reminders)", "MARKETING_SENDER_ADDRESS: the business address in every footer", "MARKETING_REPLY_TO: your Resend receiving address, so replies reach the AI", "The email.received event on the Resend webhook (RESEND_WEBHOOK_SECRET)"], secrets: ["RESEND_API_KEY", "UNSUBSCRIBE_TOKEN_SECRET", "MARKETING_SENDER_ADDRESS"], availability: "built" },
   { provider: "make", label: "Make", canDo: "Planned: receives approved items through a webhook.", cannotDo: "Only what your Make scenario does.", needs: ["A Make webhook URL"], secrets: ["MAKE_WEBHOOK_URL"], availability: "later" },
 ];
 
@@ -4439,6 +4452,143 @@ async function goalForRun(ctx: MarketingContext, state: FullAutopilotState): Pro
   };
 }
 
+// ---- Creator lists from a creator database ------------------------------
+
+type ListState = { template: ReturnType<typeof readListTemplate>; pace: ReturnType<typeof readListPace>; queue: string[]; startedOn: string | null; queuedOn: string | null; queuedToday: number; imported: number; emailed: number };
+
+function readListState(raw: Record<string, unknown>): ListState {
+  const list = raw.list && typeof raw.list === "object" ? (raw.list as Record<string, unknown>) : {};
+  return {
+    template: readListTemplate(list.template),
+    pace: readListPace(list.pace),
+    queue: Array.isArray(list.queue) ? list.queue.filter((id): id is string => typeof id === "string" && isUuid(id)) : [],
+    startedOn: typeof list.startedOn === "string" ? list.startedOn : null,
+    queuedOn: typeof list.queuedOn === "string" ? list.queuedOn : null,
+    queuedToday: typeof list.queuedToday === "number" ? list.queuedToday : 0,
+    imported: typeof list.imported === "number" ? list.imported : 0,
+    emailed: typeof list.emailed === "number" ? list.emailed : 0,
+  };
+}
+
+async function writeListState(ctx: MarketingContext, state: ListState) {
+  const raw = await readConfig(ctx.db, "creators");
+  await writeConfig(ctx, "creators", { ...raw, list: state as unknown as Record<string, unknown> });
+}
+
+/** Today's allowance of list emails: the slow start, and never past the email agent's daily limit. */
+function listAllowance(state: ListState, today: string, emailDailyLimit: number): number {
+  const days = state.startedOn ? Math.round((Date.parse(today) - Date.parse(state.startedOn)) / DAY_MS) : 0;
+  const forToday = Math.min(listEmailsForDay(state.pace, days), emailDailyLimit);
+  return Math.max(0, forToday - (state.queuedOn === today ? state.queuedToday : 0));
+}
+
+/**
+ * The next creators of the uploaded list get the general email, filled in with
+ * their name, account and topic, as drafts in Approvals. As many a day as the
+ * slow start allows; the rest wait for the next days.
+ */
+async function queueListEmails(ctx: MarketingContext): Promise<{ queued: number; waiting: number; allowance: number }> {
+  const raw = await readConfig(ctx.db, "creators");
+  const state = readListState(raw);
+  const today = nowOf(ctx).toISOString().slice(0, 10);
+  if (!state.queue.length) return { queued: 0, waiting: 0, allowance: 0 };
+  if (await marketingHeld(ctx.db)) return { queued: 0, waiting: state.queue.length, allowance: 0 };
+  const settings = await getSettings(ctx.db);
+  if (settings.influencer.mode === "manual") return { queued: 0, waiting: state.queue.length, allowance: 0 };
+  const allowance = listAllowance(state, today, settings.email.dailyLimit);
+  const facts = await programFacts(ctx);
+  let queued = 0;
+  const rest = [...state.queue];
+  while (rest.length && queued < allowance) {
+    const leadId = rest.shift()!;
+    const { data: lead } = await ctx.db.from("marketing_leads").select("*").eq("id", leadId).maybeSingle();
+    if (!lead || !lead.email || lead.status !== "new") continue;
+    if ((await suppressedSet(ctx.db, [String(lead.email).toLowerCase()])).size) continue;
+    const creator: ListCreator = {
+      name: lead.name,
+      firstName: typeof lead.notes === "string" ? /First name: ([^\n.]+)\./.exec(lead.notes)?.[1] ?? null : null,
+      handle: lead.handle ? String(lead.handle).replace(/^@/, "") : null,
+      platform: ["instagram", "tiktok", "youtube"].includes(lead.platform) ? lead.platform : "other",
+      email: lead.email,
+      followers: typeof lead.audience_size === "number" ? lead.audience_size : null,
+      topic: Array.isArray(lead.topics) && lead.topics.length ? String(lead.topics[0]) : null,
+      country: lead.country ?? null,
+      url: lead.website ?? null,
+    };
+    const email = fillListTemplate(state.template, creator, facts);
+    await queueAction(ctx, {
+      agent: "influencer",
+      actionType: "outreach_message",
+      platform: "email",
+      title: `Message to ${lead.name}`.slice(0, 200),
+      body: `Subject: ${email.subject}\n\n${email.body}`,
+      leadId: lead.id,
+      aiGenerated: false,
+      metadata: { creatorList: true },
+      dedupeKey: `creator-list:${lead.id}`,
+    });
+    queued++;
+  }
+  await writeListState(ctx, { ...state, queue: rest, startedOn: state.startedOn ?? (queued ? today : null), queuedOn: today, queuedToday: (state.queuedOn === today ? state.queuedToday : 0) + queued, emailed: state.emailed + queued });
+  return { queued, waiting: rest.length, allowance };
+}
+
+/** The creators of an uploaded file: saved as creator leads, the ones with an email in the queue for the general email. */
+async function importCreatorList(ctx: MarketingContext, csv: string) {
+  const { creators, errors } = parseCreatorRows(parseCsv(csv));
+  const { data: known, error } = await ctx.db.from("marketing_leads").select("id, email, handle, platform");
+  if (error) throw error;
+  const knownEmails = new Set((known ?? []).map((row: any) => (row.email ? String(row.email).toLowerCase() : null)).filter(Boolean));
+  const knownHandles = new Set((known ?? []).map((row: any) => (row.handle ? `${row.platform}:${String(row.handle).replace(/^@/, "").toLowerCase()}` : null)).filter(Boolean));
+  const emails = creators.map((item) => item.email).filter((item): item is string => Boolean(item));
+  const suppressed = emails.length ? await suppressedSet(ctx.db, emails) : new Set<string>();
+  const counts = { imported: 0, withEmail: 0, withoutEmail: 0, duplicates: 0, unsubscribed: 0 };
+  const queue: string[] = [];
+  for (const creator of creators) {
+    const handleKey = creator.handle ? `${creator.platform}:${creator.handle}` : null;
+    if ((creator.email && knownEmails.has(creator.email)) || (handleKey && knownHandles.has(handleKey))) {
+      counts.duplicates++;
+      continue;
+    }
+    if (creator.email && suppressed.has(creator.email)) {
+      counts.unsubscribed++;
+      continue;
+    }
+    const lead: LeadInput = {
+      name: creator.name,
+      kind: "creator",
+      email: creator.email,
+      website: creator.url,
+      platform: creator.platform === "other" ? null : creator.platform,
+      handle: creator.handle ? `@${creator.handle}` : null,
+      audienceSize: creator.followers,
+      country: creator.country,
+      topics: creator.topic ? [creator.topic.toLowerCase()] : [],
+      source: "csv",
+      lawfulBasis: "legitimate_interest",
+      notes: [`From your creator list (uploaded ${nowOf(ctx).toISOString().slice(0, 10)}).`, creator.firstName ? `First name: ${creator.firstName}.` : null, creator.email ? null : "No email in the file: reach out by hand."].filter(Boolean).join(" "),
+    };
+    const { data: inserted, error: insertError } = await ctx.db.from("marketing_leads").insert({ ...leadRow(lead), created_by: ctx.userId }).select("id").single();
+    if (insertError) {
+      if (insertError.code === "23505") counts.duplicates++;
+      else errors.push(`${creator.name}: ${insertError.message || "could not be saved"}`);
+      continue;
+    }
+    counts.imported++;
+    if (creator.email) knownEmails.add(creator.email);
+    if (handleKey) knownHandles.add(handleKey);
+    if (creator.email) {
+      counts.withEmail++;
+      queue.push(inserted.id);
+    } else counts.withoutEmail++;
+  }
+  const state = readListState(await readConfig(ctx.db, "creators"));
+  await writeListState(ctx, { ...state, queue: [...state.queue, ...queue], imported: state.imported + counts.imported });
+  await audit(ctx, "lead.imported", "lead", null, { source: "creator_list", ...counts, errors: errors.length });
+  const today = await queueListEmails(ctx);
+  return { ...counts, queuedToday: today.queued, waiting: today.waiting, errors: errors.slice(0, 50) };
+}
+
 export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | "admin") {
   const { db } = ctx;
   const now = nowOf(ctx);
@@ -4463,6 +4613,12 @@ export async function runAutopilot(ctx: MarketingContext, trigger: "schedule" | 
       expired = await expireHeldItems(ctx);
     } catch (error: any) {
       console.error("[Marketing] Held items could not be set aside:", error?.message || error);
+    }
+    // Today's emails to the uploaded creator list: filled in from the general email, no AI, into Approvals.
+    try {
+      await queueListEmails(ctx);
+    } catch (error: any) {
+      console.error("[Marketing] Creator list emails were not queued:", error?.message || error);
     }
     let state = await autopilotState(ctx, config);
     const outcomes: TaskOutcome[] = [];
@@ -6353,6 +6509,86 @@ export async function handleMarketingRequest(req: Request, pathname: string, url
       }
       await audit(ctx, "lead.created", "lead", data.id, { source: parsed.value.source });
       return json({ lead: mapLead(data) }, { status: 201 });
+    }
+
+    if (pathname === "/marketing/creators/list" && method === "GET") {
+      const state = readListState(await readConfig(db, "creators"));
+      const settings = await getSettings(db);
+      const today = now.toISOString().slice(0, 10);
+      const { data: pending } = await db.from("marketing_actions").select("id, metadata").eq("status", "pending").eq("action_type", "outreach_message");
+      const facts = await programFacts(ctx);
+      const example = fillListTemplate(state.template, { name: "Lisa Janssens", firstName: "Lisa", handle: "budgetwithlisa", platform: "instagram", email: null, followers: 48200, topic: "Budgeting", country: null, url: null }, facts);
+      return json({
+        template: state.template,
+        defaultTemplate: DEFAULT_LIST_TEMPLATE,
+        placeholders: LIST_PLACEHOLDERS,
+        example,
+        pace: state.pace,
+        defaultPace: DEFAULT_LIST_PACE,
+        waiting: state.queue.length,
+        imported: state.imported,
+        emailed: state.emailed,
+        todayAllowance: listAllowance(state, today, settings.email.dailyLimit),
+        emailDailyLimit: settings.email.dailyLimit,
+        pendingListEmails: (pending ?? []).filter((row: any) => row.metadata?.creatorList).length,
+        maxRows: LIST_LIMITS.rows,
+      });
+    }
+
+    if (pathname === "/marketing/creators/list/settings" && method === "POST") {
+      const body = (await readBody(req)) as any;
+      const state = readListState(await readConfig(db, "creators"));
+      const next = { ...state };
+      if (body?.template !== undefined) {
+        const subject = typeof body.template?.subject === "string" ? body.template.subject.trim() : "";
+        const text = typeof body.template?.body === "string" ? body.template.body.trim() : "";
+        if (!subject || !text) return json({ error: "The email needs a subject and a text." }, { status: 400 });
+        if (subject.length > LIST_LIMITS.subject || text.length > LIST_LIMITS.body) return json({ error: `At most ${LIST_LIMITS.subject} characters for the subject and ${LIST_LIMITS.body} for the text.` }, { status: 400 });
+        const unknown = unknownPlaceholders({ subject, body: text });
+        if (unknown.length) return json({ error: `Unknown placeholder ${unknown.map((key) => `{${key}}`).join(", ")}. Use ${LIST_PLACEHOLDERS.map((key) => `{${key}}`).join(", ")}.` }, { status: 400 });
+        next.template = { subject, body: text };
+      }
+      if (body?.pace !== undefined) {
+        const whole = (value: unknown, min: number) => typeof value === "number" && Number.isInteger(value) && value >= min && value <= LIST_LIMITS.paceMax;
+        if (!whole(body.pace?.start, 1) || !whole(body.pace?.step, 0) || !whole(body.pace?.max, 1)) return json({ error: `The pace needs whole numbers: a start of at least 1, a daily increase of 0 or more, and a maximum of at most ${LIST_LIMITS.paceMax}.` }, { status: 400 });
+        next.pace = readListPace(body.pace);
+      }
+      await writeListState(ctx, next);
+      await audit(ctx, "config.updated", "config", null, { key: "creator_list" });
+      return json({ ok: true });
+    }
+
+    if (pathname === "/marketing/creators/list/import" && method === "POST") {
+      const body = await readBody(req);
+      const csv = typeof body?.csv === "string" ? body.csv : "";
+      if (!csv.trim()) return json({ error: "Upload the CSV file from your creator database." }, { status: 400 });
+      if (csv.length > 5_000_000) return json({ error: "The file is larger than 5 MB. Split it in parts." }, { status: 413 });
+      return json(await importCreatorList(ctx, csv));
+    }
+
+    if (pathname === "/marketing/creators/list/today" && method === "POST") {
+      return json(await queueListEmails(ctx));
+    }
+
+    if (pathname === "/marketing/creators/list/send" && method === "POST") {
+      // The founder approves today's list emails in one go: each is sent one to one, with the usual checks.
+      const { data: pending, error } = await db.from("marketing_actions").select("id, metadata, created_at").eq("status", "pending").eq("action_type", "outreach_message").order("created_at", { ascending: true });
+      if (error) throw error;
+      const ids = (pending ?? []).filter((row: any) => row.metadata?.creatorList).map((row: any) => String(row.id)).slice(0, 50);
+      const sendStarted = Date.now();
+      let sent = 0;
+      const problems: string[] = [];
+      for (const id of ids) {
+        if (Date.now() - sendStarted > 100_000) break;
+        const result = await sendReplyAction(ctx, id);
+        if (result.ok) sent++;
+        else {
+          if (!problems.includes(result.error)) problems.push(result.error);
+          // The daily limit or a stop: the rest fail the same way.
+          if (/daily limit|stopped/i.test(result.error)) break;
+        }
+      }
+      return json({ sent, left: ids.length - sent, problems: problems.slice(0, 5) });
     }
 
     if (pathname === "/marketing/leads/import" && method === "POST") {
